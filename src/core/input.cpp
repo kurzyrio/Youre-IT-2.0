@@ -1,0 +1,98 @@
+#include "input.hpp"
+#include <SFML/Window/Event.hpp>
+#include <SFML/Window/Mouse.hpp>
+
+namespace yit {
+
+void InputState::ResetFrameEdges() {
+    keysPressed.fill(false);
+    textEntered.clear();
+    backspacePressed = false;
+    enterPressed = false;
+    mouseLeftPressed = false;
+    mouseLeftReleased = false;
+    uiConsumedClick = false;
+    mouseWheelDelta = 0.0f;
+    windowResized = false;
+}
+
+void InputState::PollEvents(sf::RenderWindow& window) {
+    ResetFrameEdges();
+
+    while (const auto event = window.pollEvent()) {
+        if (event->is<sf::Event::Closed>()) {
+            closeRequested = true;
+        } else if (const auto* resized = event->getIf<sf::Event::Resized>()) {
+            windowResized = true;
+            resizedSize = resized->size;
+        } else if (event->is<sf::Event::FocusGained>()) {
+            windowFocused = true;
+        } else if (event->is<sf::Event::FocusLost>()) {
+            windowFocused = false;
+            mouseLeftDown = false;
+        } else if (event->is<sf::Event::MouseEntered>()) {
+            pointerInside = true;
+        } else if (event->is<sf::Event::MouseLeft>()) {
+            pointerInside = false;
+        } else if (const auto* kp = event->getIf<sf::Event::KeyPressed>()) {
+            const int idx = static_cast<int>(kp->code);
+            if (idx >= 0 && idx < static_cast<int>(sf::Keyboard::KeyCount)) {
+                keysPressed[static_cast<size_t>(idx)] = true;
+            }
+            if (kp->code == sf::Keyboard::Key::Backspace) {
+                backspacePressed = true;
+            } else if (kp->code == sf::Keyboard::Key::Enter) {
+                enterPressed = true;
+            }
+        } else if (const auto* te = event->getIf<sf::Event::TextEntered>()) {
+            const char32_t u = te->unicode;
+            if (u >= 32u && u <= 126u) {
+                textEntered.push_back(static_cast<char>(u));
+            }
+        } else if (const auto* mbp = event->getIf<sf::Event::MouseButtonPressed>()) {
+            if (mbp->button == sf::Mouse::Button::Left) {
+                mouseLeftDown = true;
+                mouseLeftPressed = true;
+                mouseScreenPos = {static_cast<float>(mbp->position.x), static_cast<float>(mbp->position.y)};
+            }
+        } else if (const auto* mbr = event->getIf<sf::Event::MouseButtonReleased>()) {
+            if (mbr->button == sf::Mouse::Button::Left) {
+                mouseLeftDown = false;
+                mouseLeftReleased = true;
+                mouseScreenPos = {static_cast<float>(mbr->position.x), static_cast<float>(mbr->position.y)};
+            }
+        } else if (const auto* mm = event->getIf<sf::Event::MouseMoved>()) {
+            mouseScreenPos = {static_cast<float>(mm->position.x), static_cast<float>(mm->position.y)};
+            pointerInside = true;
+        } else if (const auto* mw = event->getIf<sf::Event::MouseWheelScrolled>()) {
+            if (mw->wheel == sf::Mouse::Wheel::Vertical) {
+                mouseWheelDelta += mw->delta;
+            }
+        }
+    }
+
+    windowFocused = window.hasFocus();
+    if (windowFocused) {
+        const sf::Vector2i mp = sf::Mouse::getPosition(window);
+        mouseScreenPos = {static_cast<float>(mp.x), static_cast<float>(mp.y)};
+        const sf::Vector2u sz = window.getSize();
+        pointerInside = (mp.x >= 0 && mp.y >= 0 &&
+                         mp.x < static_cast<int>(sz.x) &&
+                         mp.y < static_cast<int>(sz.y));
+        mouseLeftDown = sf::Mouse::isButtonPressed(sf::Mouse::Button::Left);
+    }
+}
+
+bool InputState::IsKeyPressed(sf::Keyboard::Key key) const {
+    if (!windowFocused) return false;
+    const int idx = static_cast<int>(key);
+    if (idx < 0 || idx >= static_cast<int>(sf::Keyboard::KeyCount)) return false;
+    return keysPressed[static_cast<size_t>(idx)];
+}
+
+bool InputState::IsKeyDown(sf::Keyboard::Key key) const {
+    if (!windowFocused) return false;
+    return sf::Keyboard::isKeyPressed(key);
+}
+
+} // namespace yit

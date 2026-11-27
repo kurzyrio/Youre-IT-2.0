@@ -1,0 +1,1159 @@
+#pragma once
+
+#include "input.hpp"
+#include <SFML/Graphics/Color.hpp>
+#include <SFML/Graphics/Rect.hpp>
+#include <SFML/Graphics/View.hpp>
+#include <SFML/System/Vector2.hpp>
+#include <array>
+#include <cstdint>
+#include <deque>
+#include <string>
+#include <vector>
+
+namespace yit {
+
+// ============================================================================
+// PHASE 0 LOCKED SPECIFICATION: TextureStyleSpec
+// Derived strictly from the 5 audited sample packs + reference UI assets.
+// ============================================================================
+struct TextureStyleSpec {
+    static constexpr int TILE_SIZE = 32;
+    static constexpr int CHARACTER_FRAME_SIZE = 48;
+    static constexpr int VEHICLE_CELL_SIZE = 80;
+    static constexpr int BUILDING_CELL_W = 512;
+    static constexpr int BUILDING_CELL_H = 288;
+    static constexpr int PROP_CELL_SIZE = 64;
+    static constexpr int OUTLINE_THICKNESS_PX = 1;
+    static constexpr bool REQUIRE_BINARY_ALPHA = true;
+    static constexpr bool SMOOTH_TEXTURES = false; // Nearest-neighbor point filtering
+    static constexpr float MIN_USER_ZOOM = 1.35f;
+    static constexpr float MAX_USER_ZOOM = 2.40f;
+    static constexpr float DEFAULT_USER_ZOOM = 1.75f;
+
+    // Canonical surface palettes measured from Phase 0 sample assets
+    static constexpr sf::Color OUTLINE_PLUM   = {43, 26, 36, 255};   // #2B1A24 GUI-Sample
+    static constexpr sf::Color OUTLINE_MAROON = {94, 34, 38, 255};   // #5E2226 TextureStyleSample
+    static constexpr sf::Color OUTLINE_WOOD   = {62, 14, 14, 255};   // #3E0E0E anotherreference
+    static constexpr sf::Color OUTLINE_STEEL  = {26, 28, 34, 255};   // #1A1C22 thirdangle
+
+    static constexpr sf::Color UI_PARCHMENT   = {251, 236, 203, 255};// #FBECCB
+    static constexpr sf::Color UI_PARCHMENT_HI= {252, 241, 216, 255};// #FCF1D8
+    static constexpr sf::Color UI_MAHOGANY    = {139, 74, 47, 255};  // #8B4A2F
+    static constexpr sf::Color UI_CARAMEL     = {185, 111, 60, 255}; // #B96F3C
+    static constexpr sf::Color UI_AMBER_BTN   = {221, 154, 85, 255}; // #DD9A55
+    static constexpr sf::Color UI_CORAL_HOVER = {245, 155, 130, 255};
+    static constexpr sf::Color UI_JAM_RED     = {184, 58, 59, 255};  // #B83A3B
+    static constexpr sf::Color UI_INK         = {43, 26, 36, 255};   // #2B1A24
+
+    // Server schematic palette (reference_server_ui.jpg)
+    static constexpr sf::Color SCHEM_BG       = {7, 11, 14, 255};
+    static constexpr sf::Color SCHEM_GRID     = {17, 27, 33, 255};
+    static constexpr sf::Color SCHEM_CARD     = {20, 30, 36, 255};
+    static constexpr sf::Color SCHEM_BORDER   = {41, 58, 68, 255};
+    static constexpr sf::Color SCHEM_GREEN    = {46, 213, 115, 255};
+    static constexpr sf::Color SCHEM_BLUE     = {56, 189, 248, 255};
+    static constexpr sf::Color SCHEM_AMBER    = {245, 158, 11, 255};
+    static constexpr sf::Color SCHEM_VIOLET   = {167, 139, 250, 255};
+    static constexpr sf::Color SCHEM_HEAT     = {251, 146, 60, 255};
+    static constexpr sf::Color SCHEM_RED      = {239, 68, 68, 255};
+    static constexpr sf::Color SCHEM_TAB_CYAN = {127, 231, 242, 255};
+};
+
+// ============================================================================
+// SCENE & ZONE DEFINITIONS
+// ============================================================================
+enum class SceneId : int {
+    EXTERIOR_CITY = 0,
+    INTERIOR_DATACENTER = 1,
+    INTERIOR_CLINIC = 2,
+    INTERIOR_RETAIL_DINER = 3,
+    INTERIOR_HOME = 4,
+    INTERIOR_HARDWARE_SHOP = 5
+};
+
+enum class FacingDir : int {
+    EAST = 0,
+    WEST = 1,
+    SOUTH = 2,
+    NORTH = 3
+};
+
+enum class TransitionPhase : int {
+    NONE = 0,
+    FADE_OUT = 1,
+    SWAP_SCENE = 2,
+    FADE_IN = 3
+};
+
+struct TransitionState {
+    TransitionPhase phase = TransitionPhase::NONE;
+    float alpha = 0.0f;
+    float speed = 3.2f; // ~0.31s fade-out and ~0.31s fade-in
+    SceneId targetScene = SceneId::EXTERIOR_CITY;
+    sf::Vector2f targetSpawnPos = {0.0f, 0.0f};
+    FacingDir targetFacing = FacingDir::SOUTH;
+    bool inputLocked = false;
+    bool medicalWarp = false;
+    float medicalFeeDeducted = 0.0f;
+    std::string arrivalDialogue;
+};
+
+// ============================================================================
+// WORLD ENTITIES: DOORS, PROPS, VEHICLES, NPCS
+// ============================================================================
+enum class DoorStyle : int {
+    COMMERCIAL_STEEL = 0,
+    CLINIC_GLASS = 1,
+    RETAIL_WOOD = 2,
+    RESIDENTIAL_OAK = 3
+};
+
+enum class DoorOrientation : int {
+    HORIZONTAL = 0, // Sits inside an E-W wall
+    VERTICAL = 1    // Sits inside an N-S wall
+};
+
+struct DoorEntity {
+    int id = 0;
+    SceneId scene = SceneId::EXTERIOR_CITY;
+    int tileX = 0;
+    int tileY = 0;
+    DoorStyle style = DoorStyle::COMMERCIAL_STEEL;
+    DoorOrientation orientation = DoorOrientation::HORIZONTAL;
+    bool isOpen = false;
+    bool isScenePortal = false;
+    SceneId destScene = SceneId::EXTERIOR_CITY;
+    sf::Vector2f destSpawnTile = {0.0f, 0.0f};
+    FacingDir destFacing = FacingDir::SOUTH;
+    std::string label;
+
+    sf::FloatRect GetBounds() const {
+        return {
+            {static_cast<float>(tileX * TextureStyleSpec::TILE_SIZE),
+             static_cast<float>(tileY * TextureStyleSpec::TILE_SIZE)},
+            {static_cast<float>(TextureStyleSpec::TILE_SIZE),
+             static_cast<float>(TextureStyleSpec::TILE_SIZE)}
+        };
+    }
+
+    sf::FloatRect GetCollider() const {
+        if (isOpen) return {};
+        const float wx = static_cast<float>(tileX * TextureStyleSpec::TILE_SIZE);
+        const float wy = static_cast<float>(tileY * TextureStyleSpec::TILE_SIZE);
+        if (orientation == DoorOrientation::HORIZONTAL) {
+            return {{wx, wy + 8.0f}, {32.0f, 22.0f}};
+        }
+        return {{wx + 10.0f, wy}, {12.0f, 32.0f}};
+    }
+};
+
+enum class PropKind : int {
+    SERVER_RACK = 0,
+    BREAKER_PANEL = 1,
+    WORKBENCH = 2,
+    NOC_DESK = 3,
+    FIBER_PATCH_PANEL = 4,
+    BREAK_FRIDGE_ESPRESSO = 5,
+    CLINIC_RECEPTION = 6,
+    HOSPITAL_BED = 7,
+    MEDICAL_CABINET = 8,
+    WAITING_CHAIRS = 9,
+    BLOOD_PRESSURE_KIOSK = 10,
+    RETAIL_SHELF = 11,
+    DINER_BOOTH = 12,
+    HOME_BED = 13,
+    HOME_COUCH = 14,
+    KITCHEN_STOVE_COUNTER = 15,
+    OUTDOOR_FIBER_BOX = 16,
+    OUTDOOR_BENCH = 17,
+    VENDING_MACHINE = 18,
+    BIKE_RACK = 19,
+    STREETLIGHT = 20,
+    TREE = 21,
+    HEDGE = 22,
+    MAILBOX = 23,
+    FENCE_H = 24,
+    FENCE_V = 25,
+    HARDWARE_CRATE = 26,
+    PRIVACY_DIVIDER = 27,
+    BOOKSHELF = 28,
+    CAFE_UMBRELLA_TABLE = 29,
+    WATER_COOLER = 30,
+    PLANT_POT = 31,
+    BOSS_DESK = 32,
+    LEATHER_CHAIR = 33,
+    OFFICE_PRINTER = 34,
+    HARDWARE_RACK = 35,
+    HARDWARE_COUNTER = 36,
+    FIRE_HYDRANT = 37,
+    TRASH_BIN = 38,
+    FLOWER_PLANTER = 39,
+    PARK_FOUNTAIN = 40,
+    PINE_TREE = 41,
+    ECG_CART = 42,
+    ULTRASOUND_UNIT = 43,
+    SURGICAL_MONITOR = 44,
+    DIAGNOSTIC_CONSOLE = 45,
+    PHARMACY_CABINET = 46,
+    COOLING_RADIATOR_UNIT = 100, // Uses split shroud + rotating blades
+    OUTDOOR_HVAC_UNIT = 101      // Uses hvac_shroud + rotating blade
+};
+
+enum class InteractAction : int {
+    NONE = 0,
+    OPEN_SERVER_UI,
+    INSPECT_RACK,
+    RESET_BREAKER,
+    CLEAN_RADIATOR,
+    INSTALL_CRATE,
+    CRIMP_FIBER,
+    OPEN_ADMIN_DESK,
+    USE_COFFEE_BREAK,
+    TALK_DOCTOR,
+    TALK_BOSS,
+    SHOP_HARDWARE,
+    USE_CLINIC_KIOSK,
+    BUY_FOOD_STORE,
+    EAT_DINER,
+    SLEEP_HOME_BED,
+    TALK_FAMILY,
+    READ_MAILBOX,
+    BUY_VENDING_DRINK,
+    USE_WORKBENCH,
+    SERVICE_OUTDOOR_FIBER,
+    WISH_FOUNTAIN,
+    USE_BUS_TRANSIT,
+    PET_CAT,
+    COOK_HOME_MEAL,
+    SERVICE_HELPDESK_NODE
+};
+
+struct PropEntity {
+    int id = 0;
+    SceneId scene = SceneId::EXTERIOR_CITY;
+    PropKind kind = PropKind::TREE;
+    sf::Vector2f pos = {0.0f, 0.0f}; // Top-left anchor of 64x64 cell (or custom sprite rect)
+    sf::FloatRect visualRect = {{0.0f, 0.0f}, {64.0f, 64.0f}};
+    sf::FloatRect footCollider = {};
+    bool isSolid = true;
+    InteractAction action = InteractAction::NONE;
+    int clusterRef = -1; // 0=C1, 1=C2, 2=C3 for Server Racks
+    std::string promptText;
+
+    float footY() const {
+        if (isSolid && footCollider.size.y > 0.0f) {
+            return footCollider.position.y + footCollider.size.y;
+        }
+        return visualRect.position.y + visualRect.size.y;
+    }
+};
+
+struct OverheadEntity {
+    SceneId scene = SceneId::EXTERIOR_CITY;
+    int spriteSlot = 0; // 0..4 in overheads.png (128x64 cells)
+    sf::FloatRect worldRect = {{0.0f, 0.0f}, {128.0f, 64.0f}};
+};
+
+enum class VehicleKind : int {
+    SEDAN = 0,
+    TAXI = 1,
+    DELIVERY_VAN = 2,
+    CITY_BUS = 3,
+    POLICE_CAR = 4,
+    AMBULANCE = 5
+};
+
+struct VehicleEntity {
+    int id = 0;
+    VehicleKind kind = VehicleKind::SEDAN;
+    FacingDir dir = FacingDir::EAST;
+    sf::Vector2f pos = {0.0f, 0.0f}; // Center position in world pixels
+    sf::Vector2f vel = {0.0f, 0.0f};
+    float targetSpeed = 135.0f;
+    float currentSpeed = 135.0f;
+    bool braking = false;
+    bool yieldingCrosswalk = false;
+    float yieldTimer = 0.0f;
+    float yieldCooldown = 0.0f;
+    float sirenTimer = 0.0f;
+
+    sf::FloatRect GetCollider() const {
+        const bool isBus = (kind == VehicleKind::CITY_BUS);
+        if (dir == FacingDir::EAST || dir == FacingDir::WEST) {
+            const float halfW = isBus ? 34.0f : 26.0f;
+            return {{pos.x - halfW, pos.y - 10.0f}, {halfW * 2.0f, 22.0f}};
+        }
+        const float halfH = isBus ? 32.0f : 24.0f;
+        return {{pos.x - 16.0f, pos.y - halfH}, {32.0f, halfH * 2.0f}};
+    }
+
+    float footY() const {
+        const sf::FloatRect r = GetCollider();
+        return r.position.y + r.size.y;
+    }
+};
+
+enum class NpcRole : int {
+    DOCTOR = 0,
+    CLERK = 1,
+    FAMILY_PARTNER = 2,
+    BOSS = 3,
+    SERVER_CAT = 4
+};
+
+struct PedestrianEntity {
+    int id = 0;
+    int variant = 0; // 0..4 sprite palette
+    sf::Vector2f pos = {0.0f, 0.0f};
+    FacingDir facing = FacingDir::EAST;
+    int loopIdx = 0;
+    int wpIdx = 0;
+    float walkSpeed = 52.0f;
+    float waitTimer = 0.0f;
+    float pauseTimer = 0.0f;
+    float animTimer = 0.0f;
+    int animFrame = 0;
+    bool isCrossing = false;
+    int activeCrosswalkIdx = -1;
+    int umbrellaVariant = 0; // 0..2 colored rain umbrella
+    int emoteKind = 0;       // 0=none, 1=heart, 2=sparkle, 3=coffee/sweat
+    float emoteTimer = 0.0f;
+    std::string flavorLine;
+
+    sf::FloatRect GetFootCollider() const {
+        return {{pos.x - 7.0f, pos.y - 8.0f}, {14.0f, 8.0f}};
+    }
+};
+
+struct BuildingStructure {
+    int id = 0;
+    SceneId scene = SceneId::EXTERIOR_CITY;
+    int spriteSlot = 0; // 0..11 in buildings
+    int tileX = 0;
+    int tileY = 0;
+    int widthTiles = 10;
+    int heightTiles = 7;
+
+    float footY() const {
+        return static_cast<float>((tileY + heightTiles) * TextureStyleSpec::TILE_SIZE) - 6.0f;
+    }
+};
+
+struct NpcEntity {
+    int id = 0;
+    SceneId scene = SceneId::INTERIOR_CLINIC;
+    NpcRole role = NpcRole::DOCTOR;
+    sf::Vector2f pos = {0.0f, 0.0f}; // Center foot point
+    sf::Vector2f homePos = {0.0f, 0.0f};
+    sf::Vector2f wanderOffset = {0.0f, 0.0f};
+    float phaseOffset = 0.0f;
+    FacingDir facing = FacingDir::SOUTH;
+    float animTimer = 0.0f;
+    int animFrame = 0;
+    bool isWorking = true;
+    InteractAction action = InteractAction::TALK_DOCTOR;
+    std::string name;
+    std::string promptText;
+
+    sf::FloatRect GetFootCollider() const {
+        return {{pos.x - 8.0f, pos.y - 10.0f}, {16.0f, 10.0f}};
+    }
+};
+
+// ============================================================================
+// TILEMAP & WORLD STATE
+// ============================================================================
+struct SceneMap {
+    SceneId id = SceneId::EXTERIOR_CITY;
+    int cols = 64;
+    int rows = 48;
+    std::vector<int> groundTiles;   // Layer 1
+    std::vector<int> decalTiles;    // Layer 2 (-1 if none)
+    std::vector<uint8_t> solidMask; // 1 = solid wall/tile
+    std::string displayName;
+    sf::Vector2f defaultSpawn = {0.0f, 0.0f};
+
+    int GetGround(int x, int y) const {
+        if (x < 0 || y < 0 || x >= cols || y >= rows) return 0;
+        return groundTiles[static_cast<size_t>(y * cols + x)];
+    }
+    int GetDecal(int x, int y) const {
+        if (x < 0 || y < 0 || x >= cols || y >= rows) return -1;
+        return decalTiles[static_cast<size_t>(y * cols + x)];
+    }
+    bool IsSolidTile(int x, int y) const {
+        if (x < 0 || y < 0 || x >= cols || y >= rows) return true;
+        return solidMask[static_cast<size_t>(y * cols + x)] != 0;
+    }
+};
+
+struct WorldState {
+    SceneId activeScene = SceneId::EXTERIOR_CITY;
+    std::array<SceneMap, 6> scenes{};
+    std::vector<DoorEntity> doors;
+    std::vector<PropEntity> props;
+    std::vector<BuildingStructure> buildings;
+    std::vector<OverheadEntity> overheads;
+    std::vector<VehicleEntity> vehicles;
+    std::vector<PedestrianEntity> pedestrians;
+    std::vector<NpcEntity> npcs;
+
+    // Crosswalk & Intersection zones on exterior map (for traffic yielding)
+    sf::FloatRect intersectionBox = {{44.0f * 32.0f, 30.0f * 32.0f}, {4.0f * 32.0f, 4.0f * 32.0f}};
+    std::array<sf::FloatRect, 4> crosswalkZones{};
+    std::array<bool, 4> crosswalkYieldActive{};
+    std::vector<sf::FloatRect> secondaryCrosswalks;
+    std::vector<bool> secondaryCrosswalkYieldActive;
+
+    // Textured floating world FX particles (100% pixel-art sprites!)
+    enum class ParticleKind : int {
+        HEART = 0,
+        SPARKLE = 1,
+        COIN = 2,
+        DUST_A = 3,
+        DUST_B = 4,
+        SWEAT = 5,
+        SMOKE_A = 6,
+        SMOKE_B = 7,
+        PETAL = 8
+    };
+    struct FloatingParticle {
+        SceneId scene = SceneId::EXTERIOR_CITY;
+        sf::Vector2f pos = {0.0f, 0.0f};
+        sf::Vector2f vel = {0.0f, -24.0f};
+        float life = 1.2f;
+        float maxLife = 1.2f;
+        ParticleKind kind = ParticleKind::SPARKLE;
+    };
+    std::vector<FloatingParticle> particles;
+
+    // Floating crisp world text popups (+$34 PERS, -14C COOL, x3 STREAK!)
+    struct FloatingTextPopup {
+        SceneId scene = SceneId::EXTERIOR_CITY;
+        sf::Vector2f pos = {0.0f, 0.0f};
+        sf::Vector2f vel = {0.0f, -26.0f};
+        std::string text;
+        sf::Color color = TextureStyleSpec::SCHEM_GREEN;
+        float life = 1.6f;
+        float maxLife = 1.6f;
+    };
+    std::vector<FloatingTextPopup> textPopups;
+
+    // Lively park wildlife & pond critters (Sparrows, Butterflies, Koi)
+    enum class CritterKind : int { SPARROW = 0, BUTTERFLY_MONARCH = 1, BUTTERFLY_BLUE = 2, KOI_FISH = 3 };
+    struct AmbientCritter {
+        CritterKind kind = CritterKind::SPARROW;
+        sf::Vector2f pos = {0.0f, 0.0f};
+        sf::Vector2f homePos = {0.0f, 0.0f};
+        sf::Vector2f vel = {0.0f, 0.0f};
+        float stateTimer = 1.5f;
+        float animTimer = 0.0f;
+        float hopHeight = 0.0f;
+        int state = 0; // 0=idle/peck, 1=hop/flutter, 2=startled flush
+        bool facingRight = true;
+    };
+    std::vector<AmbientCritter> critters;
+
+    // Dynamic Day/Night Cycle & Weather Atmosphere (coupled to Server Thermal/PSU & Shaders)
+    enum class WeatherKind : int { CLEAR = 0, RAIN = 1, HEATWAVE = 2, GRID_STORM = 3 };
+    float timeOfDay01 = 0.34f; // 0.0=midnight, 0.25=6AM, 0.50=noon, 0.75=6PM; starts at crisp 8:10 AM
+    WeatherKind weather = WeatherKind::CLEAR;
+    float weatherTimer = 135.0f;
+    float weatherRainBlend = 0.0f;
+    float weatherHeatBlend = 0.0f;
+    float lightningFlash = 0.0f;
+    float chimneyEmitTimer = 0.0f;
+    float petalEmitTimer = 0.0f;
+    float catHappyTimer = 0.0f;
+    float catPetCooldown = 0.0f;
+    float fountainCooldown = 0.0f;
+
+    // World events / feedback
+    float cameraShake = 0.0f;
+    float vehicleHitCooldown = 0.0f;
+    float footstepTimer = 0.0f;
+    float fanRotationDeg = 0.0f;
+    int datacenterRoomTier = 1; // 1..4
+    int blueprintsLoaded = 0;
+    std::vector<std::string> mapAuditErrors;
+};
+
+// ============================================================================
+// SERVER PIPELINE SIMULATION STATE (7 Coupled Stages)
+// ============================================================================
+enum class PendingUpgradeKind : int {
+    NONE = 0,
+    UPLINK,
+    TOKENIZER,
+    BATCH_SLOTS,
+    CLUSTER_CORE,
+    UNLOCK_CLUSTER,
+    HBM,
+    CLOCK,
+    PSU,
+    COOLING_FAN,
+    ROOM_TIER,
+    INSTALL_CRATE
+};
+
+struct HardwareOrder {
+    PendingUpgradeKind kind = PendingUpgradeKind::NONE;
+    int clusterIdx = 0;
+    std::string label;
+    float etaSec = 0.0f;
+};
+
+enum class BottleneckState : int {
+    BALANCED = 0,
+    COMPUTE_BOUND = 1,
+    MEMORY_BOUND = 2,
+    POWER_THROTTLED = 3,
+    THERMAL_THROTTLED = 4,
+    BREAKER_TRIPPED = 5
+};
+
+struct ComputeClusterState {
+    std::string id = "C1";
+    bool unlocked = false;
+    int installedCores = 0; // max 12 (2x6)
+    int maxCores = 12;
+    int hbmLevel = 1;
+    float hbmMaxTokPerSec = 182.0f;
+    int clockLevel = 1;
+    float clockGHz = 2.13f;
+
+    float queueTokens = 0.0f;
+    float queueCapacity = 24.0f; // 3x8 grid slots
+    bool queueFull = false;
+
+    float rawCoreTokPerSec = 0.0f;
+    float effectiveCapTokPerSec = 0.0f;
+    float activeOutputTokPerSec = 0.0f;
+    BottleneckState bottleneck = BottleneckState::BALANCED;
+};
+
+struct ContractDef {
+    std::string name;
+    float incomingReqPerSec = 16.0f;
+    int tokensPerReq = 5;
+    float ratePerToken = 0.072f;
+    int targetRequests = 5000;
+    float completionBonusPersonal = 45.0f;
+};
+
+enum class PacketKind : int {
+    REQ_BLUE = 0,
+    TOK_YELLOW = 1,
+    OUT_GREEN = 2
+};
+
+struct PacketParticle {
+    bool active = false;
+    PacketKind kind = PacketKind::REQ_BLUE;
+    int routeId = 0; // 0=Uplink->Tok, 1..3=Tok->Q[0..2], 4..6=Cluster[0..2]->Billing
+    float progress = 0.0f; // 0.0 -> 1.0 along deterministic bus waypoints
+    float speed = 0.7f;
+};
+
+struct ServerRackState {
+    // Stage 1: Traffic & Uplink + Token Bucket Buffer
+    int uplinkLevel = 1;
+    float rawUsersReqPerSec = 18.0f;
+    float uplinkMaxReqPerSec = 26.0f;
+    float bufferTokens = 15.0f;
+    float bufferCapacity = 15.0f;
+    float bufferRefillRate = 32.0f;
+    float acceptedReqPerSec = 0.0f;
+    float turnedAwayReqPerSec = 0.0f; // DROPS
+    float totalRequestsIn = 0.0f;
+    float totalDropsAccum = 0.0f;
+
+    // Stage 2: Tokenizer & Batch Slots
+    int tokenizerLevel = 1;
+    int batchSlotLevel = 1;
+    int tokensPerReq = 5;
+    float tokenizerMaxReqPerSec = 18.0f;
+    float tokenizerOutTokPerSec = 0.0f;
+    bool tokenizerStalled = false;
+
+    // Stage 3 & 4: Compute Clusters C1, C2, C3
+    std::array<ComputeClusterState, 3> clusters{};
+    float baseCoreRateTokPerGHz = 6.0f;
+
+    // Stage 5: PSU & Breaker
+    int psuLevel = 1; // 2x4 module slots (up to 8)
+    float psuUsedKW = 0.45f;
+    float psuMaxKW = 1.70f;
+    float powerThrottleMult = 1.0f;
+    bool breakerTripped = false;
+
+    // Stage 6: Cooling & Thermals (83C Throttle Limit)
+    int coolingFansInstalled = 4; // up to 8 (2x4 bank)
+    int radiatorLevel = 1;
+    float ambientTempC = 28.0f;
+    float currentTempC = 44.0f;
+    float throttleLimitTempC = 83.0f;
+    float thermalThrottleMult = 1.0f;
+    float dustLevel = 0.0f; // 0.0 -> 1.0 reduces dissipation
+    float fanRpmRatio = 0.6f;
+
+    // Stage 7: Output & Billing & Contract
+    float outputTokPerSec = 0.0f;
+    float billingRatePerTok = 0.072f;
+    float incomePerSec = 0.0f;
+    float incomePerMin = 0.0f;
+    int currentJobIndex = 0; // 0..4 (JOB X/5)
+    float jobRequestsCompleted = 0.0f;
+    float jobRequestsTarget = 5000.0f;
+    std::string jobName = "LOCALBOT";
+    int benchmarkScore = 412;
+
+    // Physical room crisis / interaction & Hardware Delivery Queue state
+    int pendingDeliveryCrates = 0; // Synced automatically to deliveredCrates.size()
+    int pendingCoreClusterTarget = 0; // 0..2
+    std::deque<HardwareOrder> inTransitOrders;
+    std::deque<HardwareOrder> deliveredCrates;
+    bool fiberLoose = false;
+    float fiberCrisisTimer = 45.0f;
+    float manualOverclockTimer = 0.0f;
+    float coolTuningBonusTimer = 0.0f;    // -12% thermal bonus after S-Rank Fan Blowout
+    float thermalPasteShieldTimer = 0.0f; // -22% heat generation for 90s after Thermal Repaste!
+    float cableBoostTimer = 0.0f;         // +18% throughput & -35% drops for 75s after Patch Bay!
+    float luckyClockTimer = 0.0f;         // +8% clock fortune boost from Park Wishing Fountain
+
+    // Live On-Call City IT Helpdesk Tickets (Sprint Missions!)
+    struct HelpdeskTicket {
+        bool active = false;
+        int kind = 0; // 0=Clinic Console, 1=Outdoor Fiber, 2=ByteMart POS, 3=CTO Investor Demo
+        SceneId targetScene = SceneId::EXTERIOR_CITY;
+        std::string title;
+        std::string detail;
+        float timeLeft = 0.0f;
+        float maxTime = 75.0f;
+        double rewardPers = 35.0;
+        double rewardCorp = 45.0;
+    };
+    HelpdeskTicket helpdesk{};
+    float helpdeskCooldown = 58.0f;
+    int helpdeskCompleted = 0;
+
+    // Cyber-Intrusion / Hacker Threat System ("Zero-Day Vex")
+    bool hackerBreachActive = false;
+    float hackerCooldownTimer = 115.0f;
+    float hackerBreachDuration = 0.0f;
+    float hackerEarningsCutMult = 0.45f; // -55% Company earnings while active
+    double hackerTotalSiphoned = 0.0;
+    int hackerAttacksDefended = 0;
+
+    // Animated telemetry particles synchronized to live throughput
+    std::array<PacketParticle, 64> packets{};
+    float spawnAccumReq = 0.0f;
+    std::array<float, 3> spawnAccumTok{};
+    std::array<float, 3> spawnAccumOut{};
+
+    // Telemetry UI state
+    int selectedClusterIdx = 0; // 0..2
+    int selectedSubTab = 0;     // 0=COMPUTE, 1=THERMAL, 2=INGRESS
+    int selectedBottomNav = 2;  // 0=Shop, 1=Goals, 2=Schematic, 3=Gear, 4=Map/Phone
+    int goalStep = 1;
+};
+
+// ============================================================================
+// TECHNICIAN & DUAL-CURRENCY ECONOMY STATE
+// ============================================================================
+enum class MoodBracket : int {
+    HAPPY = 0,
+    NEUTRAL = 1,
+    SAD_BURNOUT = 2
+};
+
+enum class HeldItemKind : int {
+    NONE = 0,
+    HARDWARE_CRATE = 1,
+    COFFEE = 2,
+    BENTO_MEAL = 3
+};
+
+struct PersonalGearState {
+    int runningShoesLv = 0;    // +15% walk speed per lv (max 2)
+    int electricDriverLv = 0;  // faster install/repair
+    bool ancHeadphones = false; // negates fan noise stress
+    bool ergonomicChair = false; // restores energy/mood at desk
+};
+
+struct TechnicianState {
+    sf::Vector2f pos = {30.0f * 32.0f, 18.0f * 32.0f}; // Foot center
+    FacingDir facing = FacingDir::SOUTH;
+    bool isMoving = false;
+    float walkAnimTimer = 0.0f;
+    int walkAnimFrame = 0;
+
+    // Core survival & mood meters (0..100)
+    float health = 100.0f;
+    float hunger = 88.0f;
+    float energy = 92.0f;
+    float stressNoise = 10.0f;
+    float mood = 82.0f;
+    MoodBracket moodBracket = MoodBracket::HAPPY;
+
+    // Tactile Character Sprint & Stamina (Shift key) + Ops Flow Streak
+    float stamina = 100.0f;
+    float maxStamina = 100.0f;
+    bool isSprinting = false;
+    float sprintExhaustTimer = 0.0f;
+    float sprintDustTimer = 0.0f;
+    float totalSprintDistPx = 0.0f;
+    int opsStreakCount = 0;
+    float opsStreakTimer = 0.0f;
+    int catPetsCount = 0;
+
+    // Gameplay modifiers derived strictly from mood + gear
+    float walkSpeedMult = 1.20f;
+    float workSpeedMult = 1.30f;
+    float repairFumbleChance = 0.0f;
+    bool canManualOverclock = true;
+
+    // Temporary buffs & feedback
+    float coffeeBoostTimer = 0.0f;
+    float hitFlashTimer = 0.0f;
+    sf::Vector2f knockbackVel = {0.0f, 0.0f};
+    HeldItemKind heldItem = HeldItemKind::NONE;
+    HardwareOrder carriedOrder{};
+    PersonalGearState gear{};
+
+    // Active timed physical task bar (e.g., cleaning dust, installing crate)
+    bool isPerformingTask = false;
+    float taskProgress = 0.0f;
+    float taskDuration = 1.5f;
+    InteractAction activeTaskAction = InteractAction::NONE;
+    int activeTaskTargetId = -1;
+};
+
+struct FamilyMessage {
+    std::string sender;
+    std::string text;
+    bool positive = true;
+};
+
+struct EconomyState {
+    // STRICT DUAL-CURRENCY SEPARATION
+    double companyMoney = 420.00;  // Earned via token billing & contracts; spent ONLY on hardware/rooms/payroll
+    double personalMoney = 180.00; // Earned via wages, bonuses, manual tips; spent ONLY on food, family, clinic, gear
+
+    float salaryRateFraction = 0.22f; // 22% owner revenue share draw on shift cycle
+    double shiftRevenueAccum = 0.0;   // Tracks gross Company revenue earned during current shift
+    float shiftTimer = 0.0f;
+    float shiftPeriodSec = 90.0f;     // 90s shift (3 shifts = 270s day on Mid)
+    int shiftActionCount = 0;         // Performance pay gate: 0 actions = $0 shift paycheck!
+    float shiftPerformanceScore = 0.0f; // 0..100 live performance meter (F/D/C/B/A/S)
+    char lastShiftGrade = '-';
+    double lastShiftPayout = 0.0;
+    int dayNumber = 1;
+    int bossGrantStage = 0;       // Milestone stipends claimed from Boss CTO
+    float bossPepCooldown = 0.0f; // Cooldown for motivational coaching
+    int lastKioskBoostDay = 0;    // Daily free Clinic Vitals Kiosk boost day tracker
+
+    // Family life-sim tracking
+    float familyHappiness = 82.0f;
+    float rentDueAmount = 80.0f;
+    float rentTimerSec = 270.0f;
+    bool rentOverdue = false;
+    int homeUpgradeTier = 1; // 1..4
+    int groceriesStock = 2;
+    std::vector<FamilyMessage> messages;
+    bool unreadPhoneAlert = false;
+};
+
+// ============================================================================
+// APP FLOW, CHARACTER ARCHETYPES, PROFILE, SETTINGS & INTRO STORY STATE
+// ============================================================================
+enum class AppScreen : int {
+    TITLE_MENU = 0,
+    CHAR_SELECT = 1,
+    INTRO_STORY = 2,
+    PLAYING = 3
+};
+
+struct CharacterArchetypeDef {
+    int id = 0;
+    const char* defaultName = "Alex";
+    const char* title = "Classic Ops";
+    const char* perkTag = "+8% Walk Speed";
+    const char* flavor = "Nimble runner between server racks and town.";
+    float walkMult = 1.0f;
+    float workMult = 1.0f;
+    float fanStressMult = 1.0f;
+    float energyDrainMult = 1.0f;
+    float billingMult = 1.0f;
+    double bonusStartPersonal = 0.0;
+};
+
+inline const std::array<CharacterArchetypeDef, 6>& GetCharacterArchetypes() {
+    static const std::array<CharacterArchetypeDef, 6> kList = {{
+        {0, "Alex",  "Classic Ops",      "+8% Walk Speed",   "Nimble runner between server racks and town.",   1.08f, 1.00f, 1.00f, 1.00f, 1.00f,  0.0},
+        {1, "Riley", "SysAdmin",         "-15% Fan Stress",  "Studio headset blocks loud datacenter roar.",    1.00f, 1.00f, 0.85f, 1.00f, 1.00f,  0.0},
+        {2, "Kai",   "Hardware Tuner",   "+12% Work Speed",  "Fast hands on crates, dust filters & breakers.", 1.00f, 1.12f, 1.00f, 1.00f, 1.00f,  0.0},
+        {3, "Priya", "AI Architect",     "+6% Billing Rate", "Smart prompt batching boosts $/TOK yield.",      1.00f, 1.00f, 1.00f, 1.00f, 1.06f,  0.0},
+        {4, "Devon", "Night-Shift SRE",  "-15% Energy Drain","Veteran stamina for marathon uptime shifts.",    1.00f, 1.00f, 1.00f, 0.85f, 1.00f,  0.0},
+        {5, "Sora",  "Cloud Specialist", "+$40 Start Pers.", "Freelance savings cushion your day-one rent.",   1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 40.0}
+    }};
+    return kList;
+}
+
+enum class DifficultyLevel : int {
+    JUNIOR = 0,
+    MID = 1,
+    SENIOR = 2
+};
+
+struct DifficultySpec {
+    DifficultyLevel level = DifficultyLevel::MID;
+    const char* name = "Mid";
+    const char* badge = "MID";
+    const char* tagline = "Balanced IT operations & bills";
+    double startCompany = 420.0;
+    double startPersonal = 180.0;
+    float billingMult = 1.00f;
+    float upgradeCostMult = 1.00f;
+    float rentAmount = 80.0f;
+    float rentPeriodSec = 270.0f;
+    float needsDrainMult = 1.00f;
+    float crisisRateMult = 1.00f;
+    float heatMult = 1.00f;
+    double erCopay = 35.0;
+    double shiftRetainerPersonal = 24.0;
+};
+
+inline const DifficultySpec& GetDifficultySpec(DifficultyLevel diff) {
+    static constexpr std::array<DifficultySpec, 3> kSpecs = {{
+        {DifficultyLevel::JUNIOR, "Junior", "JUNIOR", "Relaxed bills & generous capital",
+         520.0, 240.0, 1.20f, 0.85f,  60.0f, 320.0f, 0.70f, 0.65f, 0.90f, 20.0, 30.0},
+        {DifficultyLevel::MID,    "Mid",    "MID",    "Balanced IT operations & bills",
+         420.0, 180.0, 1.00f, 1.00f,  80.0f, 270.0f, 1.00f, 1.00f, 1.00f, 35.0, 24.0},
+        {DifficultyLevel::SENIOR, "Senior", "SENIOR", "Tight budgets, crises & higher rent",
+         320.0, 135.0, 0.90f, 1.18f, 105.0f, 220.0f, 1.30f, 1.40f, 1.12f, 55.0, 18.0}
+    }};
+    const int idx = (diff == DifficultyLevel::JUNIOR) ? 0 : (diff == DifficultyLevel::SENIOR ? 2 : 1);
+    return kSpecs[static_cast<size_t>(idx)];
+}
+
+struct PlayerProfile {
+    int characterId = 0; // 0..5
+    std::string playerName = "Alex";
+    std::string datacenterName = "NEXUS LABS";
+    DifficultyLevel difficulty = DifficultyLevel::MID;
+};
+
+struct SettingsState {
+    float bgmVolume = 0.65f;
+    float sfxVolume = 0.85f;
+    bool autoAdvanceStory = false;
+    bool tutorialChatsEnabled = true;
+};
+
+struct SaveSummary {
+    bool exists = false;
+    int characterId = 0;
+    std::string playerName;
+    std::string datacenterName;
+    DifficultyLevel difficulty = DifficultyLevel::MID;
+    int dayNumber = 1;
+    double companyMoney = 0.0;
+    double personalMoney = 0.0;
+};
+
+struct IntroStoryState {
+    int beatIdx = 0;          // 0=Flashback, 1=Tech Ave Arrival, 2=Datacenter & Spotlight, 3=Curtain Handoff
+    int lineIdx = 0;          // Dialogue line within current beat
+    float beatTimer = 0.0f;
+    float lineTimer = 0.0f;
+    float typewriterChars = 0.0f;
+    float autoWaitTimer = 0.0f;
+    float curtainOpen01 = 0.0f; // 0=closed theater bars, 1=fully open into gameplay
+    float spotlightTimer = 0.0f;
+    bool fanfarePlayed = false;
+};
+
+// ============================================================================
+// UI MODAL & NOTIFICATION STATE
+// ============================================================================
+enum class ActiveModal : int {
+    NONE = 0,
+    SERVER_SCHEMATIC,
+    ADMIN_DESK,
+    CLINIC_DIALOG,
+    CLINIC_KIOSK,
+    RETAIL_DINER_SHOP,
+    DINER_MENU,
+    ESPRESSO_CAFE,
+    VENDING_MACHINE,
+    HARDWARE_SHOP,
+    BOSS_OFFICE,
+    FAMILY_PHONE,
+    GEAR_INVENTORY,
+    HELP_CONTROLS,
+    SETTINGS_MENU,
+    PAUSE_MENU,
+    ACHIEVEMENTS,
+    MINIGAME,
+    WORKBENCH_HUB,
+    BUS_TRANSIT
+};
+
+// ============================================================================
+// INTERACTIVE 100%-TEXTURED MINIGAMES STATE (7 MINIGAMES!)
+// ============================================================================
+enum class MinigameKind : int {
+    NONE = 0,
+    FAN_CLEAN = 1,
+    CIRCUIT_FIX = 2,
+    UPGRADE_TUNE = 3,
+    COUNTER_HACK = 4,
+    THERMAL_PASTE = 5,
+    CABLE_ROUTING = 6,
+    COOK_BREW = 7
+};
+
+struct MinigameState {
+    MinigameKind kind = MinigameKind::NONE;
+    bool active = false;
+    bool completed = false;
+    int resultRank = 0; // 1=B (OK), 2=A (GREAT), 3=S (MASTERWORK)
+    float elapsed = 0.0f;
+    float resultTimer = 0.0f;
+    std::string title;
+    std::string subtitle;
+    std::string resultHeadline;
+    std::string resultRewardLine;
+
+    // 1. Fan Dust Blowout (12 textured dust clumps over dual rotors)
+    struct DustSpot {
+        float x = 0.0f; // 0..320 board space
+        float y = 0.0f; // 0..224 board space
+        float hp = 1.0f;
+        int variant = 0;
+    };
+    std::array<DustSpot, 12> dustSpots{};
+    int dustTotal = 10;
+    int dustCleared = 0;
+    float fanSpinDeg = 0.0f;
+    float airSfxCooldown = 0.0f;
+
+    // 2. PCB Circuit / Fiber Calibration (4x3 rotatable trace grid + lever)
+    struct PcbCell {
+        int shape = 0;    // 0=Straight(E-W), 1=Elbow(N-E), 2=Tee(N-E-S), 3=Cross
+        int rot = 0;      // 0..3 clockwise 90deg steps
+        bool powered = false;
+    };
+    std::array<PcbCell, 12> pcbGrid{};
+    int pcbEntryRow = 1;
+    int pcbExitRow = 1;
+    bool pcbPathSolved = false;
+    bool pcbLeverPulled = false;
+    bool pcbIsFiber = false;
+    int pcbRotations = 0;
+    int pcbCursorIdx = 0;
+
+    // 3. Silicon Socket & Oscilloscope Clock Tuning
+    PendingUpgradeKind pendingUpgrade = PendingUpgradeKind::NONE;
+    int pendingClusterIdx = 0;
+    float pendingUpgradeCost = 0.0f;
+    std::string pendingUpgradeLabel;
+    int tuneStage = 0; // 0=Seat 4 Corner Latches, 1=Oscilloscope Clock Sweet-Spot
+    std::array<bool, 4> latchesLocked{};
+    float oscPos = 0.0f; // 0..1 ping-pong needle
+    float oscDir = 1.0f;
+    float oscSpeed = 1.15f;
+    bool oscLocked = false;
+
+    // 4. Counter-Hack Firewall Defense (4x3 Matrix, 3 Waves vs Zero-Day Vex)
+    struct CyberCell {
+        int state = 0; // 0=Idle, 1=Legit Cyan, 2=Malware Red, 3=Shielded
+        float fuse = 0.0f;
+        float maxFuse = 3.2f;
+    };
+    std::array<CyberCell, 12> cyberGrid{};
+    int cyberWave = 1;
+    int cyberNodesPurged = 0;
+    int cyberWaveTarget = 4;
+    int cyberMistakes = 0;
+    float cyberIntegrity = 100.0f;
+    float cyberSpawnTimer = 0.0f;
+    int cyberCursorIdx = 0;
+    int hackerExpr = 0; // 0=smug, 1=intense, 2=shocked
+
+    // 5. GPU / Tensor Thermal Paste & Copper Coldplate Repaste (v2.4)
+    std::array<float, 5> pasteSpots{}; // 0.0..1.0 fill across center + 4 die corners
+    int pasteStage = 0;                // 0=Apply 5 compound dots, 1=Cross-torque 4 corner screws
+    int pasteClusterIdx = 0;
+    std::array<bool, 4> heatsinkScrews{};
+    int nextScrewStep = 0; // Diagonal order: 0(TL) -> 3(BR) -> 1(TR) -> 2(BL)
+    int pasteSpills = 0;
+
+    // 6. 1U Switch Patch Bay Cable Detangler (v2.4)
+    int cablePairCount = 5;            // 4..6 color-coded shielded Cat8/SFP+ links
+    std::array<int, 6> cableBottomOrder{}; // Permutation mapping bottom jack idx -> logical color id
+    std::array<bool, 6> cableLinked{};
+    int cableSelectedTop = -1;
+    int cableMistakes = 0;
+    bool cableForTicket = false;
+
+    // 7. Home Stove Stir-Fry & Barista Espresso Pull (v2.4)
+    bool cookIsEspresso = false;
+    float cookGauge = 0.22f;     // 0.0 (cold) .. 1.0 (scorch); sweet spot 0.42..0.72
+    float cookVel = 0.0f;
+    float cookProgress = 0.0f;   // 0.0 -> 1.0 completion
+    float cookSweetTime = 0.0f;
+    float cookTotalTime = 0.0f;
+    float cookSfxCooldown = 0.0f;
+
+    // Textured FX burst pool (board space 320x224)
+    struct MgFx {
+        float x = 0.0f;
+        float y = 0.0f;
+        float life = 0.0f;
+        float maxLife = 0.35f;
+        int spriteIdx = 0; // 0=Air Puff, 1=Spark, 2=Star, 3=Cyber Zap
+    };
+    std::array<MgFx, 24> fx{};
+};
+
+// ============================================================================
+// ACHIEVEMENTS & CONTEXTUAL STORY CHAT TUTORIAL PROGRESSION
+// ============================================================================
+enum class AchievementId : int {
+    FIRST_BOOT = 0,
+    PIPELINE_INSPECTOR = 1,
+    HARDWARE_SHOPPER = 2,
+    CRATE_RUNNER = 3,
+    COOL_OPERATOR = 4,
+    CONTRACT_CLOSER = 5,
+    DUAL_CLUSTER = 6,
+    TRIPLE_THREAT = 7,
+    HIGH_THROUGHPUT = 8,
+    FAMILY_FIRST = 9,
+    GEAR_HEAD = 10,
+    SELF_CARE = 11,
+    CTO_FAVORITE = 12,
+    TYCOON_DAY_5 = 13,
+    FIREWALL_GUARDIAN = 14,
+    MINIGAME_ACE = 15,
+    SPRINT_RUNNER = 16,
+    THERMAL_ARTISAN = 17,
+    CABLE_ARCHITECT = 18,
+    HOME_CHEF = 19,
+    ON_CALL_HERO = 20,
+    CAT_WHISPERER = 21,
+    COUNT = 22
+};
+
+enum class TutorialId : int {
+    ENTER_DATACENTER = 0,
+    OPEN_SCHEMATIC = 1,
+    OPEN_ADMIN_PC = 2,
+    OPEN_HARDWARE_SHOP = 3,
+    OPEN_BYTEMART_DINER = 4,
+    OPEN_CLINIC = 5,
+    OPEN_FAMILY_HOME = 6,
+    OPEN_BOSS_OFFICE = 7,
+    FIRST_THERMAL_OR_BREAKER = 8,
+    FIRST_FIBER_LOOSE = 9,
+    FIRST_HACKER_BREACH = 10,
+    FIRST_HELPDESK_TICKET = 11,
+    SPRINT_INTRO = 12,
+    COUNT = 13
+};
+
+struct StoryChatEntry {
+    std::string badgeTitle;   // e.g. "TUTORIAL TIP" or "ACHIEVEMENT!"
+    std::string speaker;
+    std::string text;
+    int portraitId = 0;       // 0..5 = player char, 10=Boss, 11=Maya, 12=Dr.Vance, 13=Sam
+    int portraitExpr = 0;     // 0=neutral, 1=happy, 2=surprised
+    bool isAchievement = false;
+    float durationSec = 10.5f;
+};
+
+struct AchievementBannerState {
+    bool active = false;
+    std::string title;
+    std::string rewardText;
+    float timer = 0.0f;
+    float maxTimer = 4.6f;
+};
+
+struct ProgressionState {
+    uint32_t unlockedAchievementsMask = 0u;
+    uint32_t seenTutorialsMask = 0u;
+    int upgradesBought = 0;
+    int cratesInstalled = 0;
+    int maintenanceDone = 0;
+    int contractsCompleted = 0;
+    int rentsPaidOnTime = 0;
+    int minigamesMastered = 0;
+    float maxThroughputTok = 0.0f;
+
+    std::deque<StoryChatEntry> chatQueue;
+    bool chatActive = false;
+    StoryChatEntry activeChat{};
+    float activeChatTimer = 0.0f;
+
+    AchievementBannerState banner{};
+};
+
+struct UiState {
+    ActiveModal activeModal = ActiveModal::NONE;
+    int pcTab = 0;      // 0=Hardware Upgrades, 1=AI Contracts, 2=Payroll & Finance
+    int marketTab = 0;  // 0=Groceries & Meals, 1=Family Care & Home, 2=Personal Gear
+    int activeTextField = -1; // -1=none, 0=playerName, 1=datacenterName
+    float uiAnimTime = 0.0f;
+    std::string vendingLastDispensed;
+    bool vendingLastFailed = false;
+    std::string dialogueSpeaker;
+    std::string dialogueText;
+    int dialoguePortraitId = -1; // -1=auto/none, 0..5=player, 10=boss, 11=family, 12=doctor, 13=clerk
+    int dialoguePortraitExpr = 0; // 0=neutral, 1=happy, 2=surprised
+    float dialogueTimer = 0.0f;
+    std::string toastText;
+    float toastTimer = 0.0f;
+    sf::Color toastColor = TextureStyleSpec::SCHEM_GREEN;
+};
+
+// ============================================================================
+// TOP-LEVEL GAME CONTEXT
+// ============================================================================
+struct GameContext {
+    AppScreen appScreen = AppScreen::TITLE_MENU;
+    PlayerProfile profile;
+    SettingsState settings;
+    SaveSummary saveSummary;
+    IntroStoryState intro;
+    bool quitRequested = false;
+    float titleCamPhase = 0.0f;
+
+    WorldState world;
+    ServerRackState server;
+    TechnicianState tech;
+    EconomyState economy;
+    ProgressionState progression;
+    MinigameState minigame;
+    TransitionState transition;
+    UiState ui;
+    InputState input;
+
+    // Camera / viewport metrics (Module 1)
+    int screenWidth = 1920;
+    int screenHeight = 1080;
+    int integerScale = 2;
+    float baseDisplayScale = 1.0f;
+    float targetZoom = TextureStyleSpec::DEFAULT_USER_ZOOM;
+    float smoothZoom = TextureStyleSpec::DEFAULT_USER_ZOOM;
+    bool borderlessFullscreen = true;
+    sf::View worldView{};
+    sf::View uiView{};
+    sf::Vector2f smoothCamTarget = {0.0f, 0.0f};
+    double simTime = 0.0;
+};
+
+} // namespace yit

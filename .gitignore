@@ -1,0 +1,44 @@
+# Build & CMake artifacts
+/build/
+cmake-build-*/
+/out/
+*.exe
+*.dll
+*.pdb
+*.obj
+*.o
+*.a
+*.lib
+
+# Runtime save / config / QA outputs
+save_slot.json
+settings.json
+smoke_save_tmp.json
+qa_*.png
+
+# Non-essential development, tooling, art pipeline & documentation
+/art/
+/tools/
+/docs/
+GEMINI.md
+/.changelog/
+/CHANGELOG.pdf
+
+# Unused / legacy / generated asset artifacts
+/assets/ui/
+/assets/textures/manifest.json
+/assets/textures/characters/player_idle_left.png
+/assets/textures/characters/player_idle_right.png
+/assets/textures/characters/player_walk_left.png
+/assets/textures/characters/player_walk_right.png
+/assets/textures/ui/icon_jar.png
+/assets/textures/ui/icon_pot.png
+/assets/textures/ui/slider_grabber_hl.png
+
+# Python & OS/IDE files
+__pycache__/
+*.py[cod]
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
