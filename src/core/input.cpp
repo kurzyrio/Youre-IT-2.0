@@ -11,6 +11,7 @@ void InputState::ResetFrameEdges() {
     enterPressed = false;
     mouseLeftPressed = false;
     mouseLeftReleased = false;
+    mouseRightReleased = false;
     uiConsumedClick = false;
     mouseWheelDelta = 0.0f;
     windowResized = false;
@@ -59,6 +60,9 @@ void InputState::PollEvents(sf::RenderWindow& window) {
             if (mbr->button == sf::Mouse::Button::Left) {
                 mouseLeftDown = false;
                 mouseLeftReleased = true;
+                mouseScreenPos = {static_cast<float>(mbr->position.x), static_cast<float>(mbr->position.y)};
+            } else if (mbr->button == sf::Mouse::Button::Right) {
+                mouseRightReleased = true;
                 mouseScreenPos = {static_cast<float>(mbr->position.x), static_cast<float>(mbr->position.y)};
             }
         } else if (const auto* mm = event->getIf<sf::Event::MouseMoved>()) {

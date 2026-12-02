@@ -1,4 +1,5 @@
 #include "minigames.hpp"
+#include "campaign.hpp"
 #include "math_utils.hpp"
 #include "progression.hpp"
 #include "sim.hpp"
@@ -273,27 +274,35 @@ void FinalizeCircuitFix(GameContext& ctx, int rank, const AudioBank& audio) {
     if (mg.pcbIsFiber) {
         ctx.server.fiberLoose = false;
         ctx.server.fiberCrisisTimer = 125.0f;
+        if (ctx.server.fiberPatchKits > 0) ctx.server.fiberPatchKits -= 1;
     } else {
         ctx.server.breakerTripped = false;
+        if (ctx.server.spareFuses > 0) ctx.server.spareFuses -= 1;
     }
 
-    const double tip = (mg.resultRank >= 3) ? 28.0 : ((mg.resultRank == 2) ? 22.0 : 16.0);
+    // No free Personal profit from tripping your own PSU breaker! Fiber fixes still pay a bonus.
+    const double tip = mg.pcbIsFiber
+        ? ((mg.resultRank >= 3) ? 28.0 : ((mg.resultRank == 2) ? 22.0 : 16.0))
+        : 0.0;
     ctx.economy.personalMoney += tip;
-    ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 5.0f);
-    RecordPlayerAction(ctx, (mg.resultRank >= 3) ? 32.0f : ((mg.resultRank == 2) ? 25.0f : 18.0f));
+    ctx.tech.mood = std::min(100.0f, ctx.tech.mood + (mg.pcbIsFiber ? 5.0f : 2.0f));
+    RecordPlayerAction(ctx, mg.pcbIsFiber ? ((mg.resultRank >= 3) ? 32.0f : ((mg.resultRank == 2) ? 25.0f : 18.0f)) : 14.0f);
     RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
 
     audio.PlayCircuitSnap();
-    audio.PlayCoin();
+    if (tip > 0.5) audio.PlayCoin();
     NotifyMaintenanceDone(ctx, audio);
     NotifyMinigameCompleted(ctx, mg.resultRank, audio);
 
     const std::string what = mg.pcbIsFiber ? "FIBER TRUNK LOCKED!" : "MAIN BREAKER ENERGIZED!";
     const char rc = (mg.resultRank >= 3) ? 'S' : ((mg.resultRank == 2) ? 'A' : 'B');
     mg.resultHeadline = fmt::format("{}-RANK {}", rc, what);
-    mg.resultRewardLine = fmt::format("+${:.0f} Pers Emergency Bonus  |  +{} Shift Perf",
-                                      tip, (mg.resultRank >= 3) ? 32 : ((mg.resultRank == 2) ? 25 : 18));
-    ctx.ui.toastText = fmt::format("{} (+${:.0f} Pers Bonus)!", mg.resultHeadline, tip);
+    mg.resultRewardLine = mg.pcbIsFiber
+        ? fmt::format("-1 Patch Kit  |  +${:.0f} Pers Emergency Bonus", tip)
+        : fmt::format("-1 Spare Fuse ({} left)  |  SLA Fine Bleeding Stopped!", ctx.server.spareFuses);
+    ctx.ui.toastText = mg.pcbIsFiber
+        ? fmt::format("{} (-1 Patch Kit, +${:.0f} Pers)!", mg.resultHeadline, tip)
+        : fmt::format("{} (-1 Spare Fuse) - Upgrade PSU to prevent trips!", mg.resultHeadline);
     ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
     ctx.ui.toastTimer = 3.4f;
 }
@@ -367,6 +376,9 @@ void FinalizeThermalPaste(GameContext& ctx, int rank, const AudioBank& audio) {
         return;
     }
 
+    if (!(ctx.server.helpdesk.active && ctx.server.helpdesk.kind == 3) && ctx.server.thermalPasteTubes > 0) {
+        ctx.server.thermalPasteTubes -= 1;
+    }
     double streakBonus = 0.0;
     RegisterOpsStreak(ctx, {ctx.tech.pos.x, ctx.tech.pos.y - 42.0f}, audio, &streakBonus);
     const double baseTip = (mg.resultRank >= 3) ? 28.0 : ((mg.resultRank == 2) ? 20.0 : 14.0);
@@ -462,7 +474,7 @@ void FinalizeCookBrew(GameContext& ctx, int rank, const AudioBank& audio) {
         ctx.tech.stamina = ctx.tech.maxStamina;
         ctx.tech.coffeeBoostTimer = std::max(ctx.tech.coffeeBoostTimer, (mg.resultRank >= 3) ? 60.0f : 42.0f);
         RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
-        audio.PlayHeal();
+        audio.PlayDrinkSip();
         mg.resultHeadline = fmt::format("{}-RANK GOLDEN CREMA!", rc);
         mg.resultRewardLine = fmt::format("+{:.0f} Energy  |  +{:.0f} Mood  |  Full Stamina & Speed Surge!", eGain, mGain);
         SpawnFloatingTextPopup(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 38.0f},
@@ -481,13 +493,21 @@ void FinalizeCookBrew(GameContext& ctx, int rank, const AudioBank& audio) {
         ctx.tech.mood = std::min(100.0f, ctx.tech.mood + mGain);
         ctx.tech.stamina = ctx.tech.maxStamina;
         ctx.economy.familyHappiness = std::min(100.0f, ctx.economy.familyHappiness + famGain);
+        ctx.campaign.today.cookedWithMaya = true;
+        AddNpcBondXp(ctx, NpcBondId::MAYA, (mg.resultRank >= 3) ? 28 : 18, audio);
         RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
-        audio.PlayHeal();
+        audio.PlayEatCrunch();
         audio.PlayCoin();
+        bool packedLunch = false;
+        if (mg.resultRank >= 2 && HasFreeInventorySlot(ctx)) {
+            packedLunch = AddItemToInventory(ctx, InventoryItemKind::HOME_STIR_FRY, audio, true);
+        }
         NotifyHomeMealCooked(ctx, audio);
         mg.resultHeadline = fmt::format("{}-RANK HOME STIR-FRY!", rc);
-        mg.resultRewardLine = fmt::format("+{:.0f} Food  |  +{:.0f} Energy  |  +{:.0f} Mood  |  +{:.0f} Family!",
-                                          hGain, eGain, mGain, famGain);
+        mg.resultRewardLine = packedLunch
+            ? fmt::format("+{:.0f} Food  |  +{:.0f} Family  |  Packed Leftover Lunchbox in Bag!", hGain, famGain)
+            : fmt::format("+{:.0f} Food  |  +{:.0f} Energy  |  +{:.0f} Mood  |  +{:.0f} Family!",
+                          hGain, eGain, mGain, famGain);
         SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 32.0f},
                                WorldState::ParticleKind::HEART, 5);
         ctx.ui.toastText = fmt::format("Home Feast Cooked ({}-Rank): +{:.0f} Food & +{:.0f} Family Happiness!",
@@ -1243,10 +1263,11 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
             if (mg.oscPos <= 0.06f) { mg.oscPos = 0.06f; mg.oscDir = 1.0f; }
         }
 
-        // Draw crisp oscilloscope tuning needle & glowing spark tip
+        // Draw crisp oscilloscope tuning needle & glowing spark tip (Maya Lv3 Lucky Charm widens Gold band!)
+        const float luckyPad = (GetNpcHeartLevel(ctx, NpcBondId::MAYA) >= 3) ? 0.035f : 0.0f;
         const float needleX = oscRect.position.x + 12.0f + (oscRect.size.x - 24.0f) * mg.oscPos;
-        const bool inGold = (mg.oscPos >= 0.435f && mg.oscPos <= 0.565f);
-        const bool inCyan = (mg.oscPos >= 0.315f && mg.oscPos <= 0.685f);
+        const bool inGold = (mg.oscPos >= (0.435f - luckyPad) && mg.oscPos <= (0.565f + luckyPad));
+        const bool inCyan = (mg.oscPos >= (0.315f - luckyPad) && mg.oscPos <= (0.685f + luckyPad));
         const sf::Color needleCol = inGold ? TextureStyleSpec::SCHEM_AMBER
                                            : (inCyan ? TextureStyleSpec::SCHEM_TAB_CYAN : sf::Color{255, 250, 240, 255});
         DrawFilledRect(target, {{std::round(needleX - 2.0f), oscRect.position.y + 5.0f},

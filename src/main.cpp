@@ -1,5 +1,6 @@
 #include "assets.hpp"
 #include "audio.hpp"
+#include "campaign.hpp"
 #include "game_types.hpp"
 #include "math_utils.hpp"
 #include "minigames.hpp"
@@ -58,20 +59,31 @@ void HandleHotkeys(yit::GameContext& ctx, sf::RenderWindow& window,
             yit::CancelActiveMinigame(ctx);
             audio.PlayClick();
             return;
+        } else if (ctx.ui.activeModal == yit::ActiveModal::DAY_SUMMARY ||
+                   ctx.ui.activeModal == yit::ActiveModal::MOD_DRAFT ||
+                   ctx.ui.activeModal == yit::ActiveModal::DILEMMA ||
+                   ctx.ui.activeModal == yit::ActiveModal::CHAPTER_FINALE) {
+            // Protect mandatory narrative/choice modals from accidental Escape dismissal
+            return;
         } else if (ctx.ui.activeModal != yit::ActiveModal::NONE) {
             ctx.ui.activeModal = yit::ActiveModal::NONE;
-            audio.PlayClick();
+            audio.PlayModalWhoosh(false);
         } else if (ctx.tech.isPerformingTask) {
             ctx.tech.isPerformingTask = false;
             ctx.tech.taskProgress = 0.0f;
             ctx.tech.activeTaskAction = yit::InteractAction::NONE;
         } else if (ctx.appScreen == yit::AppScreen::PLAYING) {
             ctx.ui.activeModal = yit::ActiveModal::PAUSE_MENU;
-            audio.PlayClick();
+            audio.PlayModalWhoosh(true);
         }
     }
 
-    if (ctx.appScreen != yit::AppScreen::PLAYING || ctx.ui.activeModal == yit::ActiveModal::MINIGAME) {
+    if (ctx.appScreen != yit::AppScreen::PLAYING ||
+        ctx.ui.activeModal == yit::ActiveModal::MINIGAME ||
+        ctx.ui.activeModal == yit::ActiveModal::DAY_SUMMARY ||
+        ctx.ui.activeModal == yit::ActiveModal::MOD_DRAFT ||
+        ctx.ui.activeModal == yit::ActiveModal::DILEMMA ||
+        ctx.ui.activeModal == yit::ActiveModal::CHAPTER_FINALE) {
         return;
     }
 
@@ -79,35 +91,58 @@ void HandleHotkeys(yit::GameContext& ctx, sf::RenderWindow& window,
         return;
     }
 
-    if (ctx.input.IsKeyPressed(sf::Keyboard::Key::M)) {
-        ctx.ui.activeModal = (ctx.ui.activeModal == yit::ActiveModal::FAMILY_PHONE)
-                             ? yit::ActiveModal::NONE : yit::ActiveModal::FAMILY_PHONE;
+    auto toggleModal = [&](yit::ActiveModal m) {
+        const bool opening = (ctx.ui.activeModal != m);
+        ctx.ui.activeModal = opening ? m : yit::ActiveModal::NONE;
+        audio.PlayModalWhoosh(opening);
+    };
+
+    if (ctx.input.IsKeyPressed(sf::Keyboard::Key::J)) {
+        toggleModal(yit::ActiveModal::CHAPTER_ROADMAP);
+    } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::M)) {
+        toggleModal(yit::ActiveModal::FAMILY_PHONE);
         ctx.economy.unreadPhoneAlert = false;
-        audio.PlayClick();
     } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::T)) {
-        ctx.ui.activeModal = (ctx.ui.activeModal == yit::ActiveModal::ACHIEVEMENTS)
-                             ? yit::ActiveModal::NONE : yit::ActiveModal::ACHIEVEMENTS;
-        audio.PlayClick();
+        toggleModal(yit::ActiveModal::ACHIEVEMENTS);
     } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::G)) {
-        ctx.ui.activeModal = (ctx.ui.activeModal == yit::ActiveModal::GEAR_INVENTORY)
-                             ? yit::ActiveModal::NONE : yit::ActiveModal::GEAR_INVENTORY;
-        audio.PlayClick();
+        toggleModal(yit::ActiveModal::GEAR_INVENTORY);
     } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::H) || ctx.input.IsKeyPressed(sf::Keyboard::Key::F1)) {
-        ctx.ui.activeModal = (ctx.ui.activeModal == yit::ActiveModal::HELP_CONTROLS)
-                             ? yit::ActiveModal::NONE : yit::ActiveModal::HELP_CONTROLS;
+        toggleModal(yit::ActiveModal::HELP_CONTROLS);
+    } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Tab) && ctx.ui.activeModal == yit::ActiveModal::NONE) {
+        ctx.ui.missionTrackerExpanded = !ctx.ui.missionTrackerExpanded;
         audio.PlayClick();
     }
 
     if (ctx.progression.chatActive &&
+        ctx.progression.storyOpenGraceTimer <= 0.0f &&
         (ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) || ctx.input.enterPressed)) {
-        yit::DismissActiveStoryChat(ctx.progression);
-        audio.PlayClick();
+        const float fullLen = static_cast<float>(ctx.progression.activeChat.text.size());
+        if (ctx.progression.storyTypewriterChars + 0.5f < fullLen) {
+            ctx.progression.storyTypewriterChars = fullLen;
+            audio.PlayClick();
+        } else {
+            yit::DismissActiveStoryChat(ctx.progression);
+            audio.PlayClick();
+        }
         return;
     }
 
     if (ctx.ui.activeModal == yit::ActiveModal::NONE) {
+        // 5-Slot Player Inventory Hotkeys [1]..[5]
+        static constexpr sf::Keyboard::Key kInvKeys[5] = {
+            sf::Keyboard::Key::Num1, sf::Keyboard::Key::Num2, sf::Keyboard::Key::Num3,
+            sf::Keyboard::Key::Num4, sf::Keyboard::Key::Num5
+        };
+        for (int s = 0; s < yit::kMaxInventorySlots; ++s) {
+            if (ctx.input.IsKeyPressed(kInvKeys[s])) {
+                yit::UseInventorySlot(ctx, s, audio);
+                return;
+            }
+        }
         if (ctx.input.IsKeyPressed(sf::Keyboard::Key::E) || ctx.input.IsKeyPressed(sf::Keyboard::Key::Space)) {
             yit::TriggerInteraction(ctx, audio);
+        } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Q)) {
+            yit::TriggerQuickBoltInstall(ctx, audio);
         }
     }
 }
@@ -116,13 +151,16 @@ void HandleWorldClicks(yit::GameContext& ctx, const yit::AudioBank& audio) {
     if (!ctx.input.windowFocused || ctx.input.uiConsumedClick) return;
     if (ctx.transition.inputLocked || ctx.transition.phase != yit::TransitionPhase::NONE) return;
     if (ctx.ui.activeModal != yit::ActiveModal::NONE) return;
+    if (ctx.progression.chatActive && ctx.settings.storyWaitForConfirm) return;
     if (!ctx.input.mouseLeftReleased) return;
 
     const sf::Vector2f mScreen = ctx.input.mouseScreenPos;
     const bool inTopBar = (mScreen.y < 108.0f);
+    const bool inSideMission = (mScreen.x < 340.0f && mScreen.y >= 84.0f && mScreen.y < 130.0f);
+    const bool inBottomBag = (mScreen.x < 448.0f && mScreen.y > static_cast<float>(ctx.screenHeight) - 126.0f);
     const bool inBottomDock = (mScreen.y > static_cast<float>(ctx.screenHeight) - 64.0f &&
-                               mScreen.x > static_cast<float>(ctx.screenWidth) - 600.0f);
-    if (!inTopBar && !inBottomDock) {
+                               mScreen.x > static_cast<float>(ctx.screenWidth) - 670.0f);
+    if (!inTopBar && !inSideMission && !inBottomBag && !inBottomDock) {
         const sf::Vector2f mWorld = yit::ScreenToWorldExact(ctx, mScreen);
         yit::TriggerInteractionAtPoint(ctx, mWorld, audio, 72.0f);
     }
@@ -168,6 +206,8 @@ int main(int argc, char** argv) {
     yit::InitTraffic(ctx.world);
     yit::InitServerSim(ctx.server);
     yit::InitLifeSim(ctx.tech, ctx.economy);
+    yit::InitCampaign(ctx.campaign);
+    yit::ResetTodayLedger(ctx);
     ctx.smoothCamTarget = {ctx.tech.pos.x, ctx.tech.pos.y - 14.0f};
     yit::UpdateCameraAndViewport(ctx, window, 0.0f);
 
@@ -766,6 +806,7 @@ int main(int argc, char** argv) {
         {
             yit::GameContext dCtx = ctx;
             yit::ApplyCharacterStartingPerk(dCtx);
+            dCtx.economy.dayNumber = 2; // Day 2 vendor catalog open (tests all 5 crate types end-to-end)
             dCtx.economy.companyMoney = 2500.0;
             dCtx.world.activeScene = yit::SceneId::INTERIOR_DATACENTER;
 
@@ -825,6 +866,488 @@ int main(int argc, char** argv) {
             deliveryInstallFlowPass = okUplink && okPsu && okFan && okHbm && okCore;
         }
 
+        // Verify v2.6 Emotional & Addictive Loop: Campaign Chapters, Mods, Bonds, Home Tiers 1-4,
+        // End-of-Day Settlement, Surges, Flow Overdrive, Dilemmas, Quick Bolt-In & Save v4 Round-Trip!
+        bool campaignEngagementPass = false;
+        {
+            yit::GameContext cCtx = ctx;
+            yit::ApplyCharacterStartingPerk(cCtx);
+            cCtx.economy.personalMoney = 2000.0;
+            cCtx.economy.companyMoney = 3000.0;
+
+            // 1. Home Tiers 1 -> 4 + Mortgage Payoff + Zero Blueprint Audit Errors!
+            const bool h2 = yit::BuyHomeUpgrade(cCtx, audio) && (cCtx.economy.homeUpgradeTier == 2);
+            const bool h3 = yit::BuyHomeUpgrade(cCtx, audio) && (cCtx.economy.homeUpgradeTier == 3);
+            const bool h4 = yit::BuyHomeUpgrade(cCtx, audio) && (cCtx.economy.homeUpgradeTier == 4) &&
+                            cCtx.campaign.mortgagePaidOff && (cCtx.economy.rentDueAmount <= 0.01f);
+            std::vector<std::string> homeAuditErrs;
+            const bool homeAuditOk = yit::AuditWorldBlueprints(cCtx.world, homeAuditErrs);
+
+            // 2. 5-Heart NPC Bonds + Perks
+            yit::AddNpcBondXp(cCtx, yit::NpcBondId::MAYA, 450, audio, true);
+            yit::AddNpcBondXp(cCtx, yit::NpcBondId::MR_HALE, 450, audio, true);
+            const bool bondsOk = (yit::GetNpcHeartLevel(cCtx, yit::NpcBondId::MAYA) == 5) &&
+                                 (yit::GetNpcHeartLevel(cCtx, yit::NpcBondId::MR_HALE) == 5) &&
+                                 (cCtx.economy.salaryRateFraction >= 0.29f);
+
+            // 3. Architecture Mod Draft + Synergy Effects (Lean Kernel + Capacitor Bank + Overdrive!)
+            yit::PrepareModDraft(cCtx);
+            const bool draftOk = cCtx.campaign.modDraftReady && yit::SelectDraftMod(cCtx, 0, audio) &&
+                                 (cCtx.campaign.equippedModCount == 1);
+            // Force Capacitor Bank & test real PSU overload (> 1.18 * psuMaxKW)
+            cCtx.campaign.equippedMods[1] = static_cast<int>(yit::ArchitectureModId::CAPACITOR_BANK);
+            cCtx.campaign.equippedModCount = 2;
+            cCtx.server.psuMaxKW = 0.20f;
+            cCtx.server.breakerTripped = false;
+            cCtx.campaign.capacitorUsedToday = false;
+            yit::UpdateServerSim(cCtx, audio, FIXED_DT);
+            const bool capacitorSaved = !cCtx.server.breakerTripped && cCtx.campaign.capacitorUsedToday &&
+                                        (cCtx.campaign.overdriveTimer >= 10.0f);
+            cCtx.server.psuMaxKW = 4.0f; // Restore healthy headroom for remaining checks!
+
+            // 4. Flow Overdrive Ignition at x5 Streak!
+            cCtx.campaign.overdriveTimer = 0.0f;
+            cCtx.tech.opsStreakCount = 0;
+            for (int k = 0; k < 5; ++k) {
+                yit::RegisterOpsStreak(cCtx, {100.0f, 100.0f}, audio, nullptr);
+            }
+            const bool overdriveOk = (cCtx.campaign.overdriveTimer >= 24.0f);
+
+            // 5. Chapter 1 Goals -> Climax Surge -> Promotion to Chapter 2!
+            cCtx.progression.contractsCompleted = 1;
+            cCtx.progression.rentsPaidOnTime = 1;
+            cCtx.progression.maxThroughputTok = 85.0f;
+            const auto ch1 = yit::EvaluateChapterStatus(cCtx);
+            const bool climaxStarted = ch1.readyForClimax && yit::TriggerChapterClimax(cCtx, audio) &&
+                                       cCtx.campaign.surge.active;
+            cCtx.campaign.surge.reqProgress = cCtx.campaign.surge.reqTarget + 5.0f;
+            yit::UpdateTrafficSurge(cCtx, audio, FIXED_DT);
+            const bool promotedCh2 = !cCtx.campaign.surge.active && (cCtx.campaign.chapter == 2) &&
+                                     (cCtx.ui.activeModal == yit::ActiveModal::CHAPTER_FINALE);
+
+            // 6. End-of-Day Settlement -> Tomorrow Forecast -> Start Next Day!
+            const int dayBefore = cCtx.economy.dayNumber;
+            yit::BeginEndOfDaySettlement(cCtx, audio, false);
+            const bool daySumOpened = (cCtx.ui.activeModal == yit::ActiveModal::DAY_SUMMARY) &&
+                                      !cCtx.campaign.lastDaySummary.mayaReaction.empty();
+            const auto nextFc = cCtx.campaign.tomorrowForecast;
+            yit::StartNextDayFromSummary(cCtx, audio);
+            const bool nextDayOk = (cCtx.economy.dayNumber == dayBefore + 1) &&
+                                   (cCtx.campaign.todayForecast == nextFc);
+
+            // 7. Moral Dilemma Choice + Save v4 Round-Trip!
+            if (!cCtx.campaign.dilemma.active) {
+                yit::TriggerDilemma(cCtx, 0, audio);
+            }
+            yit::ResolveDilemmaChoice(cCtx, true, audio);
+            const bool dilemmaOk = !cCtx.campaign.dilemma.active && (cCtx.campaign.totalDilemmasResolved >= 1);
+
+            const std::string v4Save = qaDir.empty() ? "smoke_v4_tmp.json" : (qaDir + "/smoke_v4_tmp.json");
+            yit::GameContext loadedV4{};
+            const bool v4RoundTrip = yit::SaveGameToDisk(cCtx, v4Save) &&
+                                     yit::LoadGameFromDisk(loadedV4, v4Save) &&
+                                     (loadedV4.campaign.chapter == 2) &&
+                                     (loadedV4.campaign.equippedModCount == 2) &&
+                                     (loadedV4.economy.homeUpgradeTier == 4) &&
+                                     loadedV4.campaign.mortgagePaidOff &&
+                                     (yit::GetNpcHeartLevel(loadedV4, yit::NpcBondId::MAYA) == 5);
+            std::error_code ec4;
+            std::filesystem::remove(v4Save, ec4);
+
+            // 8. Quick Bolt-In ([Q] fast install with rank=0 -> no double charge, consumes crate!)
+            cCtx.tech.heldItem = yit::HeldItemKind::HARDWARE_CRATE;
+            cCtx.tech.carriedOrder = {yit::PendingUpgradeKind::COOLING_FAN, 0, "Cooling Fan", 0.0f};
+            const int fPrev = cCtx.server.coolingFansInstalled;
+            const bool quickBoltOk = yit::CompleteCarriedHardwareInstall(cCtx, 0, audio) &&
+                                     (cCtx.server.coolingFansInstalled == fPrev + 1) &&
+                                     (cCtx.tech.heldItem == yit::HeldItemKind::NONE);
+
+            campaignEngagementPass = h2 && h3 && h4 && homeAuditOk && bondsOk && draftOk &&
+                                     capacitorSaved && overdriveOk && climaxStarted && promotedCh2 &&
+                                     daySumOpened && nextDayOk && dilemmaOk && v4RoundTrip && quickBoltOk;
+        }
+
+        // Verify v2.7 Hardcore Engineering & Challenge Systems:
+        // Strict Upgrade/Contract Prerequisites, Live SLA Fines & Contract Cancellation,
+        // Thermal Silicon Burnout & Workbench Repair, Spare Parts + Emergency Credit + Debt Freeze,
+        // Shift Electricity Bill, Late Rent Compounding Fee, Exhaustion ER Collapse & Save Round-Trip!
+        bool hardcoreChallengePass = false;
+        std::string hcDiag;
+        {
+            yit::GameContext hc = ctx;
+            hc.profile.difficulty = yit::DifficultyLevel::MID;
+            yit::ApplyCharacterStartingPerk(hc);
+            hc.ui.activeModal = yit::ActiveModal::NONE;
+            hc.economy.companyMoney = 1200.0;
+            hc.economy.personalMoney = 200.0;
+            hc.economy.companyDebt = 0.0;
+
+            // 1. Strict Upgrade & Contract Prerequisites
+            std::string reason;
+            const bool c2BlockedT1 = !yit::CanOrderHardwareUpgrade(hc, yit::PendingUpgradeKind::UNLOCK_CLUSTER, 1, &reason);
+            const bool roomT2Blocked = !yit::CanOrderHardwareUpgrade(hc, yit::PendingUpgradeKind::ROOM_TIER, 0, &reason);
+            const bool agiContractBlocked = !yit::CanSelectContract(hc, 4, &reason);
+            const bool codepilotBlocked = !yit::CanSelectContract(hc, 1, &reason);
+
+            // Unlock Room Tier 2 + PSU Lv2 + 4 C1 cores -> C2 unlocks cleanly!
+            hc.world.datacenterRoomTier = 2;
+            hc.server.psuLevel = 2;
+            hc.server.clusters[0].installedCores = 4;
+            const bool c2UnlockedT2 = yit::CanOrderHardwareUpgrade(hc, yit::PendingUpgradeKind::UNLOCK_CLUSTER, 1, &reason);
+
+            // Clock Lv3 requires 4+ Fans & PSU Lv2
+            hc.server.clusters[0].clockLevel = 2;
+            hc.server.coolingFansInstalled = 2;
+            const bool clk3Blocked = !yit::CanOrderHardwareUpgrade(hc, yit::PendingUpgradeKind::CLOCK, 0, &reason);
+            hc.server.coolingFansInstalled = 4;
+            const bool clk3Allowed = yit::CanOrderHardwareUpgrade(hc, yit::PendingUpgradeKind::CLOCK, 0, &reason);
+            const bool prereqsOk = c2BlockedT1 && roomT2Blocked && agiContractBlocked && codepilotBlocked &&
+                                   c2UnlockedT2 && clk3Blocked && clk3Allowed;
+
+            // 2. Live SLA Breach Fines & Client Contract Cancellation (<40% SLA)
+            hc.economy.companyMoney = 250.0;
+            hc.server.totalFinesToday = 0.0;
+            hc.server.breakerTripped = true;
+            for (int f = 0; f < 180; ++f) {
+                hc.simTime += static_cast<double>(FIXED_DT);
+                yit::UpdateServerSim(hc, audio, FIXED_DT);
+            }
+            const bool liveFineOk = (hc.economy.companyMoney < 248.5) && (hc.server.totalFinesToday > 1.0);
+
+            hc.server.breakerTripped = false;
+            hc.server.currentJobIndex = 1;
+            hc.server.jobRequestsCompleted = 40.0f;
+            hc.campaign.contractSla01 = 0.34f;
+            hc.campaign.reputationStars = 3;
+            hc.server.contractsCancelled = 0;
+            const double corpPreCancel = hc.economy.companyMoney;
+            yit::UpdateServerSim(hc, audio, FIXED_DT);
+            const bool cancelOk = (hc.server.contractsCancelled == 1) &&
+                                  (hc.server.currentJobIndex == 0) &&
+                                  (hc.campaign.reputationStars == 2) &&
+                                  (hc.economy.companyMoney < corpPreCancel - 50.0);
+
+            // 3. Thermal Silicon Burnout (>88C for 10s) & Workbench Repair ($45 + 1 Paste)
+            hc.server.clusters[0].installedCores = 3;
+            hc.server.clusters[0].damagedCores = 0;
+            hc.server.burntFans = 0;
+            hc.server.coolingFansInstalled = 1;
+            hc.server.ambientTempC = 86.0f;
+            hc.server.currentTempC = 92.5f;
+            hc.server.overheatDamageTimer = 9.95f;
+            hc.server.thermalPasteTubes = 2;
+            hc.economy.companyMoney = 250.0;
+            for (int f = 0; f < 10; ++f) {
+                hc.server.currentTempC = 92.5f;
+                hc.simTime += static_cast<double>(FIXED_DT);
+                yit::UpdateServerSim(hc, audio, FIXED_DT);
+            }
+            const bool burnoutTriggered = yit::HasDamagedHardware(hc);
+            const double corpPreRep = hc.economy.companyMoney;
+            const bool repairOk = burnoutTriggered &&
+                                  yit::RepairDamagedHardware(hc, audio) &&
+                                  !yit::HasDamagedHardware(hc) &&
+                                  (hc.server.thermalPasteTubes == 1) &&
+                                  (std::abs((corpPreRep - hc.economy.companyMoney) - 45.0) < 0.01);
+
+            // 4. Spare Parts Emergency Credit + $300 Debt Freeze + Repay & Credit Line
+            hc.server.spareFuses = 0;
+            hc.economy.companyMoney = 0.0;
+            hc.economy.companyDebt = 0.0;
+            const bool emergPartOk = yit::BuySparePartPack(hc, 0, audio) &&
+                                     (hc.server.spareFuses == 3) &&
+                                     (hc.economy.companyDebt >= 15.0);
+            hc.economy.companyDebt = 310.0;
+            hc.economy.companyMoney = 500.0;
+            const bool debtFreezeBlocks = !yit::CanOrderHardwareUpgrade(hc, yit::PendingUpgradeKind::UPLINK, 0, &reason);
+            const bool repayUnlocks = yit::RepayCompanyDebt(hc, 100.0, audio) &&
+                                      (hc.economy.companyDebt < 215.0) &&
+                                      yit::CanOrderHardwareUpgrade(hc, yit::PendingUpgradeKind::UPLINK, 0, &reason);
+            const double debtPreLoan = hc.economy.companyDebt;
+            const double corpPreLoan = hc.economy.companyMoney;
+            const bool creditLineOk = yit::TakeEmergencyCreditLine(hc, audio) &&
+                                      (hc.economy.companyMoney >= corpPreLoan + 149.0) &&
+                                      (hc.economy.companyDebt >= debtPreLoan + 170.0);
+
+            // 5. Shift Electricity Bill, Late Rent Compounding Fee & Exhaustion ER Collapse
+            hc.economy.companyMoney = 300.0;
+            hc.economy.companyDebt = 0.0;
+            hc.server.totalPowerBillsToday = 0.0;
+            hc.server.shiftPowerKWhAccum = 48.0f;
+            hc.economy.shiftTimer = hc.economy.shiftPeriodSec - 0.005f;
+            hc.economy.shiftActionCount = 2;
+            hc.economy.shiftPerformanceScore = 60.0f;
+            yit::UpdateLifeSim(hc, audio, FIXED_DT);
+            const bool powerBillOk = (hc.server.totalPowerBillsToday > 1.0);
+
+            hc.campaign.mortgagePaidOff = false;
+            hc.economy.rentOverdue = true;
+            hc.economy.rentDueAmount = 80.0f;
+            hc.economy.lateRentFees = 0.0f;
+            hc.economy.rentTimerSec = 0.005f;
+            yit::UpdateLifeSim(hc, audio, FIXED_DT);
+            const bool lateRentOk = (hc.economy.lateRentFees >= 20.0f) && (hc.economy.rentDueAmount >= 100.0f);
+
+            hc.world.activeScene = yit::SceneId::EXTERIOR_CITY;
+            hc.transition.phase = yit::TransitionPhase::NONE;
+            hc.transition.medicalWarp = false;
+            hc.economy.personalMoney = 100.0;
+            hc.tech.energy = 0.0f;
+            hc.tech.collapseWarningTimer = 4.95f;
+            for (int f = 0; f < 10; ++f) {
+                yit::UpdateLifeSim(hc, audio, FIXED_DT);
+            }
+            const bool collapseOk = hc.transition.medicalWarp && (hc.tech.energy >= 40.0f) &&
+                                    (hc.economy.personalMoney < 100.0);
+
+            // 6. Save/Load Round-Trip for v2.7 Hardcore Fields
+            hc.economy.companyDebt = 123.5;
+            hc.economy.lateRentFees = 25.0f;
+            hc.server.clusters[0].installedCores = 3;
+            hc.server.clusters[0].damagedCores = 1;
+            hc.server.coolingFansInstalled = 3;
+            hc.server.burntFans = 1;
+            hc.server.spareFuses = 5;
+            hc.server.thermalPasteTubes = 4;
+            hc.server.fiberPatchKits = 3;
+            hc.server.contractsCancelled = 2;
+            const std::string v27Save = qaDir.empty() ? "smoke_v27_tmp.json" : (qaDir + "/smoke_v27_tmp.json");
+            yit::GameContext loaded27{};
+            const bool save27Ok = yit::SaveGameToDisk(hc, v27Save) &&
+                                  yit::LoadGameFromDisk(loaded27, v27Save) &&
+                                  (std::abs(loaded27.economy.companyDebt - 123.5) < 0.01) &&
+                                  (std::abs(loaded27.economy.lateRentFees - 25.0f) < 0.01f) &&
+                                  (loaded27.server.clusters[0].damagedCores == 1) &&
+                                  (loaded27.server.burntFans == 1) &&
+                                  (loaded27.server.spareFuses == 5) &&
+                                  (loaded27.server.thermalPasteTubes == 4) &&
+                                  (loaded27.server.fiberPatchKits == 3) &&
+                                  (loaded27.server.contractsCancelled == 2);
+            std::error_code ec27;
+            std::filesystem::remove(v27Save, ec27);
+
+            hcDiag = fmt::format("pre:{} fine:{} canc:{} rep:{} part:{} frz:{} rpay:{} cred:{} pwr:{} rent:{} col:{} sav:{}",
+                                 prereqsOk ? 1 : 0, liveFineOk ? 1 : 0, cancelOk ? 1 : 0, repairOk ? 1 : 0,
+                                 emergPartOk ? 1 : 0, debtFreezeBlocks ? 1 : 0, repayUnlocks ? 1 : 0,
+                                 creditLineOk ? 1 : 0, powerBillOk ? 1 : 0, lateRentOk ? 1 : 0,
+                                 collapseOk ? 1 : 0, save27Ok ? 1 : 0);
+            hardcoreChallengePass = prereqsOk && liveFineOk && cancelOk && repairOk &&
+                                    emergPartOk && debtFreezeBlocks && repayUnlocks && creditLineOk &&
+                                    powerBillOk && lateRentOk && collapseOk && save27Ok;
+        }
+
+        // Verify v2.8 Staged Hardware Availability ("Not Available Yet"), Global Chip Shortages & Calm Story Flow!
+        bool techGatesFlowPass = false;
+        std::string v28Diag;
+        {
+            yit::GameContext f = ctx;
+            f.profile.difficulty = yit::DifficultyLevel::MID;
+            yit::ApplyCharacterStartingPerk(f);
+            yit::InitProgression(f.progression);
+            yit::InitCampaign(f.campaign);
+            f.economy.dayNumber = 1;
+            f.economy.companyMoney = 1200.0;
+            f.economy.companyDebt = 0.0;
+            f.server.totalRequestsIn = 40.0f;
+            f.server.clusters[0].installedCores = 2;
+            f.server.activeShortage = yit::SupplyShortageKind::NONE;
+
+            // 1. Day 1 Starter Availability: Fans, HBM, Batch Slots & Clock are NOT AVAILABLE YET!
+            std::string r;
+            const bool fanLockedD1   = !yit::CanOrderHardwareUpgrade(f, yit::PendingUpgradeKind::COOLING_FAN, 0, &r) && (r.rfind("UNAVAILABLE:", 0) == 0);
+            const bool hbmLockedD1   = !yit::CanOrderHardwareUpgrade(f, yit::PendingUpgradeKind::HBM, 0, &r) && (r.rfind("UNAVAILABLE:", 0) == 0);
+            const bool batchLockedD1 = !yit::CanOrderHardwareUpgrade(f, yit::PendingUpgradeKind::BATCH_SLOTS, 0, &r) && (r.rfind("UNAVAILABLE:", 0) == 0);
+            const bool clkLockedD1   = !yit::CanOrderHardwareUpgrade(f, yit::PendingUpgradeKind::CLOCK, 0, &r) && (r.rfind("UNAVAILABLE:", 0) == 0);
+            const bool coreOkD1      = yit::CanOrderHardwareUpgrade(f, yit::PendingUpgradeKind::CLUSTER_CORE, 0, &r);
+            const bool psuOkD1       = yit::CanOrderHardwareUpgrade(f, yit::PendingUpgradeKind::PSU, 0, &r);
+            const bool day1GatesOk   = fanLockedD1 && hbmLockedD1 && batchLockedD1 && clkLockedD1 && coreOkD1 && psuOkD1;
+
+            // 2. Milestone Unlock: 310 REQ + 3 C1 Cores unlocks Fans, HBM & Batch Slots; Clock unlocks Day 3!
+            f.server.totalRequestsIn = 310.0f;
+            f.server.clusters[0].installedCores = 3;
+            const bool fanUnlocked   = yit::CanOrderHardwareUpgrade(f, yit::PendingUpgradeKind::COOLING_FAN, 0, &r);
+            const bool hbmUnlocked   = yit::CanOrderHardwareUpgrade(f, yit::PendingUpgradeKind::HBM, 0, &r);
+            const bool batchUnlocked = yit::CanOrderHardwareUpgrade(f, yit::PendingUpgradeKind::BATCH_SLOTS, 0, &r);
+            const bool clkStillLock  = !yit::CanOrderHardwareUpgrade(f, yit::PendingUpgradeKind::CLOCK, 0, &r);
+            f.economy.dayNumber = 3;
+            const bool clkUnlockedD3 = yit::CanOrderHardwareUpgrade(f, yit::PendingUpgradeKind::CLOCK, 0, &r);
+            const bool unlocksOk     = fanUnlocked && hbmUnlocked && batchUnlocked && clkStillLock && clkUnlockedD3;
+
+            // 3. Global Chip Supply Shortage blocks ONLY backordered category, never PSU!
+            f.server.activeShortage = yit::SupplyShortageKind::HBM_MEMORY;
+            const bool hbmBackordered = !yit::CanOrderHardwareUpgrade(f, yit::PendingUpgradeKind::HBM, 0, &r) && (r.rfind("OUT OF STOCK:", 0) == 0);
+            const bool psuNeverBlocked = yit::CanOrderHardwareUpgrade(f, yit::PendingUpgradeKind::PSU, 0, &r);
+            const bool shortageOk = hbmBackordered && psuNeverBlocked;
+
+            // 4. Calm Story Flow: No tutorial+achievement double-stack, Vex stays off on Day 1, Dilemma delays calmly!
+            yit::InitProgression(f.progression);
+            f.settings.tutorialChatsEnabled = true;
+            yit::NotifySceneEntered(f, yit::SceneId::INTERIOR_DATACENTER, audio);
+            const bool noDoubleStack = f.progression.chatActive && f.progression.chatQueue.empty() &&
+                                       f.progression.banner.active &&
+                                       yit::IsAchievementUnlocked(f.progression, yit::AchievementId::FIRST_BOOT);
+
+            f.economy.dayNumber = 1;
+            f.server.totalRequestsIn = 400.0f;
+            f.server.hackerBreachActive = false;
+            f.server.hackerCooldownTimer = 0.01f;
+            yit::UpdateServerSim(f, audio, FIXED_DT);
+            const bool vexWaitsForAct2 = !f.server.hackerBreachActive;
+
+            f.economy.dayNumber = 2;
+            f.campaign.lastDilemmaDay = 0;
+            f.campaign.dilemma.active = false;
+            yit::BeginEndOfDaySettlement(f, audio, false);
+            yit::StartNextDayFromSummary(f, audio); // Advances to Day 3!
+            const bool calmDilemmaDelay = !f.campaign.dilemma.active && (f.campaign.pendingDilemmaDelaySec >= 10.0f);
+
+            // 5. Save Round-Trip for v2.8 Supply Shortage & Notice Mask
+            f.server.activeShortage = yit::SupplyShortageKind::COOLING_FANS;
+            f.server.tomorrowShortage = yit::SupplyShortageKind::HBM_MEMORY;
+            f.server.unlockedHardwareNoticeMask = 0x05u;
+            const std::string v28Save = qaDir.empty() ? "smoke_v28_tmp.json" : (qaDir + "/smoke_v28_tmp.json");
+            yit::GameContext loaded28{};
+            const bool save28Ok = yit::SaveGameToDisk(f, v28Save) &&
+                                  yit::LoadGameFromDisk(loaded28, v28Save) &&
+                                  (loaded28.server.activeShortage == yit::SupplyShortageKind::COOLING_FANS) &&
+                                  (loaded28.server.tomorrowShortage == yit::SupplyShortageKind::HBM_MEMORY) &&
+                                  (loaded28.server.unlockedHardwareNoticeMask == 0x05u);
+            std::error_code ec28;
+            std::filesystem::remove(v28Save, ec28);
+
+            v28Diag = fmt::format("d1:{} unl:{} sht:{} nostk:{} vex2:{} dil:{} sav:{}",
+                                  day1GatesOk ? 1 : 0, unlocksOk ? 1 : 0, shortageOk ? 1 : 0,
+                                  noDoubleStack ? 1 : 0, vexWaitsForAct2 ? 1 : 0,
+                                  calmDilemmaDelay ? 1 : 0, save28Ok ? 1 : 0);
+            techGatesFlowPass = day1GatesOk && unlocksOk && shortageOk && noDoubleStack &&
+                                vexWaitsForAct2 && calmDilemmaDelay && save28Ok;
+        }
+
+        // Verify v2.9 Genshin-Style Side Mission Tracker, Manual Story Cards, 5-Slot Inventory & +10 New SFX!
+        bool v29MissionsInvAudioPass = false;
+        std::string v29Diag;
+        {
+            yit::GameContext g = ctx;
+            g.profile.difficulty = yit::DifficultyLevel::MID;
+            yit::ApplyCharacterStartingPerk(g);
+            yit::InitProgression(g.progression);
+            g.world.activeScene = yit::SceneId::INTERIOR_DATACENTER;
+
+            // 1. 5-Slot Inventory Cap, Use, Drop & Portable Air Can
+            g.tech.inventory = {};
+            const bool add5 = yit::AddItemToInventory(g, yit::InventoryItemKind::ICED_ESPRESSO, audio, true) &&
+                              yit::AddItemToInventory(g, yit::InventoryItemKind::BENTO_BOX, audio, true) &&
+                              yit::AddItemToInventory(g, yit::InventoryItemKind::CAT_TREATS, audio, true) &&
+                              yit::AddItemToInventory(g, yit::InventoryItemKind::PORTABLE_AIR_CAN, audio, true) &&
+                              yit::AddItemToInventory(g, yit::InventoryItemKind::TAKEOUT_RAMEN, audio, true) &&
+                              (yit::CountInventoryUsedSlots(g) == 5);
+            const bool capReject6th = !yit::AddItemToInventory(g, yit::InventoryItemKind::WATER_BOTTLE, audio, true) &&
+                                      (yit::CountInventoryUsedSlots(g) == 5);
+            g.tech.energy = 40.0f;
+            const bool useDrinkOk = yit::UseInventorySlot(g, 0, audio) && (g.tech.energy > 60.0f) &&
+                                    (yit::CountInventoryUsedSlots(g) == 4);
+            g.server.dustLevel = 0.70f;
+            const bool useAirOk = yit::UseInventorySlot(g, 3, audio) && (g.server.dustLevel < 0.35f) &&
+                                  (yit::CountInventoryUsedSlots(g) == 3);
+            const bool dropOk = yit::DropInventorySlot(g, 1, audio) && (yit::CountInventoryUsedSlots(g) == 2);
+            const bool invOk = add5 && capReject6th && useDrinkOk && useAirOk && dropOk;
+
+            // 2. Genshin-Style Side Mission Tracker Steps & Live Alerts
+            const auto mv0 = yit::BuildMissionTrackerView(g);
+            const bool m1Start = (mv0.missionNum == 1) && (mv0.stepCount == 4) && mv0.steps[0].active && !mv0.steps[0].completed;
+            yit::TryUnlockAchievement(g, yit::AchievementId::FIRST_BOOT, audio);
+            yit::TryUnlockAchievement(g, yit::AchievementId::PIPELINE_INSPECTOR, audio);
+            g.server.deliveredCrates.push_back({yit::PendingUpgradeKind::UPLINK, 0, "Fiber Uplink", 0.0f});
+            const auto mv1 = yit::BuildMissionTrackerView(g);
+            const bool m1Advance = mv1.steps[0].completed && mv1.steps[1].completed && mv1.steps[2].active &&
+                                   (mv1.sideTaskCount >= 1);
+            const bool missionOk = m1Start && m1Advance;
+
+            // 3. Manual-Advance Story Card never auto-vanishes while storyWaitForConfirm=true!
+            yit::InitProgression(g.progression);
+            g.settings.storyWaitForConfirm = true;
+            g.settings.tutorialChatsEnabled = true;
+            yit::TriggerTutorial(g, yit::TutorialId::ENTER_DATACENTER, audio);
+            for (int f = 0; f < 30 * 60; ++f) {
+                yit::UpdateProgression(g, audio, FIXED_DT);
+            }
+            const bool stayedOpen = g.progression.chatActive;
+            yit::DismissActiveStoryChat(g.progression);
+            const bool dismissedClean = !g.progression.chatActive;
+            const bool storyPaceOk = stayedOpen && dismissedClean;
+
+            // 4. All 10 New Procedural SFX Buffers Initialized
+            const bool sfxOk = (audio.bufQuestStep.getSampleCount() > 0u) &&
+                               (audio.bufQuestComplete.getSampleCount() > 0u) &&
+                               (audio.bufBagPickup.getSampleCount() > 0u) &&
+                               (audio.bufSlotSwitch.getSampleCount() > 0u) &&
+                               (audio.bufEatCrunch.getSampleCount() > 0u) &&
+                               (audio.bufDrinkSip.getSampleCount() > 0u) &&
+                               (audio.bufCashRegister.getSampleCount() > 0u) &&
+                               (audio.bufErrorBuzz.getSampleCount() > 0u) &&
+                               (audio.bufModalOpen.getSampleCount() > 0u) &&
+                               (audio.bufModalClose.getSampleCount() > 0u);
+
+            // 5. Save/Load Round-Trip for 5-Slot Inventory
+            const std::string v29Save = qaDir.empty() ? "smoke_v29_tmp.json" : (qaDir + "/smoke_v29_tmp.json");
+            yit::GameContext loaded29{};
+            const bool save29Ok = yit::SaveGameToDisk(g, v29Save) &&
+                                  yit::LoadGameFromDisk(loaded29, v29Save) &&
+                                  (yit::CountInventoryUsedSlots(loaded29) == 2) &&
+                                  (loaded29.tech.inventory[2].kind == yit::InventoryItemKind::CAT_TREATS) &&
+                                  (loaded29.tech.inventory[4].kind == yit::InventoryItemKind::TAKEOUT_RAMEN);
+            std::error_code ec29;
+            std::filesystem::remove(v29Save, ec29);
+
+            v29Diag = fmt::format("inv:{} mis:{} sty:{} sfx:{} sav:{}",
+                                  invOk ? 1 : 0, missionOk ? 1 : 0, storyPaceOk ? 1 : 0,
+                                  sfxOk ? 1 : 0, save29Ok ? 1 : 0);
+            v29MissionsInvAudioPass = invOk && missionOk && storyPaceOk && sfxOk && save29Ok;
+        }
+
+        // Verify v3.0 Workbench Cheat Removal & Indoor Camera Top-Wall HUD-Safe Overscroll!
+        bool v30WorkbenchCameraPass = false;
+        std::string v30Diag;
+        {
+            const yit::PendingUpgradeKind allKinds[] = {
+                yit::PendingUpgradeKind::UPLINK, yit::PendingUpgradeKind::PSU,
+                yit::PendingUpgradeKind::COOLING_FAN, yit::PendingUpgradeKind::ROOM_TIER,
+                yit::PendingUpgradeKind::HBM, yit::PendingUpgradeKind::CLOCK,
+                yit::PendingUpgradeKind::TOKENIZER, yit::PendingUpgradeKind::BATCH_SLOTS,
+                yit::PendingUpgradeKind::CLUSTER_CORE, yit::PendingUpgradeKind::UNLOCK_CLUSTER,
+                yit::PendingUpgradeKind::INSTALL_CRATE
+            };
+            bool workbenchRejectsAllCrates = true;
+            for (const auto k : allKinds) {
+                if (yit::IsStationValidForOrder(yit::InteractAction::USE_WORKBENCH, k)) {
+                    workbenchRejectsAllCrates = false;
+                }
+            }
+            const bool rackAcceptsCoreHbm =
+                yit::IsStationValidForOrder(yit::InteractAction::INSPECT_RACK, yit::PendingUpgradeKind::CLUSTER_CORE) &&
+                yit::IsStationValidForOrder(yit::InteractAction::INSPECT_RACK, yit::PendingUpgradeKind::HBM) &&
+                yit::IsStationValidForOrder(yit::InteractAction::INSPECT_RACK, yit::PendingUpgradeKind::CLOCK);
+
+            // Check indoor camera pans high enough to keep Datacenter top-wall utility row (y=2) below Top-Left HUD (y>=86px)!
+            yit::GameContext camCtx = ctx;
+            camCtx.world.activeScene = yit::SceneId::INTERIOR_DATACENTER;
+            camCtx.targetZoom = yit::TextureStyleSpec::DEFAULT_USER_ZOOM;
+            camCtx.smoothZoom = camCtx.targetZoom;
+            camCtx.tech.pos = {9.5f * 32.0f, 3.2f * 32.0f};
+            camCtx.smoothCamTarget = camCtx.tech.pos;
+            for (int f = 0; f < 90; ++f) {
+                yit::UpdateCameraAndViewport(camCtx, window, FIXED_DT);
+            }
+            const sf::Vector2f topWallScr = yit::WorldToScreenExact(camCtx, {9.5f * 32.0f, 1.5f * 32.0f});
+            const bool topWallClearOfHud = (topWallScr.y >= 92.0f);
+
+            v30Diag = fmt::format("wbNoCheat:{} rackOk:{} topWallY:{:.0f}",
+                                  workbenchRejectsAllCrates ? 1 : 0,
+                                  rackAcceptsCoreHbm ? 1 : 0,
+                                  topWallScr.y);
+            v30WorkbenchCameraPass = workbenchRejectsAllCrates && rackAcceptsCoreHbm && topWallClearOfHud;
+        }
+
         // Verify Coordinate round-trip
         const sf::Vector2f originWorld = {19.5f * 32.0f, 22.4f * 32.0f};
         const sf::Vector2f scr = yit::WorldToScreenExact(ctx, originWorld);
@@ -871,6 +1394,11 @@ int main(int argc, char** argv) {
                          minigamesNew3Pass ? 1 : 0, helpdeskTicketPass ? 1 : 0, catFountainBusPass ? 1 : 0,
                          ctx.world.critters.size());
             std::fprintf(rf, "SMOKE_V25_DELIVERY_MINIGAMES=%d\n", deliveryInstallFlowPass ? 1 : 0);
+            std::fprintf(rf, "SMOKE_V26_CAMPAIGN_ENGAGEMENT=%d\n", campaignEngagementPass ? 1 : 0);
+            std::fprintf(rf, "SMOKE_V27_HARDCORE_CHALLENGE=%d (%s)\n", hardcoreChallengePass ? 1 : 0, hcDiag.c_str());
+            std::fprintf(rf, "SMOKE_V28_TECH_GATES_FLOW=%d (%s)\n", techGatesFlowPass ? 1 : 0, v28Diag.c_str());
+            std::fprintf(rf, "SMOKE_V29_MISSIONS_INVENTORY_AUDIO=%d (%s)\n", v29MissionsInvAudioPass ? 1 : 0, v29Diag.c_str());
+            std::fprintf(rf, "SMOKE_V30_MAKEOVER_CAMERA_WORKBENCH=%d (%s)\n", v30WorkbenchCameraPass ? 1 : 0, v30Diag.c_str());
             std::fprintf(rf, "SMOKE_WORLD_COUNTS=buildings:%zu vehicles:%zu pedestrians:%zu doors:%zu\n",
                          ctx.world.buildings.size(), ctx.world.vehicles.size(),
                          ctx.world.pedestrians.size(), ctx.world.doors.size());
@@ -940,6 +1468,7 @@ int main(int argc, char** argv) {
             ctx.smoothZoom = ctx.targetZoom;
 
             // 1. Redesigned NW Tech Campus: AI Datacenter HQ, Volt & Fin Hardware & Outdoor Fiber Box
+            ctx.world.textPopups.clear();
             ctx.world.activeScene = yit::SceneId::EXTERIOR_CITY;
             ctx.world.timeOfDay01 = 0.42f; // Bright sunlit morning
             ctx.world.weather = yit::WorldState::WeatherKind::CLEAR;
@@ -1173,6 +1702,221 @@ int main(int argc, char** argv) {
             ctx.server.pendingDeliveryCrates = 0;
             ctx.tech.heldItem = yit::HeldItemKind::NONE;
             ctx.tech.carriedOrder = yit::HardwareOrder{};
+
+            // 25. v2.6 End-of-Day Settlement Ledger + Maya Evening Reaction + Tomorrow Forecast!
+            yit::InitCampaign(ctx.campaign);
+            yit::AddNpcBondXp(ctx, yit::NpcBondId::MAYA, 165, audio, true);
+            yit::AddNpcBondXp(ctx, yit::NpcBondId::MR_HALE, 95, audio, true);
+            yit::AddNpcBondXp(ctx, yit::NpcBondId::BIT_CAT, 290, audio, true);
+            ctx.economy.homeUpgradeTier = 2;
+            yit::RebuildHomeTier(ctx.world, 2);
+            ctx.campaign.today.tokensProcessed = 14820.0;
+            ctx.campaign.today.peakTokPerSec = 142.0f;
+            ctx.campaign.today.sRanksEarned = 3;
+            ctx.campaign.today.crisesSolved = 2;
+            ctx.campaign.today.cookedWithMaya = true;
+            ctx.campaign.today.slaGoodSamples = 95;
+            ctx.campaign.today.slaTotalSamples = 100;
+            ctx.world.activeScene = yit::SceneId::INTERIOR_HOME;
+            ctx.tech.pos = {5.5f * 32.0f, 8.2f * 32.0f};
+            ctx.smoothCamTarget = {6.0f * 32.0f, 7.2f * 32.0f};
+            yit::BeginEndOfDaySettlement(ctx, audio, false);
+            capture("qa_25_day_summary_ledger.png");
+
+            // 26. v2.6 Campaign Roadmap & Dream Home ([J] Tab 0)
+            ctx.progression.contractsCompleted = 1;
+            ctx.progression.rentsPaidOnTime = 1;
+            ctx.progression.maxThroughputTok = 82.0f;
+            ctx.campaign.reputationStars = 3;
+            yit::PrepareModDraft(ctx);
+            ctx.ui.roadmapTab = 0;
+            ctx.ui.activeModal = yit::ActiveModal::CHAPTER_ROADMAP;
+            capture("qa_26_campaign_roadmap.png");
+
+            // 27. v2.6 Town Heart Bonds ([J] Tab 2)
+            ctx.ui.roadmapTab = 2;
+            capture("qa_27_town_heart_bonds.png");
+
+            // 28. v2.6 1-of-3 Architecture Mod Card Draft!
+            yit::OpenModDraftModal(ctx, audio);
+            capture("qa_28_mod_draft_cards.png");
+
+            // 29. v2.6 Moral & Family Dilemma Modal!
+            ctx.campaign.dilemma.active = false;
+            yit::TriggerDilemma(ctx, 0, audio);
+            capture("qa_29_moral_dilemma.png");
+
+            // 30. v2.6 Grand Finale Sunburst & Personalized Epilogue!
+            ctx.campaign.chapter = 5;
+            ctx.campaign.mortgagePaidOff = true;
+            ctx.campaign.epilogueFlagsMask = 0x07u;
+            ctx.campaign.goldSlaContracts = 4;
+            ctx.server.hackerAttacksDefended = 3;
+            ctx.campaign.surge = yit::TrafficSurgeState{};
+            ctx.campaign.surge.active = true;
+            ctx.campaign.surge.isChapterClimax = true;
+            ctx.campaign.surge.chapterTarget = 5;
+            ctx.campaign.surge.reqTarget = 10.0f;
+            ctx.campaign.surge.reqProgress = 20.0f;
+            ctx.campaign.surge.timeLeft = 10.0f;
+            yit::UpdateTrafficSurge(ctx, audio, FIXED_DT);
+            capture("qa_30_grand_finale_epilogue.png");
+            ctx.ui.activeModal = yit::ActiveModal::NONE;
+
+            // 31. v2.7 Volt & Fin Spare Parts Survival Shop (Low Fuse Warning + 3-Pack Cards)
+            ctx.campaign.chapter = 1;
+            ctx.world.activeScene = yit::SceneId::INTERIOR_HARDWARE_SHOP;
+            ctx.tech.pos = {6.0f * 32.0f, 6.0f * 32.0f};
+            ctx.smoothCamTarget = {6.0f * 32.0f, 6.0f * 32.0f};
+            ctx.server.spareFuses = 0;
+            ctx.server.thermalPasteTubes = 2;
+            ctx.server.fiberPatchKits = 1;
+            ctx.economy.companyMoney = 42.0;
+            ctx.economy.companyDebt = 85.0;
+            ctx.ui.activeModal = yit::ActiveModal::HARDWARE_SHOP;
+            capture("qa_31_volt_fin_spare_parts.png");
+
+            // 32. v2.7 Admin PC Tab 1: Strict Upgrade Prerequisites & Damaged Core Flag
+            ctx.world.activeScene = yit::SceneId::INTERIOR_DATACENTER;
+            ctx.tech.pos = {16.0f * 32.0f, 11.0f * 32.0f};
+            ctx.smoothCamTarget = {16.0f * 32.0f, 11.0f * 32.0f};
+            ctx.world.datacenterRoomTier = 1;
+            ctx.server.psuLevel = 1;
+            ctx.server.coolingFansInstalled = 2;
+            ctx.server.clusters[0].installedCores = 2;
+            ctx.server.clusters[0].damagedCores = 1;
+            ctx.server.clusters[0].clockLevel = 2;
+            ctx.server.clusters[1].unlocked = false;
+            ctx.server.selectedClusterIdx = 1;
+            ctx.ui.pcTab = 0;
+            ctx.ui.activeModal = yit::ActiveModal::ADMIN_DESK;
+            capture("qa_32_admin_locked_prereqs.png");
+
+            // 33. v2.7 Admin PC Tab 2 & 3: Locked Contract Ladder + Overdraft Debt & Power Bill Ledger
+            ctx.progression.contractsCompleted = 0;
+            ctx.server.currentJobIndex = 0;
+            ctx.ui.pcTab = 1;
+            capture("qa_33_admin_locked_contracts.png");
+
+            ctx.server.estShiftPowerBill = 24.0f;
+            ctx.server.totalFinesToday = 42.0;
+            ctx.economy.companyDebt = 185.0;
+            ctx.economy.rentOverdue = true;
+            ctx.economy.rentDueAmount = 105.0f;
+            ctx.ui.pcTab = 2;
+            capture("qa_34_admin_debt_power_finance.png");
+
+            // 35. v2.7 Precision Workbench: Crimson Silicon Burnout Damage Repair Banner!
+            ctx.server.clusters[0].damagedCores = 1;
+            ctx.server.thermalPasteTubes = 2;
+            ctx.economy.companyMoney = 120.0;
+            ctx.ui.activeModal = yit::ActiveModal::WORKBENCH_HUB;
+            capture("qa_35_workbench_burnout_repair.png");
+
+            // 36. v2.8 Admin PC Day 1 Startup Catalog (Fans, HBM, Batch & Clock clearly NOT AVAILABLE YET!)
+            ctx.economy.dayNumber = 1;
+            ctx.economy.companyMoney = 420.0;
+            ctx.economy.companyDebt = 0.0;
+            ctx.server.totalRequestsIn = 45.0f;
+            ctx.server.clusters[0].installedCores = 2;
+            ctx.server.clusters[0].damagedCores = 0;
+            ctx.server.clusters[0].clockLevel = 1;
+            ctx.server.selectedClusterIdx = 0;
+            ctx.server.activeShortage = yit::SupplyShortageKind::NONE;
+            ctx.ui.pcTab = 0;
+            ctx.ui.activeModal = yit::ActiveModal::ADMIN_DESK;
+            capture("qa_36_admin_day1_unavailable_tech.png");
+
+            // 37. v2.8 Admin PC Day 3 Global Chip Shortage (HBM Memory OUT OF STOCK / Backordered!)
+            ctx.economy.dayNumber = 3;
+            ctx.server.totalRequestsIn = 900.0f;
+            ctx.server.clusters[0].installedCores = 4;
+            ctx.server.activeShortage = yit::SupplyShortageKind::HBM_MEMORY;
+            ctx.ui.pcTab = 0;
+            ctx.ui.activeModal = yit::ActiveModal::ADMIN_DESK;
+            capture("qa_37_admin_day3_chip_shortage.png");
+            ctx.server.activeShortage = yit::SupplyShortageKind::NONE;
+
+            // 38. v2.9 Live Datacenter: Genshin-Style Mid-Left Side Mission Tracker + Bottom-Left 5-Slot Inventory Hotbar!
+            ctx.ui.activeModal = yit::ActiveModal::NONE;
+            ctx.ui.missionTrackerExpanded = true;
+            ctx.economy.dayNumber = 1;
+            ctx.campaign.chapter = 1;
+            yit::InitProgression(ctx.progression);
+            ctx.progression.unlockedAchievementsMask = (1u << static_cast<uint32_t>(yit::AchievementId::FIRST_BOOT)) |
+                                                       (1u << static_cast<uint32_t>(yit::AchievementId::PIPELINE_INSPECTOR));
+            ctx.progression.upgradesBought = 0;
+            ctx.progression.maintenanceDone = 0;
+            ctx.server.deliveredCrates.clear();
+            ctx.server.deliveredCrates.push_back({yit::PendingUpgradeKind::CLUSTER_CORE, 0, "C1 Compute Core", 0.0f});
+            ctx.server.pendingDeliveryCrates = 1;
+            ctx.tech.inventory = {{
+                {yit::InventoryItemKind::ICED_ESPRESSO, 1},
+                {yit::InventoryItemKind::BENTO_BOX, 1},
+                {yit::InventoryItemKind::CAT_TREATS, 1},
+                {yit::InventoryItemKind::PORTABLE_AIR_CAN, 1},
+                {yit::InventoryItemKind::TAKEOUT_RAMEN, 1}
+            }};
+            ctx.tech.selectedInvSlot = 0;
+            ctx.input.mouseScreenPos = {60.0f, static_cast<float>(ctx.screenHeight) - 56.0f}; // Hover Slot 1 Hearth tooltip!
+            ctx.world.activeScene = yit::SceneId::INTERIOR_DATACENTER;
+            ctx.tech.pos = {15.5f * 32.0f, 11.0f * 32.0f};
+            ctx.smoothCamTarget = {15.5f * 32.0f, 11.0f * 32.0f};
+            capture("qa_38_side_mission_tracker_and_hotbar.png");
+            ctx.input.mouseScreenPos = {0.0f, 0.0f};
+            ctx.server.deliveredCrates.clear();
+            ctx.server.pendingDeliveryCrates = 0;
+
+            // 39. v2.9 Enlarged Manual-Advance Story Dialogue Card (1040x186px, 128px Bust, Calm Paused Dim)
+            ctx.settings.tutorialChatsEnabled = true;
+            ctx.settings.storyWaitForConfirm = true;
+            yit::InitProgression(ctx.progression);
+            yit::TriggerTutorial(ctx, yit::TutorialId::ENTER_DATACENTER, audio);
+            ctx.progression.storyTypewriterChars = 500.0f;
+            capture("qa_39_enlarged_story_card.png");
+            yit::InitProgression(ctx.progression);
+
+            // 40. v2.9 ByteMart Family Care Tab with Backpack Counter (5/5) & Salmon Cat Treats!
+            ctx.world.activeScene = yit::SceneId::INTERIOR_RETAIL_DINER;
+            ctx.tech.pos = {4.0f * 32.0f, 6.0f * 32.0f};
+            ctx.smoothCamTarget = {4.0f * 32.0f, 6.0f * 32.0f};
+            ctx.tech.inventory[4] = {}; // 4/5 slots used -> Cat Treats buyable!
+            ctx.ui.marketTab = 1;
+            ctx.ui.activeModal = yit::ActiveModal::RETAIL_DINER_SHOP;
+            capture("qa_40_bytemart_bag_purchase.png");
+            ctx.ui.activeModal = yit::ActiveModal::NONE;
+
+            // 41. v3.0 Cozy Hearth Top-Middle Climax/Surge Event Banner + Toast Ribbon + Sleek Datacenter Cables!
+            ctx.world.activeScene = yit::SceneId::INTERIOR_DATACENTER;
+            ctx.targetZoom = yit::TextureStyleSpec::DEFAULT_USER_ZOOM;
+            ctx.smoothZoom = ctx.targetZoom;
+            ctx.tech.pos = {9.5f * 32.0f, 5.2f * 32.0f};
+            ctx.tech.facing = yit::FacingDir::NORTH;
+            ctx.smoothCamTarget = {9.5f * 32.0f, 4.5f * 32.0f};
+            ctx.campaign.surge = {};
+            ctx.campaign.surge.active = true;
+            ctx.campaign.surge.isChapterClimax = true;
+            ctx.campaign.surge.title = "CLIMAX: LOCAL NEWS SPOTLIGHT!";
+            ctx.campaign.surge.reqProgress = 96.0f;
+            ctx.campaign.surge.reqTarget = 240.0f;
+            ctx.campaign.surge.timeLeft = 28.0f;
+            ctx.campaign.surge.maxTime = 35.0f;
+            ctx.campaign.surge.rewardCorp = 150.0;
+            ctx.campaign.surge.rewardPers = 55.0;
+            ctx.ui.toastText = "Workbench is for Repairs & Thermal Prep! Carry [C1 Core] to Server Rack [E].";
+            ctx.ui.toastColor = yit::TextureStyleSpec::SCHEM_AMBER;
+            ctx.ui.toastTimer = 3.0f;
+            for (int f = 0; f < 45; ++f) yit::UpdateCameraAndViewport(ctx, window, FIXED_DT);
+            capture("qa_41_cozy_surge_banner.png");
+            ctx.campaign.surge.active = false;
+            ctx.ui.toastTimer = 0.0f;
+            ctx.ui.toastText.clear();
+
+            // 42. v3.0 Datacenter Upper Utility Bay & Top-Wall Visibility (Camera HUD Overscroll Clear of Top Bar!)
+            ctx.tech.pos = {9.5f * 32.0f, 3.6f * 32.0f};
+            ctx.tech.facing = yit::FacingDir::NORTH;
+            for (int f = 0; f < 60; ++f) yit::UpdateCameraAndViewport(ctx, window, FIXED_DT);
+            capture("qa_42_datacenter_top_wall_clear.png");
         }
 
         const bool allPass = assets.loaded && assets.auditErrors.empty() &&
@@ -1189,7 +1933,10 @@ int main(int argc, char** argv) {
                              perfPayNoIdlePass && hackerBreachPass && minigamesAll4Pass &&
                              shadersLoadedPass && sprintStaminaPass && weatherDayNightPass &&
                              minigamesNew3Pass && helpdeskTicketPass && catFountainBusPass &&
-                             deliveryInstallFlowPass &&
+                             deliveryInstallFlowPass && campaignEngagementPass &&
+                             hardcoreChallengePass && techGatesFlowPass &&
+                             v29MissionsInvAudioPass &&
+                             v30WorkbenchCameraPass &&
                              roundTripErr < 0.01f;
         audio.Unload();
         assets.UnloadAll();
@@ -1264,10 +2011,17 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        // PLAYING screen (pause simulation cleanly when Pause, Settings, or interactive Minigame modal is open)
-        const bool paused = (ctx.ui.activeModal == yit::ActiveModal::PAUSE_MENU ||
+        // PLAYING screen (pause simulation cleanly when modals OR manual-advance Story Cards are open!)
+        const bool storyReadingPause = (ctx.progression.chatActive && ctx.settings.storyWaitForConfirm &&
+                                        ctx.ui.activeModal == yit::ActiveModal::NONE);
+        const bool paused = storyReadingPause ||
+                            (ctx.ui.activeModal == yit::ActiveModal::PAUSE_MENU ||
                              ctx.ui.activeModal == yit::ActiveModal::SETTINGS_MENU ||
-                             ctx.ui.activeModal == yit::ActiveModal::MINIGAME);
+                             ctx.ui.activeModal == yit::ActiveModal::MINIGAME ||
+                             ctx.ui.activeModal == yit::ActiveModal::DAY_SUMMARY ||
+                             ctx.ui.activeModal == yit::ActiveModal::MOD_DRAFT ||
+                             ctx.ui.activeModal == yit::ActiveModal::DILEMMA ||
+                             ctx.ui.activeModal == yit::ActiveModal::CHAPTER_FINALE);
         const sf::Vector2f moveVec = paused ? sf::Vector2f{0.0f, 0.0f} : CollectMovementVector(ctx);
         const bool sprintHeld = !paused && ctx.input.windowFocused &&
                                 (ctx.input.IsKeyDown(sf::Keyboard::Key::LShift) ||
@@ -1282,6 +2036,10 @@ int main(int argc, char** argv) {
                 yit::UpdateTraffic(ctx, audio, FIXED_DT);
                 yit::UpdateTransition(ctx, FIXED_DT);
                 yit::MoveTechnicianWithSlidingAABB(ctx, moveVec, 145.0f, FIXED_DT, &audio, sprintHeld);
+                yit::UpdateProgression(ctx, audio, FIXED_DT);
+                yit::UpdateCampaign(ctx, audio, FIXED_DT);
+            } else if (storyReadingPause) {
+                // Keep typewriter reveal & speaker voice blips alive while world waits calmly!
                 yit::UpdateProgression(ctx, audio, FIXED_DT);
             }
             accum -= FIXED_DT;

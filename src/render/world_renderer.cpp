@@ -746,6 +746,18 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
                                    {{ctx.tech.pos.x + 8.0f, ctx.tech.pos.y - 44.0f}, {6.0f, 6.0f}},
                                    TextureStyleSpec::SCHEM_RED);
                 }
+
+                // Electric Cyan-Gold Flow Overdrive aura around player while IN THE ZONE!
+                if (ctx.campaign.overdriveTimer > 0.0f && HasTexture(assets.worldFxSprites)) {
+                    const float orbAng = static_cast<float>(ctx.simTime) * 5.2f;
+                    for (int k = 0; k < 2; ++k) {
+                        const float a = orbAng + static_cast<float>(k) * 3.14159f;
+                        const float ox = std::round(ctx.tech.pos.x + std::cos(a) * 16.0f);
+                        const float oy = std::round(ctx.tech.pos.y - 18.0f + std::sin(a) * 8.0f);
+                        DrawSubSprite(target, assets.worldFxSprites, {{32, 0}, {32, 32}},
+                                      {{ox - 7.0f, oy - 7.0f}, {14.0f, 14.0f}}, {180, 248, 255, 225});
+                    }
+                }
                 break;
             }
         }
@@ -840,11 +852,16 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
 
     // Floating crisp world interaction prompt badge above nearest interactable
     if (nearest.valid && ctx.ui.activeModal == ActiveModal::NONE && !ctx.tech.isPerformingTask) {
-        std::string cleanLbl = nearest.label;
-        if (cleanLbl.size() >= 4 && cleanLbl.compare(cleanLbl.size() - 4, 4, " [E]") == 0) {
-            cleanLbl.resize(cleanLbl.size() - 4);
+        std::string pText;
+        if (nearest.label.find("[Q]") != std::string::npos) {
+            pText = nearest.label;
+        } else {
+            std::string cleanLbl = nearest.label;
+            if (cleanLbl.size() >= 4 && cleanLbl.compare(cleanLbl.size() - 4, 4, " [E]") == 0) {
+                cleanLbl.resize(cleanLbl.size() - 4);
+            }
+            pText = fmt::format("[E] {}", cleanLbl);
         }
-        const std::string pText = fmt::format("[E] {}", cleanLbl);
         const float textW = MeasureUiTextW(assets, pText, 14.0f);
         const float bx = std::round(nearest.worldPos.x - textW * 0.5f - 6.0f);
         const float by = std::round(nearest.worldPos.y - 42.0f);
@@ -967,8 +984,12 @@ void CollectDynamicLights(const GameContext& ctx, float nightF, float sunsetF,
             }
         }
     } else if (ctx.world.activeScene == SceneId::INTERIOR_HOME) {
-        addLight({6.5f * 32.0f, 5.5f * 32.0f}, 0.34f, 0.45f, {1.0f, 0.82f, 0.52f});
-        addLight({11.5f * 32.0f, 5.5f * 32.0f}, 0.28f, 0.38f, {1.0f, 0.72f, 0.42f});
+        const float tierGlow = 0.45f + static_cast<float>(std::max(0, ctx.economy.homeUpgradeTier - 1)) * 0.14f;
+        addLight({6.5f * 32.0f, 5.5f * 32.0f}, 0.36f, tierGlow, {1.0f, 0.84f, 0.54f});
+        addLight({11.5f * 32.0f, 5.5f * 32.0f}, 0.30f, tierGlow * 0.85f, {1.0f, 0.74f, 0.44f});
+        if (ctx.economy.homeUpgradeTier >= 3) {
+            addLight({2.5f * 32.0f, 9.5f * 32.0f}, 0.28f, 0.48f, {1.0f, 0.88f, 0.62f}); // Maya's Sunlit Studio Glow!
+        }
     }
 }
 

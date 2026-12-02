@@ -42,7 +42,23 @@ bool BuyPsuUpgrade(GameContext& ctx, const AudioBank& audio);
 bool BuyCoolingFan(GameContext& ctx, const AudioBank& audio);
 bool BuyRoomTierUpgrade(GameContext& ctx, const AudioBank& audio);
 bool TransferSalaryDraw(GameContext& ctx, double companyAmount, const AudioBank& audio);
+bool CanSelectContract(const GameContext& ctx, int contractIdx, std::string* outReason = nullptr);
 bool SelectContract(GameContext& ctx, int contractIdx, const AudioBank& audio);
+
+// Hardcore Engineering Challenge: Fines, Overdraft Debt, Burnout Repair & Spare Parts (v2.7)
+void ChargeCompanyPenaltyOrBill(GameContext& ctx, double amount, bool isPowerBill);
+bool HasDamagedHardware(const GameContext& ctx);
+int CountDamagedHardware(const GameContext& ctx);
+bool RepairDamagedHardware(GameContext& ctx, const AudioBank& audio);
+bool BuySparePartPack(GameContext& ctx, int partKind, const AudioBank& audio); // 0=Fuses, 1=Paste, 2=Fiber Kits
+bool RepayCompanyDebt(GameContext& ctx, double amount, const AudioBank& audio);
+bool TakeEmergencyCreditLine(GameContext& ctx, const AudioBank& audio);
+
+// Staged Hardware Tech Unlocks & Daily Supply Chain Shortages (v2.8)
+bool IsHardwareTechUnlocked(const GameContext& ctx, PendingUpgradeKind kind, std::string* outUnlockHint = nullptr);
+bool IsHardwareInSupplyShortage(const GameContext& ctx, PendingUpgradeKind kind);
+const char* GetSupplyShortageLabel(SupplyShortageKind kind);
+SupplyShortageKind RollDailySupplyShortage(int dayNumber, int chapter);
 
 // Performance-driven personal income, Interactive Upgrades & Cyber-Intrusion Defense (v2.3)
 void RecordPlayerAction(GameContext& ctx, float perfPoints);
@@ -68,6 +84,31 @@ void InitLifeSim(TechnicianState& tech, EconomyState& econ);
 void ApplyCharacterStartingPerk(GameContext& ctx);
 void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt);
 void RecomputeMoodAndModifiers(TechnicianState& tech, const EconomyState& econ, int characterId = 0);
+
+// 5-Slot Player Backpack Inventory ([1]-[5] Hotbar)
+struct InventoryItemSpec {
+    InventoryItemKind kind = InventoryItemKind::NONE;
+    const char* name = "";
+    const char* shortTag = "";
+    const char* effectDesc = "";
+    int iconIdx = 6;
+    bool isDrink = false;
+    bool isTool = false;
+    bool isGift = false;
+    float hunger = 0.0f;
+    float energy = 0.0f;
+    float mood = 0.0f;
+    float stressRelief = 0.0f;
+    float speedBoostSec = 0.0f;
+};
+const InventoryItemSpec& GetInventoryItemSpec(InventoryItemKind kind);
+int CountInventoryUsedSlots(const GameContext& ctx);
+bool HasFreeInventorySlot(const GameContext& ctx);
+bool AddItemToInventory(GameContext& ctx, InventoryItemKind kind, const AudioBank& audio, bool silent = false);
+bool UseInventorySlot(GameContext& ctx, int slotIdx, const AudioBank& audio);
+bool DropInventorySlot(GameContext& ctx, int slotIdx, const AudioBank& audio);
+bool BuyCatTreats(GameContext& ctx, const AudioBank& audio);
+bool BuyPortableAirCan(GameContext& ctx, const AudioBank& audio);
 
 // Personal-money & Shop interactions (strictly Personal Money vs Corp shop kits)
 bool BuyFoodOrDrink(GameContext& ctx, int itemId, const AudioBank& audio);

@@ -425,4 +425,56 @@ void RebuildDatacenterTier(WorldState& world, int newTier, const ServerRackState
                      SceneId::INTERIOR_DATACENTER, world.datacenterRoomTier, server, world.mapAuditErrors);
 }
 
+void RebuildHomeTier(WorldState& world, int homeTier) {
+    const int clampedTier = std::clamp(homeTier, 1, 4);
+
+    auto removeScene = [](auto& vec, SceneId sid) {
+        vec.erase(std::remove_if(vec.begin(), vec.end(), [sid](const auto& item) {
+            return item.scene == sid;
+        }), vec.end());
+    };
+    removeScene(world.doors, SceneId::INTERIOR_HOME);
+    removeScene(world.props, SceneId::INTERIOR_HOME);
+    removeScene(world.overheads, SceneId::INTERIOR_HOME);
+    removeScene(world.npcs, SceneId::INTERIOR_HOME);
+
+    const std::string mapsDir = FindMapsDir();
+    LoadJsonMapGroup(world, mapsDir + "/interiors.json", "INTERIOR_HOME",
+                     SceneId::INTERIOR_HOME, 1, nullptr, world.mapAuditErrors);
+
+    // Dynamically enrich INTERIOR_HOME with cozy unlocked furniture on verified open floor tiles
+    auto addHomeProp = [&](PropKind kind, int tx, int ty, float fx, float fy, float fw, float fh,
+                           InteractAction action, const char* prompt) {
+        PropEntity p;
+        p.id = gNextEntityId++;
+        p.scene = SceneId::INTERIOR_HOME;
+        p.kind = kind;
+        const float cellX = static_cast<float>(tx * TextureStyleSpec::TILE_SIZE - 16);
+        const float cellY = static_cast<float>(ty * TextureStyleSpec::TILE_SIZE - 28);
+        p.pos = {cellX, cellY};
+        p.visualRect = {{cellX, cellY}, {64.0f, 64.0f}};
+        p.isSolid = true;
+        p.footCollider = {{cellX + fx, cellY + fy}, {fw, fh}};
+        p.action = action;
+        p.promptText = prompt;
+        world.props.push_back(p);
+    };
+
+    if (clampedTier >= 2) {
+        // Tier 2: Warm Maplewood Flat — lush corner greenery & sunlit flower planter
+        addHomeProp(PropKind::PLANT_POT, 1, 9, 20.0f, 38.0f, 24.0f, 18.0f, InteractAction::NONE, "");
+        addHomeProp(PropKind::FLOWER_PLANTER, 9, 9, 18.0f, 38.0f, 28.0f, 18.0f, InteractAction::NONE, "");
+    }
+    if (clampedTier >= 3) {
+        // Tier 3: Maya's Sunlit Loft — Maya's creative studio desk & chilled water cooler
+        addHomeProp(PropKind::NOC_DESK, 2, 10, 14.0f, 36.0f, 36.0f, 20.0f, InteractAction::TALK_FAMILY, "Maya's Design Desk [E]");
+        addHomeProp(PropKind::WATER_COOLER, 7, 6, 20.0f, 38.0f, 24.0f, 18.0f, InteractAction::USE_COFFEE_BREAK, "Fresh Infused Water [E]");
+    }
+    if (clampedTier >= 4) {
+        // Tier 4: Mortgage-Free Dream Home — luxury leather reading lounge & studio study greenery!
+        addHomeProp(PropKind::LEATHER_CHAIR, 11, 9, 18.0f, 36.0f, 28.0f, 20.0f, InteractAction::NONE, "");
+        addHomeProp(PropKind::FLOWER_PLANTER, 12, 6, 18.0f, 38.0f, 28.0f, 18.0f, InteractAction::NONE, "");
+    }
+}
+
 } // namespace yit

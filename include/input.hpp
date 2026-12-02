@@ -17,6 +17,7 @@ struct InputState {
     bool mouseLeftDown = false;
     bool mouseLeftPressed = false;
     bool mouseLeftReleased = false;
+    bool mouseRightReleased = false;
     bool uiConsumedClick = false;
     float mouseWheelDelta = 0.0f;
     bool windowFocused = true;

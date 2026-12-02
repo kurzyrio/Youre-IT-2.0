@@ -188,11 +188,11 @@ void UpdateAndRenderIntroStory(sf::RenderTarget& target, GameContext& ctx,
     const StoryLineDef line = GetStoryLine(ctx, ctx.intro.beatIdx, ctx.intro.lineIdx);
     const float prevChars = ctx.intro.typewriterChars;
     const float fullLen = static_cast<float>(line.text.size());
-    ctx.intro.typewriterChars = std::min(fullLen, ctx.intro.typewriterChars + dt * 44.0f);
+    ctx.intro.typewriterChars = std::min(fullLen, ctx.intro.typewriterChars + dt * 24.0f);
     const int prevInt = static_cast<int>(prevChars);
     const int curInt = static_cast<int>(ctx.intro.typewriterChars);
     if (curInt > prevInt && (curInt % 3 == 0) && curInt < static_cast<int>(fullLen)) {
-        audio.PlayTypeBlip();
+        audio.PlayVoiceBlip(line.portraitId == 99 ? cid : line.portraitId);
     }
 
     if (line.comicSpotlight && !ctx.intro.fanfarePlayed) {
@@ -360,38 +360,38 @@ void UpdateAndRenderIntroStory(sf::RenderTarget& target, GameContext& ctx,
     }
 
     // -------------------------------------------------------------------------
-    // ELEVATED, HIGH-READABILITY PORTRAIT-ANCHORED COZY HEARTH DIALOGUE BOX
+    // ENLARGED, CALM PORTRAIT-ANCHORED COZY HEARTH DIALOGUE BOX
     // -------------------------------------------------------------------------
     const bool tallScreen = (sh >= 820.0f);
-    const float dlgW = std::min(sw - 64.0f, 980.0f);
-    const float dlgH = tallScreen ? 156.0f : 140.0f;
-    const float dlgY = std::round(sh - std::max(230.0f, sh * 0.245f));
+    const float dlgW = std::min(sw - 64.0f, 1040.0f);
+    const float dlgH = tallScreen ? 186.0f : 162.0f;
+    const float dlgY = std::round(sh - std::max(244.0f, sh * 0.255f));
     const sf::FloatRect dlgBox{{std::round((sw - dlgW) * 0.5f), dlgY}, {dlgW, dlgH}};
-    DrawFilledRect(target, {{dlgBox.position.x + 5.0f, dlgBox.position.y + 6.0f}, dlgBox.size}, {16, 10, 18, 145});
+    DrawFilledRect(target, {{dlgBox.position.x + 5.0f, dlgBox.position.y + 6.0f}, dlgBox.size}, {16, 10, 18, 155});
     DrawNineSlice(target, assets.uiDialogue, dlgBox, 14.0f, 14.0f, 14.0f, 14.0f);
 
-    // Expressive 64x64 Pixel Bust Portrait perched generously on left edge
-    const float bustSz = tallScreen ? 116.0f : 102.0f;
+    // Enlarged Expressive 64x64 Pixel Bust Portrait perched generously on left edge
+    const float bustSz = tallScreen ? 128.0f : 112.0f;
     const sf::FloatRect bustDst{
-        {dlgBox.position.x + 18.0f, dlgBox.position.y + std::round((dlgH - bustSz) * 0.5f)},
+        {dlgBox.position.x + 20.0f, dlgBox.position.y + std::round((dlgH - bustSz) * 0.5f)},
         {bustSz, bustSz}
     };
     DrawPortraitBust(target, assets, line.portraitId, cid, line.portraitExpr, bustDst, true);
 
     // Enlarged Speaker Nameplate tucked neatly above dialogue box
-    const float nameFs = tallScreen ? 18.0f : 16.0f;
-    const float spW = std::max(164.0f, MeasureUiTextW(assets, line.speaker, nameFs) + 36.0f);
-    const sf::FloatRect np{{bustDst.position.x + bustDst.size.x + 18.0f, dlgBox.position.y - 17.0f}, {spW, 34.0f}};
+    const float nameFs = tallScreen ? 19.5f : 17.5f;
+    const float spW = std::max(180.0f, MeasureUiTextW(assets, line.speaker, nameFs) + 40.0f);
+    const sf::FloatRect np{{bustDst.position.x + bustDst.size.x + 20.0f, dlgBox.position.y - 19.0f}, {spW, 38.0f}};
     DrawNineSlice(target, assets.uiNameplate, np, 8.0f, 5.0f, 8.0f, 5.0f);
-    DrawUiText(target, assets, line.speaker, np.position.x + 17.0f, np.position.y + 7.0f, nameFs, sf::Color::White);
+    DrawUiText(target, assets, line.speaker, np.position.x + 19.0f, np.position.y + 8.0f, nameFs, sf::Color::White);
 
     // Large, effortlessly legible word-wrapped typewriter text
-    const float bodyFs = tallScreen ? 21.5f : 18.5f;
-    const float lineStep = tallScreen ? 31.0f : 26.5f;
+    const float bodyFs = tallScreen ? 22.5f : 19.5f;
+    const float lineStep = tallScreen ? 33.0f : 28.5f;
     const std::string visibleText = line.text.substr(0, static_cast<size_t>(std::max(0, curInt)));
-    const float textX = bustDst.position.x + bustDst.size.x + 22.0f;
-    const float maxLineW = dlgBox.size.x - (textX - dlgBox.position.x) - 36.0f;
-    float ty = dlgBox.position.y + (tallScreen ? 28.0f : 24.0f);
+    const float textX = bustDst.position.x + bustDst.size.x + 24.0f;
+    const float maxLineW = dlgBox.size.x - (textX - dlgBox.position.x) - 40.0f;
+    float ty = dlgBox.position.y + (tallScreen ? 32.0f : 26.0f);
 
     std::string curRow;
     size_t pos = 0;
@@ -426,9 +426,9 @@ void UpdateAndRenderIntroStory(sf::RenderTarget& target, GameContext& ctx,
                    nextFs, TextureStyleSpec::UI_MAHOGANY);
     }
 
-    // Advance logic (Click, Space, Enter, or Auto-Advance)
+    // Advance logic (Click, Space, Enter, or Auto-Advance — with 0.45s anti-double-tap grace!)
     bool wantAdvance = false;
-    if (!ctx.input.uiConsumedClick &&
+    if (!ctx.input.uiConsumedClick && ctx.intro.lineTimer >= 0.45f &&
         (ctx.input.mouseLeftReleased ||
          ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) ||
          ctx.input.IsKeyPressed(sf::Keyboard::Key::E) ||
@@ -438,7 +438,7 @@ void UpdateAndRenderIntroStory(sf::RenderTarget& target, GameContext& ctx,
 
     if (fullyTyped && ctx.settings.autoAdvanceStory) {
         ctx.intro.autoWaitTimer += dt;
-        if (ctx.intro.autoWaitTimer >= 2.2f) {
+        if (ctx.intro.autoWaitTimer >= 5.5f) {
             wantAdvance = true;
         }
     }

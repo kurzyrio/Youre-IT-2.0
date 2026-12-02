@@ -43,6 +43,18 @@ struct AudioBank {
     sf::SoundBuffer bufBreachBgm;
     sf::SoundBuffer bufRainLoop;
 
+    // v2.9 Tactile Missions, Inventory & UI SFX Suite
+    sf::SoundBuffer bufQuestStep;
+    sf::SoundBuffer bufQuestComplete;
+    sf::SoundBuffer bufBagPickup;
+    sf::SoundBuffer bufSlotSwitch;
+    sf::SoundBuffer bufEatCrunch;
+    sf::SoundBuffer bufDrinkSip;
+    sf::SoundBuffer bufCashRegister;
+    sf::SoundBuffer bufErrorBuzz;
+    sf::SoundBuffer bufModalOpen;
+    sf::SoundBuffer bufModalClose;
+
     // Polyphonic voice pool (deque avoids moving active sf::Sound handles on push_back)
     mutable std::deque<sf::Sound> activeVoices;
     mutable std::mt19937 pitchRng{0x51A7F00Du};
@@ -89,6 +101,19 @@ struct AudioBank {
     void PlayPasteSquirt() const;
     void PlaySizzle() const;
     void PlayTicketPing() const;
+    void PlayFlowChime(int streakLevel) const;
+    void PlayStampThump() const;
+    void PlayGoldenCrit() const;
+    void PlayQuestStep() const;
+    void PlayQuestComplete() const;
+    void PlayBagPickup() const;
+    void PlaySlotSwitch() const;
+    void PlayEatCrunch() const;
+    void PlayDrinkSip() const;
+    void PlayCashRegister() const;
+    void PlayErrorBuzz() const;
+    void PlayModalWhoosh(bool open) const;
+    void PlayVoiceBlip(int portraitId) const;
     void UpdateDatacenterHum(bool inDatacenter, bool breakerTripped, float fanRpmRatio, float dt);
     void UpdateMusic(AppScreen screen, float bgmVolume01, float sfxVolume01, float dt,
                      bool breachActive = false, bool inHome = false, bool isRaining = false);

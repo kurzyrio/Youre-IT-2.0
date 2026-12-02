@@ -64,4 +64,16 @@ void UpdateAndRenderUI(sf::RenderTarget& target, sf::RenderWindow& window, GameC
 void RenderServerSchematicOverlay(sf::RenderTarget& target, GameContext& ctx, const AssetPack& assets,
                                   const AudioBank& audio);
 
+// Emotional & Addictive Campaign Modals (Day Summary, Roadmap/Bonds/Mods, Mod Draft, Dilemmas, Finale)
+void RenderDaySummaryModal(sf::RenderTarget& target, GameContext& ctx, const AssetPack& assets,
+                           const AudioBank& audio);
+void RenderChapterRoadmapModal(sf::RenderTarget& target, GameContext& ctx, const AssetPack& assets,
+                               const AudioBank& audio);
+void RenderModDraftModal(sf::RenderTarget& target, GameContext& ctx, const AssetPack& assets,
+                         const AudioBank& audio);
+void RenderDilemmaModal(sf::RenderTarget& target, GameContext& ctx, const AssetPack& assets,
+                        const AudioBank& audio);
+void RenderChapterFinaleModal(sf::RenderTarget& target, GameContext& ctx, const AssetPack& assets,
+                              const AudioBank& audio);
+
 } // namespace yit

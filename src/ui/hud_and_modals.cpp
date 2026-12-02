@@ -1,4 +1,5 @@
 #include "ui.hpp"
+#include "campaign.hpp"
 #include "math_utils.hpp"
 #include "minigames.hpp"
 #include "progression.hpp"
@@ -7,6 +8,7 @@
 #include "sim.hpp"
 #include "world.hpp"
 #include <SFML/Graphics/Sprite.hpp>
+#include <SFML/Graphics/VertexArray.hpp>
 #include <fmt/format.h>
 #include <algorithm>
 #include <array>
@@ -152,7 +154,7 @@ struct PcUpgradeCardSpec {
 void RenderAdminDeskModal(sf::RenderTarget& target, GameContext& ctx,
                           const AssetPack& assets, const AudioBank& audio) {
     const sf::FloatRect box = BeginCenteredHearthModal(target, ctx, assets, audio,
-                                                       "IT Admin PC Terminal  //  NEXUS-OS v2.5", 890.0f, 622.0f);
+                                                       "IT Admin PC Terminal  //  NEXUS-OS v2.8", 890.0f, 622.0f);
 
     DrawCurrencyBadge(target, assets, box.position.x + box.size.x - 420.0f, box.position.y + 13.0f, true, ctx.economy.companyMoney);
     DrawCurrencyBadge(target, assets, box.position.x + box.size.x - 252.0f, box.position.y + 13.0f, false, ctx.economy.personalMoney);
@@ -197,8 +199,13 @@ void RenderAdminDeskModal(sf::RenderTarget& target, GameContext& ctx,
 
     if (ctx.ui.pcTab == 0) {
         std::string hdrLine = "Order Parts (Shipped to Drop Mat -> Minigame):";
-        if (!ctx.server.inTransitOrders.empty() || !ctx.server.deliveredCrates.empty() ||
-            ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE) {
+        sf::Color hdrCol = TextureStyleSpec::UI_INK;
+        if (ctx.server.activeShortage != SupplyShortageKind::NONE) {
+            hdrLine = fmt::format("SHORTAGE TODAY: {} (Returns Tomorrow)",
+                                  GetSupplyShortageLabel(ctx.server.activeShortage));
+            hdrCol = TextureStyleSpec::UI_JAM_RED;
+        } else if (!ctx.server.inTransitOrders.empty() || !ctx.server.deliveredCrates.empty() ||
+                   ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE) {
             std::string holdStr = (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE)
                                       ? ctx.tech.carriedOrder.label
                                       : std::string("None");
@@ -207,10 +214,12 @@ void RenderAdminDeskModal(sf::RenderTarget& target, GameContext& ctx,
                                   ctx.server.inTransitOrders.size(),
                                   ctx.server.deliveredCrates.size(),
                                   holdStr);
+            hdrCol = TextureStyleSpec::UI_MAHOGANY;
+        } else if (ctx.economy.dayNumber == 1 && !IsHardwareTechUnlocked(ctx, PendingUpgradeKind::COOLING_FAN)) {
+            hdrLine = "Day 1 Starter Catalog: Reach 300 REQ or Day 2 for Fans & HBM";
+            hdrCol = TextureStyleSpec::UI_MAHOGANY;
         }
-        DrawUiText(target, assets, hdrLine, box.position.x + 22.0f, bodyY + 6.0f, 13.5f,
-                   (!ctx.server.deliveredCrates.empty() || !ctx.server.inTransitOrders.empty())
-                       ? TextureStyleSpec::UI_MAHOGANY : TextureStyleSpec::UI_INK);
+        DrawUiText(target, assets, hdrLine, box.position.x + 22.0f, bodyY + 6.0f, 13.0f, hdrCol);
         for (int c = 0; c < 3; ++c) {
             const auto& cl = ctx.server.clusters[static_cast<size_t>(c)];
             const sf::FloatRect cb{{box.position.x + bodyW - 294.0f + static_cast<float>(c) * 102.0f, bodyY},
@@ -226,18 +235,20 @@ void RenderAdminDeskModal(sf::RenderTarget& target, GameContext& ctx,
 
         const int ci = std::clamp(ctx.server.selectedClusterIdx, 0, 2);
         const auto& cl = ctx.server.clusters[static_cast<size_t>(ci)];
-        const DifficultyLevel diffLv = ctx.profile.difficulty;
 
         const std::array<PcUpgradeCardSpec, 9> cards = {{
             {12,
              cl.unlocked ? fmt::format("{} Compute Cores", cl.id) : fmt::format("Unlock Cluster {}", cl.id),
-             cl.unlocked ? fmt::format("Installed: {} / 12 Cores", cl.installedCores) : "Cluster Offline / Locked",
+             cl.unlocked ? (cl.damagedCores > 0
+                                ? fmt::format("Installed: {}/12 (-{} DMG!)", cl.installedCores, cl.damagedCores)
+                                : fmt::format("Installed: {} / 12 Cores", cl.installedCores))
+                         : "Cluster Offline / Locked",
              cl.unlocked
                  ? fmt::format("+1 Core -> {:.0f} TOK/s raw",
                                static_cast<float>(cl.installedCores + 1) * ctx.server.baseCoreRateTokPerGHz * cl.clockGHz)
                  : "Adds 2 Starter Cores + Batch Queue",
              cl.unlocked ? (static_cast<float>(cl.installedCores) / 12.0f) : 0.0f,
-             GetEffectiveUpgradeCost(cl.unlocked ? GetCoreUpgradeCost(cl.installedCores) : GetClusterUnlockCost(ci), diffLv),
+             GetPendingUpgradeCost(ctx, cl.unlocked ? PendingUpgradeKind::CLUSTER_CORE : PendingUpgradeKind::UNLOCK_CLUSTER, ci),
              true, cl.unlocked && cl.installedCores >= cl.maxCores},
 
             {12,
@@ -245,21 +256,21 @@ void RenderAdminDeskModal(sf::RenderTarget& target, GameContext& ctx,
              fmt::format("Level {}  ({:.0f} TOK/s)", cl.hbmLevel, cl.hbmMaxTokPerSec),
              fmt::format("Next: {:.0f} TOK/s ceiling", cl.hbmMaxTokPerSec + 88.0f),
              std::clamp(static_cast<float>(cl.hbmLevel) / 8.0f, 0.0f, 1.0f),
-             GetEffectiveUpgradeCost(GetHbmUpgradeCost(cl.hbmLevel), diffLv), cl.unlocked, false},
+             GetPendingUpgradeCost(ctx, PendingUpgradeKind::HBM, ci), cl.unlocked, false},
 
             {14,
              fmt::format("{} Core Clock", cl.id),
              fmt::format("Level {}  ({:.2f} GHz)", cl.clockLevel, cl.clockGHz),
              fmt::format("Next: {:.2f} GHz (PSU ~Clk^1.5)", cl.clockGHz + 0.35f),
              std::clamp(static_cast<float>(cl.clockLevel) / 8.0f, 0.0f, 1.0f),
-             GetEffectiveUpgradeCost(GetClockUpgradeCost(cl.clockLevel), diffLv), cl.unlocked, false},
+             GetPendingUpgradeCost(ctx, PendingUpgradeKind::CLOCK, ci), cl.unlocked, false},
 
             {7,
              "Fiber Uplink Trunk",
              fmt::format("Level {}  ({:.0f} REQ/s)", ctx.server.uplinkLevel, ctx.server.uplinkMaxReqPerSec),
              fmt::format("Next: {:.0f} REQ/s + Buffer", ctx.server.uplinkMaxReqPerSec + 14.0f),
              std::clamp(static_cast<float>(ctx.server.uplinkLevel) / 8.0f, 0.0f, 1.0f),
-             GetEffectiveUpgradeCost(GetUplinkUpgradeCost(ctx.server.uplinkLevel), diffLv), true, false},
+             GetPendingUpgradeCost(ctx, PendingUpgradeKind::UPLINK, ci), true, false},
 
             {11,
              "Tokenizer Stage Engine",
@@ -268,31 +279,32 @@ void RenderAdminDeskModal(sf::RenderTarget& target, GameContext& ctx,
                  ? std::string("Maximum Tokenizer Throughput")
                  : fmt::format("Next: {:.0f} REQ/s -> Splitter Bus", ctx.server.tokenizerMaxReqPerSec + 18.0f),
              std::clamp(static_cast<float>(ctx.server.tokenizerLevel) / 6.0f, 0.0f, 1.0f),
-             GetEffectiveUpgradeCost(GetTokenizerUpgradeCost(ctx.server.tokenizerLevel), diffLv), true, ctx.server.tokenizerLevel >= 6},
+             GetPendingUpgradeCost(ctx, PendingUpgradeKind::TOKENIZER, ci), true, ctx.server.tokenizerLevel >= 6},
 
             {12,
              "Batch Queue Slots",
              fmt::format("Level {}  ({:.0f} Slots/Cluster)", ctx.server.batchSlotLevel, cl.queueCapacity),
              ctx.server.batchSlotLevel >= 4 ? "Max Queue Matrix Installed" : "Slots: 24 -> 36 -> 48 -> 64 / Cluster",
              std::clamp(static_cast<float>(ctx.server.batchSlotLevel) / 4.0f, 0.0f, 1.0f),
-             GetEffectiveUpgradeCost(GetBatchSlotsUpgradeCost(ctx.server.batchSlotLevel), diffLv), true, ctx.server.batchSlotLevel >= 4},
+             GetPendingUpgradeCost(ctx, PendingUpgradeKind::BATCH_SLOTS, ci), true, ctx.server.batchSlotLevel >= 4},
 
             {14,
              "PSU Power Rail",
              fmt::format("Rails {}/8  ({:.2f} kW)", ctx.server.psuLevel, ctx.server.psuMaxKW),
              fmt::format("Next: {:.2f} kW (Clears Breaker)", ctx.server.psuMaxKW + 1.25f),
              static_cast<float>(ctx.server.psuLevel) / 8.0f,
-             GetEffectiveUpgradeCost(GetPsuUpgradeCost(ctx.server.psuLevel), diffLv), true, ctx.server.psuLevel >= 8},
+             GetPendingUpgradeCost(ctx, PendingUpgradeKind::PSU, ci), true, ctx.server.psuLevel >= 8},
 
             {13,
              (ctx.server.coolingFansInstalled >= 8) ? "Radiator Coil Bank" : "Cooling Fan Bank",
              (ctx.server.coolingFansInstalled >= 8)
                  ? fmt::format("Radiator Lv{}  ({:.0f}C)", ctx.server.radiatorLevel, ctx.server.currentTempC)
-                 : fmt::format("Fans {}/8  ({:.0f}C)", ctx.server.coolingFansInstalled, ctx.server.currentTempC),
+                 : (ctx.server.burntFans > 0
+                        ? fmt::format("Fans {}/8 (-{} DMG!)", ctx.server.coolingFansInstalled, ctx.server.burntFans)
+                        : fmt::format("Fans {}/8  ({:.0f}C)", ctx.server.coolingFansInstalled, ctx.server.currentTempC)),
              "Lowers load temp away from 83C",
              static_cast<float>(ctx.server.coolingFansInstalled) / 8.0f,
-             GetEffectiveUpgradeCost(GetFanUpgradeCost(ctx.server.coolingFansInstalled +
-                               (ctx.server.coolingFansInstalled >= 8 ? ctx.server.radiatorLevel : 0)), diffLv),
+             GetPendingUpgradeCost(ctx, PendingUpgradeKind::COOLING_FAN, ci),
              true, false},
 
             {0,
@@ -300,7 +312,7 @@ void RenderAdminDeskModal(sf::RenderTarget& target, GameContext& ctx,
              fmt::format("Room Tier {} / 4", ctx.world.datacenterRoomTier),
              (ctx.world.datacenterRoomTier >= 4) ? "Flagship Tier Unlocked" : "Adds Rack Bays + Ships Free Crate!",
              static_cast<float>(ctx.world.datacenterRoomTier) / 4.0f,
-             GetEffectiveUpgradeCost(GetRoomTierCost(ctx.world.datacenterRoomTier), diffLv), true, ctx.world.datacenterRoomTier >= 4}
+             GetPendingUpgradeCost(ctx, PendingUpgradeKind::ROOM_TIER, ci), true, ctx.world.datacenterRoomTier >= 4}
         }};
 
         const float gridY0 = bodyY + 36.0f;
@@ -327,31 +339,62 @@ void RenderAdminDeskModal(sf::RenderTarget& target, GameContext& ctx,
                 {colW, cardH}
             };
             const auto& sp = cards[static_cast<size_t>(i)];
-            DrawNineSlice(target, assets.uiSlotNormal, cr, 6.0f, 6.0f, 6.0f, 6.0f);
-
-            const sf::FloatRect iconBox{{cr.position.x + 10.0f, cr.position.y + 9.0f}, {34.0f, 34.0f}};
-            DrawNineSlice(target, assets.uiSlotHover, iconBox, 6.0f, 6.0f, 6.0f, 6.0f);
-            DrawUiIcon(target, assets, sp.icon, iconBox.position.x + 5.0f, iconBox.position.y + 5.0f, 24.0f);
-
-            DrawUiText(target, assets, sp.title, cr.position.x + 52.0f, cr.position.y + 9.0f, 14.0f, kCardTitle);
-            DrawUiText(target, assets, sp.statLine, cr.position.x + 52.0f, cr.position.y + 27.0f, 12.5f, kCardDesc);
-            DrawHearthProgress(target, assets,
-                               {{cr.position.x + 10.0f, cr.position.y + 48.0f}, {cr.size.x - 20.0f, 11.0f}},
-                               sp.progress01, TextureStyleSpec::SCHEM_BLUE);
-            DrawUiText(target, assets, sp.nextLine, cr.position.x + 10.0f, cr.position.y + 64.0f, 11.5f, kCardGain);
-
             const PendingUpgradeKind upKind = (i == 0 && !cl.unlocked)
                                               ? PendingUpgradeKind::UNLOCK_CLUSTER
                                               : kCardKinds[static_cast<size_t>(i)];
             const int queuedHere = CountQueuedOrdersOfKind(ctx, upKind, (i <= 2) ? ci : -1);
             std::string blockReason;
             const bool canOrder = !sp.maxed && sp.enabled && CanOrderHardwareUpgrade(ctx, upKind, ci, &blockReason);
+            const bool isUnavailable = !sp.maxed && sp.enabled && (blockReason.rfind("UNAVAILABLE:", 0) == 0);
+            const bool isShortage = !sp.maxed && sp.enabled && (blockReason.rfind("OUT OF STOCK:", 0) == 0);
+            const bool prereqBlocked = !sp.maxed && sp.enabled && !blockReason.empty() &&
+                                       (blockReason.rfind("LOCKED:", 0) == 0 || blockReason.rfind("DEBT FREEZE", 0) == 0);
+
+            DrawNineSlice(target, assets.uiSlotNormal, cr, 6.0f, 6.0f, 6.0f, 6.0f);
+            if (isUnavailable) {
+                DrawFilledRect(target, {{cr.position.x + 3.0f, cr.position.y + 3.0f}, {cr.size.x - 6.0f, cr.size.y - 6.0f}},
+                               {18, 22, 32, 92});
+            } else if (isShortage) {
+                DrawRectOutline(target, cr, 2.0f, TextureStyleSpec::SCHEM_AMBER);
+            }
+
+            const sf::FloatRect iconBox{{cr.position.x + 10.0f, cr.position.y + 9.0f}, {34.0f, 34.0f}};
+            DrawNineSlice(target, assets.uiSlotHover, iconBox, 6.0f, 6.0f, 6.0f, 6.0f);
+            DrawUiIcon(target, assets, sp.icon, iconBox.position.x + 5.0f, iconBox.position.y + 5.0f, 24.0f);
+
+            DrawUiText(target, assets, sp.title, cr.position.x + 52.0f, cr.position.y + 9.0f, 14.0f,
+                       isUnavailable ? sf::Color{194, 202, 214, 255} : kCardTitle);
+            DrawUiText(target, assets, sp.statLine, cr.position.x + 52.0f, cr.position.y + 27.0f, 12.5f, kCardDesc);
+            DrawHearthProgress(target, assets,
+                               {{cr.position.x + 10.0f, cr.position.y + 48.0f}, {cr.size.x - 20.0f, 11.0f}},
+                               sp.progress01, isShortage ? TextureStyleSpec::SCHEM_AMBER : TextureStyleSpec::SCHEM_BLUE);
+
+            const std::string subTxt = isShortage
+                                       ? std::string("Global Chip Shortage Today!")
+                                       : (isUnavailable ? std::string("Not Available Yet (Supplier Tier)") : sp.nextLine);
+            const sf::Color subCol = isShortage ? TextureStyleSpec::SCHEM_AMBER
+                                                : (isUnavailable ? sf::Color{176, 192, 210, 255} : kCardGain);
+            DrawUiText(target, assets, subTxt, cr.position.x + 10.0f, cr.position.y + 64.0f, 11.5f, subCol);
+
             const sf::FloatRect fullBtn{{cr.position.x + 10.0f, cr.position.y + cr.size.y - 34.0f},
                                         {cr.size.x - 20.0f, 27.0f}};
 
             if (sp.maxed || !sp.enabled) {
                 DrawHearthButton(target, ctx, assets, fullBtn,
                                  sp.maxed ? "MAXED OUT" : "Unlock Cluster First", false, false);
+            } else if (isUnavailable) {
+                std::string shortUn = blockReason.substr(13); // Strip "UNAVAILABLE: "
+                if (shortUn.size() > 24) shortUn = shortUn.substr(0, 23) + ".";
+                DrawHearthButton(target, ctx, assets, fullBtn, fmt::format("UNAVAIL: {}", shortUn), false, false);
+            } else if (isShortage) {
+                DrawHearthButton(target, ctx, assets, fullBtn, "OUT OF STOCK (TOMORROW)", false, false);
+            } else if (prereqBlocked) {
+                std::string shortLock = blockReason;
+                if (shortLock.rfind("LOCKED: ", 0) == 0) shortLock = shortLock.substr(8);
+                if (shortLock.size() > 29) shortLock = shortLock.substr(0, 28) + ".";
+                if (DrawHearthButton(target, ctx, assets, fullBtn, shortLock, false, false)) {
+                    OrderHardwareUpgrade(ctx, upKind, ci, sp.title, audio);
+                }
             } else if (!canOrder && queuedHere > 0 && ctx.economy.companyMoney + 0.001 >= static_cast<double>(sp.costCorp)) {
                 DrawHearthButton(target, ctx, assets, fullBtn, "ORDERED (CHECK DROP MAT)", false, false);
             } else {
@@ -364,8 +407,14 @@ void RenderAdminDeskModal(sf::RenderTarget& target, GameContext& ctx,
             }
         }
     } else if (ctx.ui.pcTab == 1) {
-        DrawUiText(target, assets, "Active Inference Workload Contracts (Streaming $/TOK -> Company, Completion Bonus -> Personal):",
-                   box.position.x + 22.0f, bodyY + 4.0f, 14.5f, TextureStyleSpec::UI_INK);
+        const float slaPct = ctx.campaign.contractSla01 * 100.0f;
+        const bool goldSla = (slaPct >= 92.0f);
+        DrawUiText(target, assets,
+                   fmt::format("AI Contracts  |  Live SLA: {:.0f}% {}  |  Gold SLA Completed: {}",
+                               slaPct, goldSla ? "[GOLD 1.5x JACKPOT READY!]" : "(Hold 92%+ for 1.5x Bonus)",
+                               ctx.campaign.goldSlaContracts),
+                   box.position.x + 22.0f, bodyY + 4.0f, 14.5f,
+                   goldSla ? sf::Color{24, 120, 56, 255} : TextureStyleSpec::UI_INK);
         float ry = bodyY + 34.0f;
         const auto& list = GetContracts();
         for (int i = 0; i < static_cast<int>(list.size()); ++i) {
@@ -392,13 +441,18 @@ void RenderAdminDeskModal(sf::RenderTarget& target, GameContext& ctx,
                                 : 0.0f;
             DrawHearthProgress(target, assets, {{row.position.x + 68.0f, row.position.y + 52.0f}, {340.0f, 12.0f}},
                                ratio, TextureStyleSpec::SCHEM_BLUE);
+            std::string lockReason;
+            const bool unlockedC = current || CanSelectContract(ctx, i, &lockReason);
             DrawUiText(target, assets,
-                       current ? fmt::format("GOAL {} / {} REQ", static_cast<int>(ctx.server.jobRequestsCompleted), c.targetRequests)
-                               : fmt::format("TARGET {} REQ", c.targetRequests),
-                       row.position.x + 418.0f, row.position.y + 51.0f, 12.0f, cTitle);
+                       current ? fmt::format("GOAL {} / {} REQ (Cancel < 40% SLA!)", static_cast<int>(ctx.server.jobRequestsCompleted), c.targetRequests)
+                               : (unlockedC ? fmt::format("TARGET {} REQ", c.targetRequests)
+                                            : fmt::format("LOCKED: {}", lockReason)),
+                       row.position.x + 418.0f, row.position.y + 51.0f, 11.5f,
+                       unlockedC ? cTitle : sf::Color{255, 184, 112, 255});
 
             const sf::FloatRect btn{{row.position.x + row.size.x - 142.0f, row.position.y + 19.0f}, {126.0f, 36.0f}};
-            if (DrawHearthButton(target, ctx, assets, btn, current ? "ACTIVE" : "SELECT", !current, current)) {
+            const char* cBtnLbl = current ? "ACTIVE" : (unlockedC ? "SELECT" : "LOCKED");
+            if (DrawHearthButton(target, ctx, assets, btn, cBtnLbl, !current && unlockedC, current)) {
                 SelectContract(ctx, i, audio);
             }
             ry += 84.0f;
@@ -412,9 +466,25 @@ void RenderAdminDeskModal(sf::RenderTarget& target, GameContext& ctx,
 
         DrawUiIcon(target, assets, 0, corpCard.position.x + 16.0f, corpCard.position.y + 16.0f, 30.0f);
         DrawUiText(target, assets, "COMPANY CAPITAL ($ CORP)", corpCard.position.x + 54.0f, corpCard.position.y + 20.0f, 16.0f, {134, 244, 162, 255});
-        DrawUiText(target, assets, fmt::format("${:.2f}", ctx.economy.companyMoney), corpCard.position.x + 18.0f, corpCard.position.y + 62.0f, 28.0f, kCardTitle);
-        DrawUiText(target, assets, fmt::format("Streaming Income: ${:.2f} / min", ctx.server.incomePerMin), corpCard.position.x + 18.0f, corpCard.position.y + 104.0f, 14.0f, kCardDesc);
-        DrawUiText(target, assets, "Spent strictly on Server Hardware & Expansion.", corpCard.position.x + 18.0f, corpCard.position.y + 130.0f, 13.0f, kCardDesc);
+        DrawUiText(target, assets, fmt::format("${:.2f}", ctx.economy.companyMoney), corpCard.position.x + 18.0f, corpCard.position.y + 58.0f, 26.0f, kCardTitle);
+        DrawUiText(target, assets, fmt::format("Income: ${:.1f}/m  |  Power Bill: ~${:.0f}/shift",
+                                               ctx.server.incomePerMin, ctx.server.estShiftPowerBill),
+                   corpCard.position.x + 18.0f, corpCard.position.y + 98.0f, 13.0f, kCardDesc);
+        DrawUiText(target, assets,
+                   (ctx.economy.companyDebt > 0.5)
+                       ? fmt::format("OVERDRAFT DEBT: ${:.0f} (10%/day! Freeze at $300)", ctx.economy.companyDebt)
+                       : fmt::format("Company Debt: $0  |  Fines Today: -${:.0f}", ctx.server.totalFinesToday),
+                   corpCard.position.x + 18.0f, corpCard.position.y + 122.0f, 12.5f,
+                   (ctx.economy.companyDebt > 0.5) ? sf::Color{255, 130, 130, 255} : kCardGain);
+        const sf::FloatRect repayBtn{{corpCard.position.x + 14.0f, corpCard.position.y + 146.0f}, {halfW * 0.48f - 14.0f, 26.0f}};
+        if (DrawHearthButton(target, ctx, assets, repayBtn, "REPAY $100 DEBT",
+                             ctx.economy.companyDebt > 0.5 && ctx.economy.companyMoney >= 1.0, ctx.economy.companyDebt >= 300.0)) {
+            RepayCompanyDebt(ctx, 100.0, audio);
+        }
+        const sf::FloatRect credBtn{{repayBtn.position.x + repayBtn.size.x + 8.0f, corpCard.position.y + 146.0f}, {halfW * 0.52f - 22.0f, 26.0f}};
+        if (DrawHearthButton(target, ctx, assets, credBtn, "CREDIT +$150 CORP", ctx.economy.companyDebt < 350.0, false)) {
+            TakeEmergencyCreditLine(ctx, audio);
+        }
 
         DrawUiIcon(target, assets, 1, persCard.position.x + 16.0f, persCard.position.y + 16.0f, 30.0f);
         DrawUiText(target, assets, "PERSONAL WALLET ($ PERS)", persCard.position.x + 54.0f, persCard.position.y + 20.0f, 16.0f, {255, 214, 118, 255});
@@ -640,14 +710,14 @@ void RenderRetailDinerModal(sf::RenderTarget& target, GameContext& ctx,
     }
 
     DrawUiText(target, assets,
-               fmt::format("Player Vitals:  Hunger {:.0f}%   |   Energy {:.0f}%   |   Home Pantry Stock: {} Meals",
-                           ctx.tech.hunger, ctx.tech.energy, ctx.economy.groceriesStock),
+               fmt::format("Vitals: Food {:.0f}% | Energy {:.0f}%  |  Pantry: {}  |  Backpack: {}/5",
+                           ctx.tech.hunger, ctx.tech.energy, ctx.economy.groceriesStock, CountInventoryUsedSlots(ctx)),
                box.position.x + 24.0f, tabY + 40.0f, 13.0f, TextureStyleSpec::UI_MAHOGANY);
 
     float ry = tabY + 64.0f;
     const float rowW = box.size.x - 44.0f;
-    const float cardH = (ctx.ui.marketTab == 2) ? 94.0f : 114.0f;
-    const float cardStep = (ctx.ui.marketTab == 2) ? 102.0f : 126.0f;
+    const float cardH = (ctx.ui.marketTab == 0) ? 114.0f : 94.0f;
+    const float cardStep = (ctx.ui.marketTab == 0) ? 126.0f : 102.0f;
 
     auto drawCatalogCard = [&](int icon, const std::string& name, const char* desc, double price,
                                std::initializer_list<EffectBadge> badges,
@@ -709,6 +779,12 @@ void RenderRetailDinerModal(sf::RenderTarget& target, GameContext& ctx,
                             {{"+18 Family", {238, 108, 152, 255}}, {"+15 Mood", TextureStyleSpec::SCHEM_GREEN}},
                             false, nullptr)) {
             PayFamilyBillOrGift(ctx, true, audio);
+        }
+        if (drawCatalogCard(5, "Salmon Cat Treats (Backpack)",
+                            "Pocket treats for Bit the Server Cat inside the Datacenter.", 6.0,
+                            {{"+35 Bit Bond", {238, 108, 152, 255}}, {"+15 Mood", TextureStyleSpec::SCHEM_GREEN}, {"Bag Slot", TextureStyleSpec::SCHEM_TAB_CYAN}},
+                            false, HasFreeInventorySlot(ctx) ? "BAG  $6 PERS" : "BAG FULL (5/5)")) {
+            BuyCatTreats(ctx, audio);
         }
     } else {
         const auto& g = ctx.tech.gear;
@@ -846,31 +922,54 @@ void RenderEspressoModal(sf::RenderTarget& target, GameContext& ctx,
 
 void RenderWorkbenchHubModal(sf::RenderTarget& target, GameContext& ctx,
                              const AssetPack& assets, const AudioBank& audio) {
+    const bool hasDamage = HasDamagedHardware(ctx);
     const sf::FloatRect box = BeginCenteredHearthModal(target, ctx, assets, audio,
-                                                       "Hardware Precision Workbench", 740.0f, 386.0f);
+                                                       "Hardware Precision Workbench", 760.0f, hasDamage ? 492.0f : 396.0f);
     DrawUiText(target, assets,
-               "Hands-on server servicing: earn Personal tips, Flow Streaks & long hardware boosts!",
-               box.position.x + 24.0f, box.position.y + 52.0f, 13.5f, TextureStyleSpec::UI_MAHOGANY);
+               fmt::format("Repairs & Thermal Prep Only (Carry upgrade crates to Server Racks)  |  {} Fuses  {} Paste  {} Fiber",
+                           ctx.server.spareFuses, ctx.server.thermalPasteTubes, ctx.server.fiberPatchKits),
+               box.position.x + 24.0f, box.position.y + 52.0f, 12.5f, TextureStyleSpec::UI_MAHOGANY);
 
     float y = box.position.y + 84.0f;
     const float w = box.size.x - 44.0f;
+
+    if (hasDamage) {
+        const sf::FloatRect dmgCard{{box.position.x + 22.0f, y}, {w, 90.0f}};
+        DrawFilledRect(target, dmgCard, {78, 18, 24, 245});
+        DrawRectOutline(target, dmgCard, 2.0f, TextureStyleSpec::SCHEM_RED);
+        DrawUiText(target, assets,
+                   fmt::format("SILICON BURNOUT DAMAGE ({} Unit Offline!)", CountDamagedHardware(ctx)),
+                   dmgCard.position.x + 16.0f, dmgCard.position.y + 14.0f, 16.0f, {255, 220, 220, 255});
+        DrawUiText(target, assets, "Replace burnt Core/Fan to restore full rack capacity.",
+                   dmgCard.position.x + 16.0f, dmgCard.position.y + 42.0f, 13.0f, kCardDesc);
+        const bool canRep = (ctx.server.thermalPasteTubes > 0 && ctx.economy.companyMoney >= 45.0);
+        if (DrawHearthButton(target, ctx, assets,
+                             {{dmgCard.position.x + dmgCard.size.x - 196.0f, dmgCard.position.y + 23.0f}, {180.0f, 44.0f}},
+                             "REPAIR ($45 + 1 PASTE)", true, canRep)) {
+            RepairDamagedHardware(ctx, audio);
+        }
+        y += 102.0f;
+    }
 
     // Card 1: GPU Thermal Paste & Vapor-Chamber Repaste
     const sf::FloatRect c1{{box.position.x + 22.0f, y}, {w, 120.0f}};
     DrawNineSlice(target, assets.uiSlotNormal, c1, 6.0f, 6.0f, 6.0f, 6.0f);
     DrawUiIcon(target, assets, 13, c1.position.x + 16.0f, c1.position.y + 38.0f, 38.0f);
     DrawUiText(target, assets, "GPU Thermal Paste & Coldplate Repaste", c1.position.x + 68.0f, c1.position.y + 14.0f, 16.5f, kCardTitle);
-    DrawUiText(target, assets, "Apply 5 compound dots & diagonal-torque screws for -18C drop & -22% heat.",
+    DrawUiText(target, assets, "Apply silver compound & torque coldplate (-18C & -22% heat).",
                c1.position.x + 68.0f, c1.position.y + 38.0f, 12.5f, kCardDesc);
-    const std::string pStat = (ctx.server.thermalPasteShieldTimer > 0.5f)
-                            ? fmt::format("ACTIVE SHIELD: {:.0f}s", ctx.server.thermalPasteShieldTimer)
-                            : std::string("READY");
+    const std::string pStat = (ctx.server.thermalPasteTubes <= 0)
+                            ? std::string("0 PASTE TUBES!")
+                            : ((ctx.server.thermalPasteShieldTimer > 0.5f)
+                               ? fmt::format("SHIELD: {:.0f}s", ctx.server.thermalPasteShieldTimer)
+                               : fmt::format("{} TUBES READY", ctx.server.thermalPasteTubes));
     DrawEffectBadges(target, assets, c1.position.x + 68.0f, c1.position.y + 72.0f,
-                     {{"-22% Heat (95s)", TextureStyleSpec::SCHEM_BLUE}, {"+$28 Pers Tip", TextureStyleSpec::SCHEM_GREEN},
-                      {pStat.c_str(), TextureStyleSpec::SCHEM_TAB_CYAN}});
+                     {{"-22% Heat (95s)", TextureStyleSpec::SCHEM_BLUE}, {"-1 Paste Tube", TextureStyleSpec::SCHEM_AMBER},
+                      {pStat.c_str(), ctx.server.thermalPasteTubes > 0 ? TextureStyleSpec::SCHEM_TAB_CYAN : TextureStyleSpec::SCHEM_RED}});
     if (DrawHearthButton(target, ctx, assets,
-                         {{c1.position.x + c1.size.x - 160.0f, c1.position.y + 38.0f}, {144.0f, 44.0f}},
-                         "REPASTE GPU", true, true)) {
+                         {{c1.position.x + c1.size.x - 166.0f, c1.position.y + 38.0f}, {150.0f, 44.0f}},
+                         ctx.server.thermalPasteTubes > 0 ? "REPASTE GPU" : "NEED PASTE!",
+                         ctx.server.thermalPasteTubes > 0, ctx.server.thermalPasteTubes > 0)) {
         StartThermalPasteMinigame(ctx, ctx.server.selectedClusterIdx, audio);
         return;
     }
@@ -881,7 +980,7 @@ void RenderWorkbenchHubModal(sf::RenderTarget& target, GameContext& ctx,
     DrawNineSlice(target, assets.uiSlotNormal, c2, 6.0f, 6.0f, 6.0f, 6.0f);
     DrawUiIcon(target, assets, 7, c2.position.x + 16.0f, c2.position.y + 38.0f, 38.0f);
     DrawUiText(target, assets, "1U Switch Patch Bay Cable Detangler", c2.position.x + 68.0f, c2.position.y + 14.0f, 16.5f, kCardTitle);
-    DrawUiText(target, assets, "Route color-coded Cat8/SFP+ trunks cleanly for +18% cluster speed & -35% drops.",
+    DrawUiText(target, assets, "Route Cat8/SFP+ trunks for +18% speed & -35% packet drops.",
                c2.position.x + 68.0f, c2.position.y + 38.0f, 12.5f, kCardDesc);
     const std::string cStat = (ctx.server.cableBoostTimer > 0.5f)
                             ? fmt::format("ACTIVE BOOST: {:.0f}s", ctx.server.cableBoostTimer)
@@ -1002,48 +1101,78 @@ void RenderFamilyPhoneModal(sf::RenderTarget& target, GameContext& ctx,
                             const AssetPack& assets, const AudioBank& audio) {
     ctx.economy.unreadPhoneAlert = false;
     const sf::FloatRect box = BeginCenteredHearthModal(target, ctx, assets, audio,
-                                                       "Family Phone & Home Bills", 620.0f, 468.0f);
+                                                       "Family Phone, Home Dream & Bills", 650.0f, 526.0f);
     DrawCurrencyBadge(target, assets, box.position.x + box.size.x - 256.0f, box.position.y + 12.0f, false, ctx.economy.personalMoney);
 
     float y = box.position.y + 52.0f;
-    DrawUiText(target, assets, fmt::format("Family Happiness: {:.0f}%", ctx.economy.familyHappiness),
-               box.position.x + 22.0f, y, 15.5f, TextureStyleSpec::UI_INK);
-    DrawHearthProgress(target, assets, {{box.position.x + 206.0f, y}, {180.0f, 18.0f}},
+    DrawUiText(target, assets, fmt::format("Maya Heart Lv{}/5  |  Happiness: {:.0f}%",
+                                           GetNpcHeartLevel(ctx, NpcBondId::MAYA), ctx.economy.familyHappiness),
+               box.position.x + 22.0f, y, 14.5f, TextureStyleSpec::UI_INK);
+    DrawHearthProgress(target, assets, {{box.position.x + 286.0f, y}, {140.0f, 17.0f}},
                        ctx.economy.familyHappiness / 100.0f, TextureStyleSpec::SCHEM_GREEN);
     DrawUiText(target, assets, fmt::format("Pantry: {} Meals", ctx.economy.groceriesStock),
-               box.position.x + 410.0f, y, 15.0f, TextureStyleSpec::UI_MAHOGANY);
-    y += 32.0f;
+               box.position.x + 444.0f, y, 14.5f, TextureStyleSpec::UI_MAHOGANY);
+    y += 30.0f;
 
-    const sf::FloatRect logRect{{box.position.x + 22.0f, y}, {box.size.x - 44.0f, 196.0f}};
+    const sf::FloatRect logRect{{box.position.x + 22.0f, y}, {box.size.x - 44.0f, 184.0f}};
     DrawNineSlice(target, assets.uiDialogue, logRect, 12.0f, 12.0f, 12.0f, 12.0f);
-    float my = logRect.position.y + 14.0f;
+    float my = logRect.position.y + 12.0f;
     const int startIdx = std::max(0, static_cast<int>(ctx.economy.messages.size()) - 4);
     for (int i = startIdx; i < static_cast<int>(ctx.economy.messages.size()); ++i) {
         const auto& m = ctx.economy.messages[static_cast<size_t>(i)];
         const sf::Color col = m.positive ? TextureStyleSpec::UI_INK : TextureStyleSpec::UI_JAM_RED;
         DrawUiText(target, assets, fmt::format("[{}] {}", m.sender, m.text),
-                   logRect.position.x + 14.0f, my, 13.5f, col);
-        my += 40.0f;
+                   logRect.position.x + 14.0f, my, 13.0f, col);
+        my += 39.0f;
     }
 
-    y = logRect.position.y + logRect.size.y + 16.0f;
-    const std::string rentStatus = ctx.economy.rentOverdue
-                                 ? fmt::format("OVERDUE! Rent Due: ${:.0f} Pers", ctx.economy.rentDueAmount)
-                                 : fmt::format("Rent ${:.0f} Pers due in {:.0f}s", ctx.economy.rentDueAmount, ctx.economy.rentTimerSec);
-    DrawUiText(target, assets, rentStatus, box.position.x + 22.0f, y, 16.0f,
-               ctx.economy.rentOverdue ? TextureStyleSpec::UI_JAM_RED : TextureStyleSpec::UI_INK);
+    y = logRect.position.y + logRect.size.y + 14.0f;
+    const std::string rentStatus = ctx.campaign.mortgagePaidOff
+                                 ? "DREAM HOME PAID OFF! ($0 Rent Forever!)"
+                                 : (ctx.economy.rentOverdue
+                                    ? fmt::format("OVERDUE! Rent Due: ${:.0f} Pers", ctx.economy.rentDueAmount)
+                                    : fmt::format("Rent ${:.0f} Pers due in {:.0f}s", ctx.economy.rentDueAmount, ctx.economy.rentTimerSec));
+    DrawUiText(target, assets, rentStatus, box.position.x + 22.0f, y, 15.5f,
+               ctx.campaign.mortgagePaidOff ? sf::Color{24, 120, 56, 255}
+               : (ctx.economy.rentOverdue ? TextureStyleSpec::UI_JAM_RED : TextureStyleSpec::UI_INK));
     y += 28.0f;
 
-    const sf::FloatRect payBtn{{box.position.x + 22.0f, y}, {(box.size.x - 54.0f) * 0.5f, 42.0f}};
+    const sf::FloatRect payBtn{{box.position.x + 22.0f, y}, {(box.size.x - 54.0f) * 0.5f, 40.0f}};
     if (DrawHearthButton(target, ctx, assets, payBtn,
-                         fmt::format("Pay Home Rent (${:.0f} Pers)", ctx.economy.rentDueAmount),
-                         ctx.economy.personalMoney >= ctx.economy.rentDueAmount, ctx.economy.rentOverdue)) {
+                         ctx.campaign.mortgagePaidOff ? "MORTGAGE-FREE HOME!" : fmt::format("Pay Home Rent (${:.0f} Pers)", ctx.economy.rentDueAmount),
+                         !ctx.campaign.mortgagePaidOff && ctx.economy.personalMoney >= ctx.economy.rentDueAmount,
+                         ctx.economy.rentOverdue)) {
         PayFamilyBillOrGift(ctx, false, audio);
     }
-    const sf::FloatRect giftBtn{{payBtn.position.x + payBtn.size.x + 10.0f, y}, {payBtn.size.x, 42.0f}};
+    const sf::FloatRect giftBtn{{payBtn.position.x + payBtn.size.x + 10.0f, y}, {payBtn.size.x, 40.0f}};
     if (DrawHearthButton(target, ctx, assets, giftBtn, "Send Dinner Gift ($30 Pers)",
                          ctx.economy.personalMoney >= 30.0)) {
         PayFamilyBillOrGift(ctx, true, audio);
+    }
+
+    // Direct Home Tier 1 -> 4 Upgrade / Dream Mortgage Payoff Strip
+    y += 52.0f;
+    const sf::FloatRect homeStrip{{box.position.x + 22.0f, y}, {box.size.x - 44.0f, 88.0f}};
+    DrawNineSlice(target, assets.uiSlotNormal, homeStrip, 6.0f, 6.0f, 6.0f, 6.0f);
+    const auto& curH = GetHomeTierSpec(ctx.economy.homeUpgradeTier);
+    DrawUiText(target, assets, fmt::format("Home Tier {}/4: {}", ctx.economy.homeUpgradeTier, curH.name),
+               homeStrip.position.x + 14.0f, homeStrip.position.y + 10.0f, 15.0f, kCardTitle);
+    if (ctx.economy.homeUpgradeTier < 4) {
+        const auto& nxtH = GetHomeTierSpec(ctx.economy.homeUpgradeTier + 1);
+        DrawUiText(target, assets, fmt::format("Next: {} ({})", nxtH.name, nxtH.perkSummary),
+                   homeStrip.position.x + 14.0f, homeStrip.position.y + 32.0f, 11.5f, kCardDesc);
+        const bool canUp = (ctx.economy.personalMoney + 0.001 >= nxtH.costPers);
+        if (DrawHearthButton(target, ctx, assets,
+                             {{homeStrip.position.x + 14.0f, homeStrip.position.y + 50.0f}, {homeStrip.size.x - 28.0f, 30.0f}},
+                             (nxtH.tier == 4)
+                                 ? fmt::format("PAY OFF DREAM HOME MORTGAGE (${:.0f} PERS)", nxtH.costPers)
+                                 : fmt::format("UPGRADE HOME TO TIER {} (${:.0f} PERS)", nxtH.tier, nxtH.costPers),
+                             true, canUp)) {
+            BuyHomeUpgrade(ctx, audio);
+        }
+    } else {
+        DrawUiText(target, assets, "You & Maya own your Maplewood Dream Home debt-free! +$30/day Studio Income!",
+                   homeStrip.position.x + 14.0f, homeStrip.position.y + 42.0f, 13.0f, kCardGain);
     }
 }
 
@@ -1055,13 +1184,13 @@ void RenderGearAndHelpModal(sf::RenderTarget& target, GameContext& ctx,
     float y = box.position.y + 52.0f;
     if (isHelp) {
         const char* lines[] = {
-            "Move: WASD / Arrows   |   Sprint (+55% Speed): Hold [Shift] (Uses Stamina)",
-            "Interact (Doors, Drop Mat, Racks, Cat, Fountain, Bus): [E] / [Space] / Click",
-            "Hardware Upgrades: Order at Admin PC -> Pick Up Crate on Drop Mat -> Install Minigame!",
-            "   Cores/Tok -> Rack | HBM/Clk -> Paste | Uplink -> Fiber | PSU -> Breaker | Fan -> Radiator",
-            "City Fun: On-Call IT Tickets, $1 Park Wishing Fountain, $3 Metro Bus & Bit the Cat!",
-            "Dynamic Weather: Rain cools -4C | Heatwave +5C | Grid Storms surge PSU load!",
-            "Camera Zoom: Mouse Wheel   |   Family [M]  Trophies [T]  Gear [G]  Fullscreen [F11]"
+            "Move: WASD / Arrows  |  Sprint: [Shift]  |  Backpack Items: [1]-[5] (R-Click Drop)",
+            "Interact: [E] / [Space] / Click  |  Quick Bolt Crate: [Q]  |  Side Missions: [Tab]",
+            "Campaign, Architecture Mods & Heart Bonds: Press [J] for Goals & Climax Launch!",
+            "Sleep at Home Bed: Opens End-of-Day Settlement Ledger + Tomorrow's Event Forecast!",
+            "Flow Overdrive: Chain S/A-Ranks to x5 (or x4 w/ Resonator) for +30% Clk & 1.5x $/TOK!",
+            "Upgrade Home Tiers 1-4 via Family Phone [M] or [J] to eliminate rent forever!",
+            "Zoom: Mouse Wheel  |  [J] Goals  [M] Family  [T] Trophies  [G] Gear  [F11] Fullscreen"
         };
         for (const char* l : lines) {
             DrawUiText(target, assets, l, box.position.x + 22.0f, y, 13.5f, TextureStyleSpec::UI_INK);
@@ -1093,36 +1222,72 @@ void RenderGearAndHelpModal(sf::RenderTarget& target, GameContext& ctx,
 void RenderHardwareShopModal(sf::RenderTarget& target, GameContext& ctx,
                              const AssetPack& assets, const AudioBank& audio) {
     const sf::FloatRect box = BeginCenteredHearthModal(target, ctx, assets, audio,
-                                                       "Volt & Fin Server Hardware Shop", 740.0f, 410.0f);
+                                                       "Volt & Fin Server Hardware & Spare Parts", 780.0f, 520.0f);
     DrawCurrencyBadge(target, assets, box.position.x + box.size.x - 260.0f, box.position.y + 12.0f, true, ctx.economy.companyMoney);
 
-    const sf::FloatRect speech{{box.position.x + 22.0f, box.position.y + 52.0f}, {box.size.x - 44.0f, 84.0f}};
+    const sf::FloatRect speech{{box.position.x + 22.0f, box.position.y + 50.0f}, {box.size.x - 44.0f, 78.0f}};
     DrawNineSlice(target, assets.uiDialogue, speech, 12.0f, 12.0f, 12.0f, 12.0f);
-    DrawUiText(target, assets, "\"Need bulk core crates or radiator service kits? Direct billing to Company!\"",
-               speech.position.x + 16.0f, speech.position.y + 16.0f, 15.0f, TextureStyleSpec::UI_INK);
-    DrawUiText(target, assets, fmt::format("Company Balance: ${:.2f} Corp  |  Crates Waiting on Drop Mat: {}",
-                                           ctx.economy.companyMoney, ctx.server.pendingDeliveryCrates),
-               speech.position.x + 16.0f, speech.position.y + 46.0f, 14.0f, TextureStyleSpec::UI_MAHOGANY);
+    DrawUiText(target, assets, "\"Never run out of Spare Fuses or Paste mid-surge! Emergency credit OK on spare packs.\"",
+               speech.position.x + 16.0f, speech.position.y + 14.0f, 14.0f, TextureStyleSpec::UI_INK);
+    DrawUiText(target, assets,
+               fmt::format("IN STOCK:  {} Breaker Fuses   |   {} Paste Tubes   |   {} Fiber Patch Kits",
+                           ctx.server.spareFuses, ctx.server.thermalPasteTubes, ctx.server.fiberPatchKits),
+               speech.position.x + 16.0f, speech.position.y + 44.0f, 14.0f, TextureStyleSpec::UI_MAHOGANY);
 
-    const float y = speech.position.y + 102.0f;
-    const float crateCost = GetEffectiveUpgradeCost(125.0f, ctx.profile.difficulty);
+    // 3 Spare Parts Pack Cards side-by-side (Essential survival inventory!)
+    const float y0 = speech.position.y + 92.0f;
+    const float pw = (box.size.x - 64.0f) / 3.0f;
+    struct PartCard { int icon; const char* title; const char* sub; double basePrice; int stock; int kind; };
+    const PartCard parts[3] = {
+        {14, "3x Breaker Fuses",  "Resets tripped PSU panels",     22.0, ctx.server.spareFuses, 0},
+        {13, "3x Thermal Paste",  "GPU repaste & burnout repair",  20.0, ctx.server.thermalPasteTubes, 1},
+        { 7, "3x Fiber Kits",     "Re-crimps slipped fiber trunk", 18.0, ctx.server.fiberPatchKits, 2}
+    };
+    const float saleMult = GetFinalUpgradeCostMultiplier(ctx);
+    for (int i = 0; i < 3; ++i) {
+        const auto& pt = parts[i];
+        const double price = std::round(pt.basePrice * static_cast<double>(saleMult));
+        const sf::FloatRect pr{{box.position.x + 22.0f + static_cast<float>(i) * (pw + 10.0f), y0}, {pw, 126.0f}};
+        DrawNineSlice(target, assets.uiSlotNormal, pr, 6.0f, 6.0f, 6.0f, 6.0f);
+        DrawUiIcon(target, assets, pt.icon, pr.position.x + 12.0f, pr.position.y + 12.0f, 24.0f);
+        DrawUiText(target, assets, pt.title, pr.position.x + 42.0f, pr.position.y + 13.0f, 14.5f, kCardTitle);
+        DrawUiText(target, assets, pt.sub, pr.position.x + 12.0f, pr.position.y + 42.0f, 11.5f, kCardDesc);
+        DrawUiText(target, assets, fmt::format("Stocked: {}", pt.stock), pr.position.x + 12.0f, pr.position.y + 62.0f, 12.5f,
+                   pt.stock == 0 ? TextureStyleSpec::SCHEM_RED : kCardGain);
+        const bool canBuy = (ctx.economy.companyMoney + 0.001 >= price) || (ctx.economy.companyDebt + price <= 500.0);
+        if (DrawHearthButton(target, ctx, assets, {{pr.position.x + 12.0f, pr.position.y + 84.0f}, {pr.size.x - 24.0f, 32.0f}},
+                             fmt::format("BUY  ${:.0f} CORP", price), canBuy, pt.stock == 0)) {
+            BuySparePartPack(ctx, pt.kind, audio);
+        }
+    }
+
+    const float y = y0 + 142.0f;
+    float crateMult = GetFinalUpgradeCostMultiplier(ctx);
+    if (GetNpcHeartLevel(ctx, NpcBondId::MERCHANTS) >= 2) crateMult *= 0.88f;
+    const float crateCost = std::round(GetEffectiveUpgradeCost(125.0f, ctx.profile.difficulty) * crateMult);
     const float kitCost = GetEffectiveUpgradeCost(40.0f, ctx.profile.difficulty);
-    const sf::FloatRect b0{{box.position.x + 22.0f, y}, {box.size.x - 44.0f, 52.0f}};
+    const sf::FloatRect b0{{box.position.x + 22.0f, y}, {box.size.x - 44.0f, 50.0f}};
     if (DrawHearthButton(target, ctx, assets, b0,
                          fmt::format("Dispatch Bulk Hardware Crate (${:.0f} Corp) -> Ships to Datacenter Mat", crateCost),
                          true, ctx.economy.companyMoney + 0.001 >= static_cast<double>(crateCost))) {
         BuyHardwareCrateDelivery(ctx, audio);
     }
 
-    const sf::FloatRect b1{{box.position.x + 22.0f, y + 64.0f}, {box.size.x - 44.0f, 52.0f}};
+    const sf::FloatRect b1{{box.position.x + 22.0f, y + 60.0f}, {(box.size.x - 56.0f) * 0.58f, 50.0f}};
     if (DrawHearthButton(target, ctx, assets, b1,
-                         fmt::format("Pro Air-Blaster & Fiber Patch Kit (${:.0f} Corp) -> -70% Dust & Seal Fiber", kitCost),
+                         fmt::format("Pro Air & Fiber Kit (${:.0f} Corp) -> -70% Dust", kitCost),
                          true, ctx.economy.companyMoney + 0.001 >= static_cast<double>(kitCost))) {
         BuyDustServiceKit(ctx, audio);
     }
+    const sf::FloatRect b2{{b1.position.x + b1.size.x + 12.0f, y + 60.0f}, {(box.size.x - 56.0f) * 0.42f, 50.0f}};
+    if (DrawHearthButton(target, ctx, assets, b2,
+                         fmt::format("Portable Air Can ($14) -> Bag {}/5", CountInventoryUsedSlots(ctx)),
+                         HasFreeInventorySlot(ctx), HasFreeInventorySlot(ctx) && ctx.economy.companyMoney >= 14.0)) {
+        BuyPortableAirCan(ctx, audio);
+    }
 
-    DrawUiText(target, assets, "Tip: Cluster C2/C3 unlocks, Tokenizer, HBM & PSU upgrades install via Datacenter Admin PC!",
-               box.position.x + 22.0f, y + 132.0f, 13.5f, TextureStyleSpec::UI_INK);
+    DrawUiText(target, assets, "Tip: Higher Clusters, Clocks & Contracts require matching Room Tiers, PSU & Cooling!",
+               box.position.x + 22.0f, y + 120.0f, 13.0f, TextureStyleSpec::UI_INK);
 }
 
 void RenderBossOfficeModal(sf::RenderTarget& target, GameContext& ctx,
@@ -1275,9 +1440,260 @@ void RenderAchievementBanner(sf::RenderTarget& target, const GameContext& ctx, c
     DrawUiText(target, assets, mainTxt, r.position.x + 42.0f, r.position.y + 12.0f, 15.0f, {255, 240, 192, 255});
 }
 
+void DrawSoftHorizontalFade(sf::RenderTarget& target, const sf::FloatRect& rect, sf::Color leftCol) {
+    if (rect.size.x <= 1.0f || rect.size.y <= 1.0f || leftCol.a == 0) return;
+    const sf::Color rightCol{leftCol.r, leftCol.g, leftCol.b, 0};
+    const float x0 = rect.position.x;
+    const float y0 = rect.position.y;
+    const float x1 = x0 + rect.size.x;
+    const float y1 = y0 + rect.size.y;
+    sf::VertexArray va(sf::PrimitiveType::Triangles, 6);
+    va[0] = sf::Vertex{{x0, y0}, leftCol};
+    va[1] = sf::Vertex{{x1, y0}, rightCol};
+    va[2] = sf::Vertex{{x1, y1}, rightCol};
+    va[3] = sf::Vertex{{x0, y0}, leftCol};
+    va[4] = sf::Vertex{{x1, y1}, rightCol};
+    va[5] = sf::Vertex{{x0, y1}, leftCol};
+    target.draw(va);
+}
+
+void DrawShadowedUiText(sf::RenderTarget& target, const AssetPack& assets, const std::string& text,
+                        float x, float y, float fontSize, sf::Color col) {
+    if (text.empty()) return;
+    const sf::Color shd{24, 15, 18, 218};
+    DrawUiText(target, assets, text, x + 1.5f, y + 2.0f, fontSize, shd);
+    DrawUiText(target, assets, text, x, y + 1.5f, fontSize, {24, 15, 18, 155});
+    DrawUiText(target, assets, text, x, y, fontSize, col);
+}
+
+void RenderSideMissionTracker(sf::RenderTarget& target, GameContext& ctx,
+                              const AssetPack& assets, const AudioBank& audio) {
+    if (ctx.ui.activeModal != ActiveModal::NONE) return;
+
+    const float sh = static_cast<float>(ctx.screenHeight);
+    const bool tall = (sh >= 820.0f);
+    const float x = 16.0f;
+    const float y = 88.0f;
+
+    const float hdrFs = tall ? 18.0f : 15.5f;
+    const float hdrH  = tall ? 36.0f : 31.0f;
+
+    if (!ctx.ui.missionTrackerExpanded) {
+        const std::string cLbl = "Missions  [Tab +]";
+        const float cw = MeasureUiTextW(assets, cLbl, hdrFs) + 34.0f;
+        const sf::FloatRect pill{{x, y}, {cw, hdrH}};
+        DrawNineSlice(target, assets.uiNameplate, pill, 8.0f, 5.0f, 8.0f, 5.0f);
+        DrawUiText(target, assets, cLbl, x + 16.0f, y + (hdrH - hdrFs) * 0.5f - 1.0f, hdrFs, sf::Color::White);
+        if (ctx.input.mouseLeftReleased && !ctx.input.uiConsumedClick &&
+            math::RectContains(pill, ctx.input.mouseScreenPos)) {
+            ctx.ui.missionTrackerExpanded = true;
+            ctx.input.uiConsumedClick = true;
+            audio.PlayClick();
+        }
+        return;
+    }
+
+    const MissionTrackerView mv = BuildMissionTrackerView(ctx);
+    const bool stepFlash = (ctx.progression.missionStepFlashTimer > 0.05f);
+
+    // Cozy Hearth Wooden Nameplate Ribbon for the Active Mission Title (matches game style!)
+    const std::string titleTxt = fmt::format("M{}: {}", mv.missionNum, mv.missionTitle);
+    const float ribbonW = std::max(244.0f, MeasureUiTextW(assets, titleTxt, hdrFs) + 52.0f);
+    const sf::FloatRect ribbon{{x, y}, {ribbonW, hdrH}};
+    DrawNineSlice(target, assets.uiNameplate, ribbon, 8.0f, 5.0f, 8.0f, 5.0f,
+                  stepFlash ? sf::Color{210, 255, 220, 255} : sf::Color::White);
+
+    // Pixel-art golden quest star icon on left of ribbon (uses game's worldFxSprites!)
+    if (HasTexture(assets.worldFxSprites)) {
+        const sf::Vector2u fsz = assets.worldFxSprites.getSize();
+        const int cw = static_cast<int>(fsz.x / 6u);
+        const int ch = static_cast<int>(fsz.y);
+        sf::Sprite star(assets.worldFxSprites, sf::IntRect{{cw, 0}, {cw, ch}});
+        const float iconSz = tall ? 20.0f : 17.0f;
+        star.setScale({iconSz / std::max(1.0f, static_cast<float>(cw)),
+                       iconSz / std::max(1.0f, static_cast<float>(ch))});
+        star.setPosition({x + 11.0f, y + std::round((hdrH - iconSz) * 0.5f)});
+        target.draw(star);
+    }
+    DrawUiText(target, assets, titleTxt, x + 36.0f, y + (hdrH - hdrFs) * 0.5f - 1.0f, hdrFs, sf::Color::White);
+
+    // Compact Cozy Hearth collapse button right next to the ribbon
+    const sf::FloatRect minBtn{{x + ribbonW + 6.0f, y + 3.0f}, {tall ? 66.0f : 58.0f, hdrH - 6.0f}};
+    if (DrawHearthButton(target, ctx, assets, minBtn, "Tab -", true, false)) {
+        ctx.ui.missionTrackerExpanded = false;
+        audio.PlayClick();
+        return;
+    }
+
+    // GENSHIN-STYLE BORDERLESS FLOATING QUEST LINES (zero heavy box, crisp drop shadow + subtle soft feather!)
+    const float activeFs   = tall ? 18.5f : 16.0f;
+    const float hintFs     = tall ? 15.5f : 13.5f;
+    const float stepFs     = tall ? 15.5f : 13.5f;
+    const float taskHeadFs = tall ? 16.5f : 14.5f;
+    const float taskSubFs  = tall ? 14.5f : 12.5f;
+    const float scrimW     = tall ? 430.0f : 360.0f;
+
+    float cy = y + hdrH + 10.0f;
+    for (int i = 0; i < mv.stepCount; ++i) {
+        const auto& st = mv.steps[static_cast<size_t>(i)];
+        if (st.active) {
+            const float blockH = tall ? 50.0f : 43.0f;
+            DrawSoftHorizontalFade(target, {{x, cy - 3.0f}, {scrimW, blockH}}, {38, 24, 18, 92});
+            DrawFilledRect(target, {{x + 2.0f, cy - 1.0f}, {3.0f, blockH - 4.0f}},
+                           stepFlash ? TextureStyleSpec::SCHEM_GREEN : TextureStyleSpec::SCHEM_AMBER);
+            DrawShadowedUiText(target, assets, fmt::format("> {}", st.label),
+                               x + 12.0f, cy, activeFs, {255, 250, 232, 255});
+            DrawShadowedUiText(target, assets, fmt::format("  {}", st.hint),
+                               x + 14.0f, cy + (tall ? 24.0f : 20.0f), hintFs, {255, 224, 134, 255});
+            cy += blockH + 4.0f;
+        } else if (st.completed) {
+            const float rowH = tall ? 25.0f : 22.0f;
+            DrawSoftHorizontalFade(target, {{x, cy - 2.0f}, {scrimW * 0.78f, rowH}}, {24, 18, 16, 48});
+            DrawShadowedUiText(target, assets, fmt::format("[v] {}", st.label),
+                               x + 12.0f, cy, stepFs, {178, 242, 186, 235});
+            cy += rowH;
+        } else {
+            const float rowH = tall ? 25.0f : 22.0f;
+            DrawSoftHorizontalFade(target, {{x, cy - 2.0f}, {scrimW * 0.78f, rowH}}, {24, 18, 16, 44});
+            DrawShadowedUiText(target, assets, fmt::format("[ ] {}", st.label),
+                               x + 12.0f, cy, stepFs, {236, 226, 210, 215});
+            cy += rowH;
+        }
+    }
+
+    // Subtle warm hairline + Live Side Tasks floating directly beneath (zero clunky cards!)
+    if (mv.sideTaskCount > 0) {
+        cy += 6.0f;
+        DrawSoftHorizontalFade(target, {{x + 2.0f, cy}, {scrimW * 0.68f, 2.0f}}, {248, 222, 168, 150});
+        cy += 10.0f;
+
+        for (int i = 0; i < mv.sideTaskCount; ++i) {
+            const auto& tk = mv.sideTasks[static_cast<size_t>(i)];
+            const float rowH = tk.isHackerBreach ? (tall ? 54.0f : 48.0f) : (tall ? 44.0f : 38.0f);
+            DrawSoftHorizontalFade(target, {{x, cy - 2.0f}, {scrimW * 0.92f, rowH}},
+                                   tk.urgent ? sf::Color{68, 20, 22, 86} : sf::Color{30, 22, 18, 62});
+            DrawFilledRect(target, {{x + 2.0f, cy}, {3.0f, rowH - 4.0f}}, tk.accent);
+            DrawShadowedUiText(target, assets, tk.title, x + 12.0f, cy, taskHeadFs,
+                               tk.urgent ? sf::Color{255, 218, 178, 255} : sf::Color{252, 244, 224, 255});
+            DrawShadowedUiText(target, assets, tk.detail, x + 12.0f, cy + (tall ? 21.0f : 18.0f), taskSubFs,
+                               tk.urgent ? sf::Color{255, 240, 210, 245} : sf::Color{228, 224, 212, 232});
+            if (tk.isHackerBreach) {
+                const sf::FloatRect defBtn{{x + 264.0f, cy + 8.0f}, {108.0f, 32.0f}};
+                if (DrawHearthButton(target, ctx, assets, defBtn, "DEFEND!", true, true)) {
+                    StartCounterHackMinigame(ctx, audio);
+                }
+            }
+            cy += rowH + 4.0f;
+        }
+    }
+}
+
+void RenderInventoryHotbar(sf::RenderTarget& target, GameContext& ctx,
+                           const AssetPack& assets, const AudioBank& audio) {
+    if (ctx.ui.activeModal != ActiveModal::NONE) return;
+
+    const float sh = static_cast<float>(ctx.screenHeight);
+    const bool tall = (sh >= 820.0f);
+    const float slotSz  = tall ? 74.0f : 62.0f;
+    const float slotGap = tall ? 8.0f : 6.0f;
+    const float padX    = tall ? 12.0f : 10.0f;
+    const float padY    = tall ? 10.0f : 8.0f;
+    const float barW = static_cast<float>(kMaxInventorySlots) * slotSz +
+                       static_cast<float>(kMaxInventorySlots - 1) * slotGap + padX * 2.0f;
+    const float barH = slotSz + padY * 2.0f;
+    const float barX = 14.0f;
+    const float barY = sh - barH - 12.0f;
+
+    // Cozy Hearth 9-Slice Frame matching the Top-Left & Top-Right HUD panels!
+    const sf::FloatRect bg{{barX, barY}, {barW, barH}};
+    DrawFilledRect(target, {{barX + 4.0f, barY + 5.0f}, {barW, barH}}, {24, 14, 18, 110});
+    DrawNineSlice(target, assets.uiPanelFrame, bg, 12.0f, 12.0f, 12.0f, 12.0f);
+
+    // Matching Cozy Hearth Nameplate Tab perched on top-left of the Backpack Frame!
+    const int used = CountInventoryUsedSlots(ctx);
+    const float tabFs = tall ? 13.5f : 11.5f;
+    const std::string bagTitle = fmt::format("Bag {}/5  [1-5]", used);
+    const float tabW = MeasureUiTextW(assets, bagTitle, tabFs) + 26.0f;
+    const float tabH = tall ? 26.0f : 22.0f;
+    const sf::FloatRect tabRect{{barX + 12.0f, barY - tabH + 6.0f}, {tabW, tabH}};
+    DrawNineSlice(target, assets.uiNameplate, tabRect, 7.0f, 4.0f, 7.0f, 4.0f);
+    DrawUiText(target, assets, bagTitle, tabRect.position.x + 13.0f, tabRect.position.y + 4.0f, tabFs, sf::Color::White);
+
+    int hoveredIdx = -1;
+    const float keyFs  = tall ? 13.5f : 11.5f;
+    const float tagFs  = tall ? 12.0f : 10.0f;
+    const float iconSz = tall ? 36.0f : 28.0f;
+
+    for (int i = 0; i < kMaxInventorySlots; ++i) {
+        const sf::FloatRect sr{{barX + padX + static_cast<float>(i) * (slotSz + slotGap), barY + padY}, {slotSz, slotSz}};
+        const auto& sl = ctx.tech.inventory[static_cast<size_t>(i)];
+        const bool filled = (sl.kind != InventoryItemKind::NONE && sl.count > 0);
+        const bool hovered = math::RectContains(sr, ctx.input.mouseScreenPos);
+        if (hovered) hoveredIdx = i;
+
+        const bool selected = (ctx.tech.selectedInvSlot == i);
+        DrawNineSlice(target, (hovered || selected) ? assets.uiSlotSelected : assets.uiSlotNormal,
+                      sr, 6.0f, 6.0f, 6.0f, 6.0f);
+
+        // Keycap number badge (1..5)
+        DrawUiText(target, assets, fmt::format("{}", i + 1),
+                   sr.position.x + 6.0f, sr.position.y + 4.0f, keyFs,
+                   filled ? sf::Color{255, 224, 134, 255} : sf::Color{178, 162, 146, 210});
+
+        if (filled) {
+            const auto& sp = GetInventoryItemSpec(sl.kind);
+            DrawUiIcon(target, assets, sp.iconIdx,
+                       sr.position.x + std::round((slotSz - iconSz) * 0.5f),
+                       sr.position.y + (tall ? 14.0f : 12.0f), iconSz);
+            const float tagW = MeasureUiTextW(assets, sp.shortTag, tagFs);
+            DrawUiText(target, assets, sp.shortTag,
+                       sr.position.x + (slotSz - tagW) * 0.5f, sr.position.y + slotSz - (tall ? 18.0f : 15.0f),
+                       tagFs, {255, 246, 226, 255});
+
+            if (hovered && !ctx.input.uiConsumedClick) {
+                if (ctx.input.mouseLeftReleased) {
+                    ctx.input.uiConsumedClick = true;
+                    UseInventorySlot(ctx, i, audio);
+                } else if (ctx.input.mouseRightReleased) {
+                    ctx.input.uiConsumedClick = true;
+                    DropInventorySlot(ctx, i, audio);
+                }
+            }
+        } else if (hovered && ctx.input.mouseLeftReleased && !ctx.input.uiConsumedClick) {
+            ctx.input.uiConsumedClick = true;
+            ctx.tech.selectedInvSlot = i;
+            audio.PlaySlotSwitch();
+        }
+    }
+
+    // Cozy Hearth Parchment Tooltip (matching uiDialogue style!) floating cleanly above the Backpack
+    if (hoveredIdx >= 0) {
+        const auto& sl = ctx.tech.inventory[static_cast<size_t>(hoveredIdx)];
+        if (sl.kind != InventoryItemKind::NONE && sl.count > 0) {
+            const auto& sp = GetInventoryItemSpec(sl.kind);
+            const float t1Fs = tall ? 16.0f : 14.0f;
+            const float t2Fs = tall ? 14.0f : 12.0f;
+            const std::string line1 = fmt::format("[{}] {}   (Click Use | R-Click Drop)", hoveredIdx + 1, sp.name);
+            const std::string line2 = sp.effectDesc;
+            const float tipW = std::max(MeasureUiTextW(assets, line1, t1Fs), MeasureUiTextW(assets, line2, t2Fs)) + 32.0f;
+            const float tipH = tall ? 62.0f : 54.0f;
+            const sf::FloatRect tip{{barX, tabRect.position.y - tipH - 8.0f}, {std::max(300.0f, tipW), tipH}};
+            DrawFilledRect(target, {{tip.position.x + 3.0f, tip.position.y + 4.0f}, tip.size}, {24, 14, 18, 110});
+            DrawNineSlice(target, assets.uiDialogue, tip, 12.0f, 12.0f, 12.0f, 12.0f);
+            DrawUiText(target, assets, line1, tip.position.x + 15.0f, tip.position.y + 11.0f, t1Fs, TextureStyleSpec::UI_INK);
+            DrawUiText(target, assets, line2, tip.position.x + 15.0f, tip.position.y + (tall ? 34.0f : 30.0f), t2Fs, TextureStyleSpec::UI_MAHOGANY);
+        }
+    }
+}
+
 void RenderStoryChatCoachOverlay(sf::RenderTarget& target, GameContext& ctx,
                                  const AssetPack& assets, const AudioBank& audio) {
-    if (!ctx.progression.chatActive || ctx.ui.activeModal == ActiveModal::MINIGAME) return;
+    if (!ctx.progression.chatActive ||
+        ctx.ui.activeModal == ActiveModal::MINIGAME ||
+        ctx.ui.activeModal == ActiveModal::DAY_SUMMARY ||
+        ctx.ui.activeModal == ActiveModal::MOD_DRAFT ||
+        ctx.ui.activeModal == ActiveModal::DILEMMA ||
+        ctx.ui.activeModal == ActiveModal::CHAPTER_FINALE) return;
 
     const auto& chat = ctx.progression.activeChat;
     const float sw = static_cast<float>(ctx.screenWidth);
@@ -1285,55 +1701,85 @@ void RenderStoryChatCoachOverlay(sf::RenderTarget& target, GameContext& ctx,
     const int cid = std::clamp(ctx.profile.characterId, 0, 5);
     const bool tallScreen = (sh >= 820.0f);
 
-    const float dw = std::min(sw - 64.0f, 880.0f);
-    const float dh = tallScreen ? 140.0f : 124.0f;
+    // Subtle calm backdrop vignette when paused on a manual-advance Story Card!
+    if (ctx.settings.storyWaitForConfirm && ctx.ui.activeModal == ActiveModal::NONE) {
+        DrawFilledRect(target, {{0.0f, 0.0f}, {sw, sh}}, {8, 10, 16, 86});
+    }
+
+    const float dw = std::min(sw - 64.0f, 1040.0f);
+    const float dh = tallScreen ? 186.0f : 162.0f;
     const float dy = (ctx.ui.activeModal == ActiveModal::NONE)
-                     ? std::round(sh - std::max(232.0f, sh * 0.235f))
-                     : std::round(sh - std::max(182.0f, sh * 0.175f));
+                     ? std::round(sh - std::max(274.0f, sh * 0.275f))
+                     : std::round(sh - std::max(206.0f, sh * 0.20f));
     const sf::FloatRect db{{std::round((sw - dw) * 0.5f), dy}, {dw, dh}};
 
-    DrawFilledRect(target, {{db.position.x + 5.0f, db.position.y + 6.0f}, db.size}, {16, 12, 22, 150});
+    DrawFilledRect(target, {{db.position.x + 6.0f, db.position.y + 7.0f}, db.size}, {16, 12, 22, 165});
     DrawNineSlice(target, assets.uiDialogue, db, 14.0f, 14.0f, 14.0f, 14.0f);
 
-    // Enlarged Expressive Character Bust Portrait
-    const float bustSz = tallScreen ? 98.0f : 86.0f;
+    // Enlarged Expressive Character Bust Portrait (128x128 on 1080p!)
+    const float bustSz = tallScreen ? 128.0f : 112.0f;
     DrawPortraitBust(target, assets, chat.portraitId, cid, chat.portraitExpr,
-                     {{db.position.x + 16.0f, db.position.y + std::round((dh - bustSz) * 0.5f)}, {bustSz, bustSz}}, true);
+                     {{db.position.x + 20.0f, db.position.y + std::round((dh - bustSz) * 0.5f)}, {bustSz, bustSz}}, true);
 
-    // Top-left Hearth Speaker Nameplate
-    const float nameFs = tallScreen ? 16.5f : 15.0f;
-    const float nw = std::max(150.0f, MeasureUiTextW(assets, chat.speaker, nameFs) + 32.0f);
-    const sf::FloatRect np{{db.position.x + bustSz + 28.0f, db.position.y - 16.0f}, {nw, 31.0f}};
-    DrawNineSlice(target, assets.uiNameplate, np, 7.0f, 4.0f, 7.0f, 4.0f);
-    DrawUiText(target, assets, chat.speaker, np.position.x + 15.0f, np.position.y + 6.0f, nameFs, sf::Color::White);
+    // Enlarged Top-left Hearth Speaker Nameplate
+    const float nameFs = tallScreen ? 19.0f : 17.0f;
+    const float nw = std::max(176.0f, MeasureUiTextW(assets, chat.speaker, nameFs) + 38.0f);
+    const sf::FloatRect np{{db.position.x + bustSz + 34.0f, db.position.y - 19.0f}, {nw, 37.0f}};
+    DrawNineSlice(target, assets.uiNameplate, np, 8.0f, 5.0f, 8.0f, 5.0f);
+    DrawUiText(target, assets, chat.speaker, np.position.x + 18.0f, np.position.y + 7.0f, nameFs, sf::Color::White);
 
-    // Top-right Category Pill ("TUTORIAL TIP", "ACHIEVEMENT", or crimson "CYBER BREACH ALERT")
+    // Top-right Category Pill ("TUTORIAL TIP", "SUPPLIER UNLOCK", or crimson "CYBER BREACH")
     const bool isHackerMsg = (chat.portraitId == 14);
-    const float pillFs = 13.5f;
-    const float bw = MeasureUiTextW(assets, chat.badgeTitle, pillFs) + 22.0f;
-    const sf::FloatRect bp{{db.position.x + db.size.x - bw - 16.0f, db.position.y - 13.0f}, {bw, 26.0f}};
+    const float pillFs = 14.5f;
+    const float bw = MeasureUiTextW(assets, chat.badgeTitle, pillFs) + 26.0f;
+    const sf::FloatRect bp{{db.position.x + db.size.x - bw - 18.0f, db.position.y - 15.0f}, {bw, 29.0f}};
     const sf::Color pillFill = isHackerMsg ? sf::Color{76, 16, 22, 248}
                              : (chat.isAchievement ? sf::Color{56, 36, 16, 245} : sf::Color{18, 34, 46, 245});
     const sf::Color pillRim = isHackerMsg ? TextureStyleSpec::SCHEM_RED
                             : (chat.isAchievement ? TextureStyleSpec::SCHEM_AMBER : TextureStyleSpec::SCHEM_TAB_CYAN);
     DrawFilledRect(target, bp, pillFill);
     DrawRectOutline(target, bp, 2.0f, pillRim);
-    DrawUiText(target, assets, chat.badgeTitle, bp.position.x + 11.0f, bp.position.y + 5.0f, pillFs, pillRim);
+    DrawUiText(target, assets, chat.badgeTitle, bp.position.x + 12.0f, bp.position.y + 6.0f, pillFs, pillRim);
 
-    // Large, comfortable wrapped Story Chat text
-    const float bodyFs = tallScreen ? 17.5f : 15.5f;
-    const float lineStep = tallScreen ? 25.0f : 22.0f;
-    const float textX = db.position.x + bustSz + 30.0f;
-    const float textMaxW = db.size.x - (textX - db.position.x) - 136.0f;
-    DrawWrappedUiLines(target, assets, chat.text,
-                       textX, db.position.y + (tallScreen ? 24.0f : 20.0f),
+    // Smooth typewriter reveal with generous, effortlessly legible typography (21.5px!)
+    const size_t fullLen = chat.text.size();
+    const size_t visChars = (ctx.progression.storyTypewriterChars > 0.5f)
+                          ? std::min(fullLen, static_cast<size_t>(ctx.progression.storyTypewriterChars))
+                          : fullLen;
+    const bool fullyTyped = (visChars >= fullLen);
+    const std::string visibleText = chat.text.substr(0, visChars);
+
+    const float bodyFs = tallScreen ? 21.5f : 18.5f;
+    const float lineStep = tallScreen ? 30.0f : 25.5f;
+    const float textX = db.position.x + bustSz + 36.0f;
+    const float textMaxW = db.size.x - (textX - db.position.x) - 34.0f;
+    DrawWrappedUiLines(target, assets, visibleText,
+                       textX, db.position.y + (tallScreen ? 26.0f : 22.0f),
                        textMaxW, bodyFs, lineStep, 4, TextureStyleSpec::UI_INK);
 
-    // Bottom-right "Got it!" button
-    const sf::FloatRect okBtn{{db.position.x + db.size.x - 124.0f, db.position.y + db.size.y - 46.0f}, {108.0f, 34.0f}};
-    if (DrawHearthButton(target, ctx, assets, okBtn, "Got it!", true, true)) {
-        DismissActiveStoryChat(ctx.progression);
-        audio.PlayClick();
+    // Calm bottom-right Continue / Next button + subtle "World Paused" hint
+    if (ctx.settings.storyWaitForConfirm && ctx.ui.activeModal == ActiveModal::NONE) {
+        DrawUiText(target, assets, "Take your time - world paused while reading",
+                   textX, db.position.y + db.size.y - 30.0f, 12.5f, TextureStyleSpec::UI_MAHOGANY);
+    }
+
+    const size_t remQ = ctx.progression.chatQueue.size();
+    const std::string okLbl = !fullyTyped
+                            ? std::string("Reveal [Space]")
+                            : ((remQ > 0) ? fmt::format("Next ({}) [Space] ->", remQ) : std::string("Continue [Space] ->"));
+    const sf::FloatRect okBtn{{db.position.x + db.size.x - 204.0f, db.position.y + db.size.y - 46.0f}, {186.0f, 36.0f}};
+    const bool clickedCard = (ctx.progression.storyOpenGraceTimer <= 0.0f) &&
+                             ctx.input.mouseLeftReleased && !ctx.input.uiConsumedClick &&
+                             math::RectContains(db, ctx.input.mouseScreenPos);
+    if (DrawHearthButton(target, ctx, assets, okBtn, okLbl, true, true) || clickedCard) {
+        ctx.input.uiConsumedClick = true;
+        if (!fullyTyped) {
+            ctx.progression.storyTypewriterChars = static_cast<float>(fullLen);
+            audio.PlayClick();
+        } else {
+            DismissActiveStoryChat(ctx.progression);
+            audio.PlayClick();
+        }
     }
 }
 
@@ -1415,8 +1861,12 @@ void UpdateAndRenderUI(sf::RenderTarget& target, sf::RenderWindow& window, GameC
     DrawNineSlice(target, assets.uiPanelFrame, topLeft, 12.0f, 12.0f, 12.0f, 12.0f);
 
     DrawUiIcon(target, assets, 0, topLeft.position.x + 14.0f, topLeft.position.y + 10.0f, 18.0f);
-    DrawUiText(target, assets, fmt::format("${:.0f} CORP", ctx.economy.companyMoney),
-               topLeft.position.x + 36.0f, topLeft.position.y + 11.0f, 17.0f, {24, 120, 56, 255});
+    const std::string corpStr = (ctx.economy.companyDebt > 0.5)
+                              ? fmt::format("${:.0f}C (-${:.0f}D)", ctx.economy.companyMoney, ctx.economy.companyDebt)
+                              : fmt::format("${:.0f} CORP", ctx.economy.companyMoney);
+    DrawUiText(target, assets, corpStr,
+               topLeft.position.x + 36.0f, topLeft.position.y + 11.0f, 16.5f,
+               (ctx.economy.companyDebt > 0.5) ? TextureStyleSpec::UI_JAM_RED : sf::Color{24, 120, 56, 255});
 
     DrawUiIcon(target, assets, 1, topLeft.position.x + 174.0f, topLeft.position.y + 10.0f, 18.0f);
     DrawUiText(target, assets, fmt::format("${:.0f} PERS", ctx.economy.personalMoney),
@@ -1429,44 +1879,57 @@ void UpdateAndRenderUI(sf::RenderTarget& target, sf::RenderWindow& window, GameC
     else if (ctx.world.timeOfDay01 < 0.22f || ctx.world.timeOfDay01 > 0.82f) statusIconIdx = 2; // Moon
     else if (ctx.world.timeOfDay01 < 0.30f || ctx.world.timeOfDay01 > 0.70f) statusIconIdx = 1; // Sunset/Dawn
     DrawStatusIcon(target, assets, statusIconIdx, topLeft.position.x + 14.0f, topLeft.position.y + 35.0f, 18.0f);
+    const auto& fcToday = GetForecastSpec(ctx.campaign.todayForecast);
+    const std::string fcTag = (ctx.campaign.todayForecast == DailyForecastKind::CLEAR_NORMAL)
+                            ? "" : fmt::format("  |  {}", fcToday.shortBadge);
     DrawUiText(target, assets,
-               fmt::format("{}  |  DAY {} [{}]  |  {}",
+               fmt::format("{}  |  DAY {} CH.{}  |  {}{}",
                            FormatGameClock(ctx.world.timeOfDay01),
                            ctx.economy.dayNumber,
-                           GetDifficultySpec(ctx.profile.difficulty).badge,
-                           zoneName),
-               topLeft.position.x + 36.0f, topLeft.position.y + 37.0f, 12.5f, TextureStyleSpec::UI_INK);
+                           ctx.campaign.chapter,
+                           zoneName,
+                           fcTag),
+               topLeft.position.x + 36.0f, topLeft.position.y + 37.0f, 12.0f, TextureStyleSpec::UI_INK);
 
     const std::string srvBadge = ctx.server.breakerTripped
                                ? std::string("BREAKER TRIP!")
-                               : fmt::format("{:.0f} TOK/s {:.0f}C", ctx.server.outputTokPerSec, ctx.server.currentTempC);
-    const sf::Color srvCol = (ctx.server.breakerTripped || ctx.server.currentTempC >= 83.0f)
+                               : (ctx.server.overheatDamageTimer > 0.5f
+                                  ? fmt::format("MELTDOWN {:.0f}C!", ctx.server.currentTempC)
+                                  : fmt::format("{:.0f} TOK/s {:.0f}C", ctx.server.outputTokPerSec, ctx.server.currentTempC));
+    const sf::Color srvCol = (ctx.server.breakerTripped || ctx.server.currentTempC >= 83.0f || ctx.server.overheatDamageTimer > 0.5f)
                            ? TextureStyleSpec::UI_JAM_RED : TextureStyleSpec::UI_INK;
     DrawUiText(target, assets, srvBadge, topLeft.position.x + 340.0f, topLeft.position.y + 12.0f, 14.5f, srvCol);
 
-    // Live Shift Grade / Idle Pay Warning or Flashing Cyber Breach Pill on Top-Left Bar
+    // Live Shift Grade / OVERDRIVE / Breach Pill on Top-Left Bar
     const char curGrade = ComputeShiftGrade(ctx.economy.shiftActionCount, ctx.economy.shiftPerformanceScore);
+    const bool inOverdrive = (ctx.campaign.overdriveTimer > 0.0f);
     const std::string perfBadge = ctx.server.hackerBreachActive
                                   ? std::string("BREACH -55%!")
-                                  : (ctx.tech.opsStreakCount >= 2
-                                     ? fmt::format("x{} FLOW  |  {}", ctx.tech.opsStreakCount, curGrade)
-                                     : (ctx.economy.shiftActionCount <= 0
-                                        ? std::string("IDLE ($0 PAY)")
-                                        : fmt::format("SHIFT {} {:.0f}%", curGrade, ctx.economy.shiftPerformanceScore)));
+                                  : (inOverdrive
+                                     ? fmt::format("OVERDRIVE {:.0f}s 1.5x!", ctx.campaign.overdriveTimer)
+                                     : (ctx.tech.opsStreakCount >= 2
+                                        ? fmt::format("x{} FLOW  |  {}", ctx.tech.opsStreakCount, curGrade)
+                                        : (ctx.economy.shiftActionCount <= 0
+                                           ? std::string("IDLE ($0 PAY)")
+                                           : fmt::format("SHIFT {} {:.0f}%", curGrade, ctx.economy.shiftPerformanceScore))));
     const float pbW = MeasureUiTextW(assets, perfBadge, 13.0f) + 18.0f;
     const sf::FloatRect pbRect{{topLeft.position.x + topLeft.size.x - pbW - 14.0f, topLeft.position.y + 10.0f},
                                {pbW, 24.0f}};
     const bool pulseRed = ctx.server.hackerBreachActive && (static_cast<int>(ctx.ui.uiAnimTime * 5.0f) % 2 == 0);
+    const bool pulseGold = inOverdrive && (static_cast<int>(ctx.ui.uiAnimTime * 6.0f) % 2 == 0);
     const sf::Color pbBg = ctx.server.hackerBreachActive
                            ? (pulseRed ? sf::Color{176, 32, 38, 255} : sf::Color{110, 22, 28, 255})
-                           : (ctx.tech.opsStreakCount >= 2
-                              ? sf::Color{76, 52, 16, 240}
-                              : (ctx.economy.shiftActionCount <= 0
-                                 ? sf::Color{86, 34, 28, 235}
-                                 : sf::Color{24, 52, 38, 235}));
+                           : (inOverdrive
+                              ? (pulseGold ? sf::Color{24, 96, 118, 250} : sf::Color{82, 58, 16, 250})
+                              : (ctx.tech.opsStreakCount >= 2
+                                 ? sf::Color{76, 52, 16, 240}
+                                 : (ctx.economy.shiftActionCount <= 0
+                                    ? sf::Color{86, 34, 28, 235}
+                                    : sf::Color{24, 52, 38, 235})));
     const sf::Color pbRim = ctx.server.hackerBreachActive ? TextureStyleSpec::SCHEM_RED
-                          : (ctx.tech.opsStreakCount >= 2 ? TextureStyleSpec::SCHEM_AMBER
-                             : (ctx.economy.shiftActionCount <= 0 ? TextureStyleSpec::SCHEM_AMBER : TextureStyleSpec::SCHEM_GREEN));
+                          : (inOverdrive ? TextureStyleSpec::SCHEM_TAB_CYAN
+                             : (ctx.tech.opsStreakCount >= 2 ? TextureStyleSpec::SCHEM_AMBER
+                                : (ctx.economy.shiftActionCount <= 0 ? TextureStyleSpec::SCHEM_AMBER : TextureStyleSpec::SCHEM_GREEN)));
     DrawFilledRect(target, pbRect, pbBg);
     DrawRectOutline(target, pbRect, 1.5f, pbRim);
     DrawUiText(target, assets, perfBadge, pbRect.position.x + 9.0f, pbRect.position.y + 5.0f, 13.0f, sf::Color::White);
@@ -1526,28 +1989,33 @@ void UpdateAndRenderUI(sf::RenderTarget& target, sf::RenderWindow& window, GameC
     // -------------------------------------------------------------------------
     // BOTTOM-RIGHT QUICK-DOCK + CONTEXTUAL [E] INTERACT BUTTON
     // -------------------------------------------------------------------------
-    const char* dockLbls[5] = {"[M] Family", "[T] Trophies", "[G] Gear", "[H] Help", "[Esc] Menu"};
-    const ActiveModal dockModals[5] = {
-        ActiveModal::FAMILY_PHONE, ActiveModal::ACHIEVEMENTS, ActiveModal::GEAR_INVENTORY,
-        ActiveModal::HELP_CONTROLS, ActiveModal::PAUSE_MENU
+    const char* dockLbls[6] = {"[J] Goals", "[M] Family", "[T] Trophies", "[G] Gear", "[H] Help", "[Esc] Menu"};
+    const ActiveModal dockModals[6] = {
+        ActiveModal::CHAPTER_ROADMAP, ActiveModal::FAMILY_PHONE, ActiveModal::ACHIEVEMENTS,
+        ActiveModal::GEAR_INVENTORY, ActiveModal::HELP_CONTROLS, ActiveModal::PAUSE_MENU
     };
-    const float btnW = 106.0f;
-    const float dockX0 = sw - 14.0f - 5.0f * (btnW + 7.0f);
+    const bool goalsHot = CanOpenModDraft(ctx) || EvaluateChapterStatus(ctx).readyForClimax;
+    const float btnW = 98.0f;
+    const float dockX0 = sw - 14.0f - 6.0f * (btnW + 6.0f);
     const float dockY = sh - 52.0f;
 
-    for (int i = 0; i < 5; ++i) {
-        const sf::FloatRect br{{dockX0 + static_cast<float>(i) * (btnW + 7.0f), dockY}, {btnW, 38.0f}};
-        const bool hl = (ctx.ui.activeModal == dockModals[i]) || (i == 0 && ctx.economy.unreadPhoneAlert);
+    for (int i = 0; i < 6; ++i) {
+        const sf::FloatRect br{{dockX0 + static_cast<float>(i) * (btnW + 6.0f), dockY}, {btnW, 38.0f}};
+        const bool hl = (ctx.ui.activeModal == dockModals[i]) ||
+                        (i == 0 && goalsHot) ||
+                        (i == 1 && ctx.economy.unreadPhoneAlert);
         if (DrawHearthButton(target, ctx, assets, br, dockLbls[i], true, hl)) {
-            ctx.ui.activeModal = (ctx.ui.activeModal == dockModals[i]) ? ActiveModal::NONE : dockModals[i];
-            audio.PlayClick();
+            const bool opening = (ctx.ui.activeModal != dockModals[i]);
+            ctx.ui.activeModal = opening ? dockModals[i] : ActiveModal::NONE;
+            audio.PlayModalWhoosh(opening);
         }
     }
 
     if (ctx.ui.activeModal == ActiveModal::NONE && !ctx.transition.inputLocked) {
         const InteractionCandidate cand = FindNearestInteraction(ctx, 46.0f);
         if (cand.valid) {
-            const sf::FloatRect actBtn{{dockX0 - 188.0f, dockY - 2.0f}, {178.0f, 40.0f}};
+            const float actW = (cand.label.find("[Q]") != std::string::npos) ? 248.0f : 178.0f;
+            const sf::FloatRect actBtn{{dockX0 - actW - 10.0f, dockY - 2.0f}, {actW, 40.0f}};
             if (DrawHearthButton(target, ctx, assets, actBtn, cand.label, true, true)) {
                 TriggerInteraction(ctx, audio);
             }
@@ -1555,31 +2023,136 @@ void UpdateAndRenderUI(sf::RenderTarget& target, sf::RenderWindow& window, GameC
     }
 
     // -------------------------------------------------------------------------
-    // TOAST, LIVE FLOW OBJECTIVE STRIP & ELEVATED PORTRAIT DIALOGUE BANNERS
+    // GENSHIN-STYLE MID-LEFT MISSION TRACKER + BOTTOM-LEFT 5-SLOT INVENTORY BAR
     // -------------------------------------------------------------------------
+    RenderSideMissionTracker(target, ctx, assets, audio);
+    RenderInventoryHotbar(target, ctx, assets, audio);
+
+    // -------------------------------------------------------------------------
+    // COZY HEARTH TOP-MIDDLE LIVE EVENT BANNER (SURGE / CLIMAX / AUDIT) & TOASTS
+    // -------------------------------------------------------------------------
+    float toastAnchorY = 84.0f;
+
+    if (ctx.campaign.surge.active && ctx.ui.activeModal == ActiveModal::NONE) {
+        const auto& sg = ctx.campaign.surge;
+        const bool tallHud = (sh >= 820.0f);
+        const float cardW = std::clamp(sw - 740.0f, 480.0f, 610.0f);
+        const float cardH = tallHud ? 88.0f : 78.0f;
+        const float cardX = std::round((sw - cardW) * 0.5f);
+        const float cardY = tallHud ? 92.0f : 86.0f;
+        const sf::FloatRect card{{cardX, cardY}, {cardW, cardH}};
+
+        // Warm Cozy Hearth 9-Slice Frame + Soft Drop Shadow (unmistakable over dark datacenter floor!)
+        DrawFilledRect(target, {{cardX + 4.0f, cardY + 5.0f}, {cardW, cardH}}, {20, 12, 16, 138});
+        DrawNineSlice(target, assets.uiPanelFrame, card, 12.0f, 12.0f, 12.0f, 12.0f);
+
+        // Pulsing colored top accent rim inside parchment frame to immediately catch the player's eye
+        const bool urgentTime = (sg.timeLeft <= 10.0f);
+        const bool pulseBeat = (static_cast<int>(ctx.ui.uiAnimTime * (urgentTime ? 6.0f : 3.0f)) % 2 == 0);
+        const sf::Color accentCol = urgentTime
+                                  ? (pulseBeat ? TextureStyleSpec::UI_JAM_RED : sf::Color{226, 86, 54, 255})
+                                  : (sg.isChapterClimax
+                                     ? (pulseBeat ? sf::Color{216, 138, 36, 255} : sf::Color{188, 96, 36, 255})
+                                     : (sg.isInvestorAudit ? sf::Color{198, 94, 34, 255} : sf::Color{38, 148, 86, 255}));
+        DrawFilledRect(target, {{cardX + 10.0f, cardY + 8.0f}, {5.0f, cardH - 16.0f}}, accentCol);
+
+        // Wooden Nameplate Ribbon perched on top edge clearly stating the event type
+        const char* badgeTxt = sg.isChapterClimax ? "CHAPTER CLIMAX EVENT"
+                             : (sg.isInvestorAudit ? "LIVE INVESTOR AUDIT" : "TRAFFIC SURGE EVENT");
+        const float bFs = tallHud ? 13.5f : 12.0f;
+        const float bW = MeasureUiTextW(assets, badgeTxt, bFs) + 34.0f;
+        const float bH = tallHud ? 26.0f : 22.0f;
+        const sf::FloatRect badgeRect{{std::round(cardX + (cardW - bW) * 0.5f), cardY - bH + 7.0f}, {bW, bH}};
+        DrawNineSlice(target, assets.uiNameplate, badgeRect, 7.0f, 4.0f, 7.0f, 4.0f);
+        DrawUiText(target, assets, badgeTxt,
+                   badgeRect.position.x + 17.0f, badgeRect.position.y + (bH - bFs) * 0.5f - 1.0f,
+                   bFs, {255, 240, 198, 255});
+
+        // Strip redundant "CLIMAX: " prefix since the wooden badge already announces it
+        std::string cleanTitle = sg.title;
+        if (cleanTitle.rfind("CLIMAX: ", 0) == 0) {
+            cleanTitle = cleanTitle.substr(8);
+        }
+        const float titleFs = tallHud ? 16.5f : 14.5f;
+        const float innerX = cardX + 24.0f;
+        const float innerR = cardX + cardW - 18.0f;
+
+        // Countdown timer pill on top-right of the card
+        const std::string timeStr = fmt::format("{:.0f}s LEFT", std::max(0.0f, sg.timeLeft));
+        const float tFs = tallHud ? 14.0f : 12.5f;
+        const float tPillW = MeasureUiTextW(assets, timeStr, tFs) + 20.0f;
+        const float tPillH = tallHud ? 25.0f : 22.0f;
+        const sf::FloatRect tPill{{innerR - tPillW, cardY + 14.0f}, {tPillW, tPillH}};
+        DrawFilledRect(target, tPill, urgentTime ? TextureStyleSpec::UI_JAM_RED : TextureStyleSpec::UI_MAHOGANY);
+        DrawRectOutline(target, tPill, 1.5f, TextureStyleSpec::OUTLINE_PLUM);
+        DrawUiText(target, assets, timeStr,
+                   tPill.position.x + 10.0f, tPill.position.y + (tPillH - tFs) * 0.5f - 1.0f,
+                   tFs, sf::Color::White);
+
+        // Star icon + bold readable dark-ink event title
+        float titleStartX = innerX;
+        if (HasTexture(assets.worldFxSprites)) {
+            const sf::Vector2u fsz = assets.worldFxSprites.getSize();
+            const int cw = static_cast<int>(fsz.x / 6u);
+            const int ch = static_cast<int>(fsz.y);
+            sf::Sprite star(assets.worldFxSprites, sf::IntRect{{cw, 0}, {cw, ch}});
+            star.setScale({20.0f / std::max(1.0f, static_cast<float>(cw)),
+                           20.0f / std::max(1.0f, static_cast<float>(ch))});
+            star.setPosition({innerX - 2.0f, cardY + 14.0f});
+            target.draw(star);
+            titleStartX += 24.0f;
+        }
+        DrawUiText(target, assets, cleanTitle, titleStartX, cardY + 16.0f, titleFs, TextureStyleSpec::UI_INK);
+
+        // Wide Cozy Hearth Progress Bar + Clear REQ Goal + Reward Badge
+        const float barY = cardY + (tallHud ? 46.0f : 42.0f);
+        const float barH = tallHud ? 26.0f : 22.0f;
+        const std::string rightTag = sg.isInvestorAudit
+            ? std::string("HOLD <83C")
+            : fmt::format("+${:.0f}C  +${:.0f}P", sg.rewardCorp, sg.rewardPers);
+        const float rFs = tallHud ? 13.5f : 12.0f;
+        const float rTagW = MeasureUiTextW(assets, rightTag, rFs) + 18.0f;
+        const sf::FloatRect rPill{{innerR - rTagW, barY}, {rTagW, barH}};
+        DrawFilledRect(target, rPill, sg.isInvestorAudit ? sf::Color{176, 62, 36, 245} : sf::Color{34, 118, 66, 245});
+        DrawRectOutline(target, rPill, 1.5f, TextureStyleSpec::OUTLINE_PLUM);
+        DrawUiText(target, assets, rightTag,
+                   rPill.position.x + 9.0f, rPill.position.y + (barH - rFs) * 0.5f - 1.0f,
+                   rFs, {255, 248, 224, 255});
+
+        const float progW = std::max(140.0f, (rPill.position.x - 10.0f) - innerX);
+        const sf::FloatRect progRect{{innerX, barY}, {progW, barH}};
+        const float ratio = std::clamp(sg.reqProgress / std::max(1.0f, sg.reqTarget), 0.0f, 1.0f);
+        DrawHearthProgress(target, assets, progRect, ratio,
+                           sg.isInvestorAudit ? sf::Color{228, 126, 46, 255} : TextureStyleSpec::SCHEM_GREEN);
+
+        const std::string progTxt = fmt::format("{:.0f} / {:.0f} REQ  ({:.0f}%)",
+                                                sg.reqProgress, sg.reqTarget, ratio * 100.0f);
+        const float pFs = tallHud ? 13.5f : 12.0f;
+        const float pTw = MeasureUiTextW(assets, progTxt, pFs);
+        DrawShadowedUiText(target, assets, progTxt,
+                           progRect.position.x + (progRect.size.x - pTw) * 0.5f,
+                           progRect.position.y + (barH - pFs) * 0.5f - 1.0f,
+                           pFs, sf::Color::White);
+
+        toastAnchorY = cardY + cardH + 10.0f;
+    }
+
+    // Transient Toasts styled in Cozy Hearth Parchment (never raw dark black boxes!)
     if (!ctx.progression.banner.active && ctx.ui.toastTimer > 0.0f && !ctx.ui.toastText.empty()) {
-        const float tw = std::min(sw - 80.0f, MeasureUiTextW(assets, ctx.ui.toastText, 15.0f) + 34.0f);
-        const sf::FloatRect tr{{(sw - tw) * 0.5f, 82.0f}, {tw, 34.0f}};
-        DrawFilledRect(target, tr, {18, 22, 28, 232});
-        DrawRectOutline(target, tr, 2.0f, ctx.ui.toastColor);
-        DrawUiText(target, assets, ctx.ui.toastText, tr.position.x + 16.0f, tr.position.y + 9.0f, 15.0f, sf::Color::White);
-    } else if (ctx.ui.activeModal == ActiveModal::NONE && !ctx.progression.banner.active) {
-        const FlowObjective obj = GetActiveFlowObjective(ctx);
-        const float defBtnW = obj.isHackerBreach ? 172.0f : 0.0f;
-        const float txtW = MeasureUiTextW(assets, obj.text, 14.0f);
-        const float stripW = std::min(sw - 64.0f, txtW + 38.0f + (obj.isHackerBreach ? (defBtnW + 14.0f) : 0.0f));
-        const sf::FloatRect sr{{std::round((sw - stripW) * 0.5f), 82.0f}, {stripW, obj.isHackerBreach ? 38.0f : 32.0f}};
-        DrawFilledRect(target, sr, obj.isHackerBreach ? sf::Color{76, 16, 22, 240} : sf::Color{18, 24, 32, 212});
-        DrawRectOutline(target, sr, obj.urgent ? 2.0f : 1.5f, obj.accent);
-        DrawUiText(target, assets, obj.text, sr.position.x + 14.0f,
-                   sr.position.y + (sr.size.y - 14.0f) * 0.5f, 14.0f,
-                   obj.urgent ? sf::Color{255, 240, 226, 255} : sf::Color{228, 238, 244, 255});
-        if (obj.isHackerBreach) {
-            if (DrawHearthButton(target, ctx, assets,
-                                 {{sr.position.x + sr.size.x - defBtnW - 6.0f, sr.position.y + 4.0f}, {defBtnW, 30.0f}},
-                                 "DEFEND BREACH!", true, true)) {
-                StartCounterHackMinigame(ctx, audio);
-            }
+        const bool dupSurgeToast = ctx.campaign.surge.active &&
+                                   (ctx.ui.toastText.rfind("CLIMAX:", 0) == 0 ||
+                                    ctx.ui.toastText.rfind("SURGE", 0) == 0);
+        if (!dupSurgeToast) {
+            const float tFs = (sh >= 820.0f) ? 15.5f : 14.0f;
+            const float tw = std::min(sw - 120.0f, MeasureUiTextW(assets, ctx.ui.toastText, tFs) + 46.0f);
+            const float th = (sh >= 820.0f) ? 42.0f : 36.0f;
+            const sf::FloatRect tr{{std::round((sw - tw) * 0.5f), toastAnchorY}, {tw, th}};
+            DrawFilledRect(target, {{tr.position.x + 3.0f, tr.position.y + 4.0f}, tr.size}, {22, 14, 18, 118});
+            DrawNineSlice(target, assets.uiDialogue, tr, 10.0f, 10.0f, 10.0f, 10.0f);
+            DrawFilledRect(target, {{tr.position.x + 10.0f, tr.position.y + 8.0f}, {5.0f, th - 16.0f}}, ctx.ui.toastColor);
+            DrawUiText(target, assets, ctx.ui.toastText,
+                       tr.position.x + 23.0f, tr.position.y + (th - tFs) * 0.5f - 1.0f,
+                       tFs, TextureStyleSpec::UI_INK);
         }
     }
 
@@ -1664,6 +2237,21 @@ void UpdateAndRenderUI(sf::RenderTarget& target, sf::RenderWindow& window, GameC
             break;
         case ActiveModal::BUS_TRANSIT:
             RenderBusTransitModal(target, ctx, assets, audio);
+            break;
+        case ActiveModal::DAY_SUMMARY:
+            RenderDaySummaryModal(target, ctx, assets, audio);
+            break;
+        case ActiveModal::CHAPTER_ROADMAP:
+            RenderChapterRoadmapModal(target, ctx, assets, audio);
+            break;
+        case ActiveModal::MOD_DRAFT:
+            RenderModDraftModal(target, ctx, assets, audio);
+            break;
+        case ActiveModal::DILEMMA:
+            RenderDilemmaModal(target, ctx, assets, audio);
+            break;
+        case ActiveModal::CHAPTER_FINALE:
+            RenderChapterFinaleModal(target, ctx, assets, audio);
             break;
         case ActiveModal::NONE:
             break;

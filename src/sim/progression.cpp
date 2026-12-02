@@ -1,4 +1,5 @@
 #include "progression.hpp"
+#include "campaign.hpp"
 #include "sim.hpp"
 #include <fmt/format.h>
 #include <algorithm>
@@ -197,10 +198,12 @@ int CountUnlockedAchievements(const ProgressionState& prog) {
 }
 
 void QueueStoryChat(ProgressionState& prog, const StoryChatEntry& entry) {
-    if (!prog.chatActive) {
+    if (!prog.chatActive && prog.storyChatCooldown <= 0.0f) {
         prog.chatActive = true;
         prog.activeChat = entry;
         prog.activeChatTimer = entry.durationSec;
+        prog.storyTypewriterChars = 0.0f;
+        prog.storyOpenGraceTimer = 0.45f;
         return;
     }
     if (prog.chatQueue.size() >= 4) {
@@ -215,9 +218,15 @@ void DismissActiveStoryChat(ProgressionState& prog) {
         prog.chatQueue.pop_front();
         prog.chatActive = true;
         prog.activeChatTimer = prog.activeChat.durationSec;
+        prog.storyTypewriterChars = 0.0f;
+        prog.storyOpenGraceTimer = 0.45f;
+        prog.storyChatCooldown = 0.0f;
     } else {
         prog.chatActive = false;
         prog.activeChatTimer = 0.0f;
+        prog.storyTypewriterChars = 0.0f;
+        prog.storyOpenGraceTimer = 0.0f;
+        prog.storyChatCooldown = 5.0f; // Calm 5s breather before next unprompted story popup!
     }
 }
 
@@ -240,18 +249,20 @@ bool TryUnlockAchievement(GameContext& ctx, AchievementId id, const AudioBank& a
 
     audio.PlayFanfare();
 
-    // Cheerful character reaction Story Chat (Kairosoft Grand Gourmet milestone celebration!)
-    const int cid = std::clamp(ctx.profile.characterId, 0, 5);
-    const std::string speaker = ctx.profile.playerName.empty() ? "Alex" : ctx.profile.playerName;
-    StoryChatEntry cheer;
-    cheer.badgeTitle = fmt::format("ACHIEVEMENT: {} ({})", def.title, rewardStr);
-    cheer.speaker = speaker;
-    cheer.text = def.cheerLine;
-    cheer.portraitId = cid;
-    cheer.portraitExpr = 1; // Happy celebratory expression!
-    cheer.isAchievement = true;
-    cheer.durationSec = 6.5f;
-    QueueStoryChat(ctx.progression, cheer);
+    // Cheerful character reaction Story Chat ONLY when story feed is quiet (prevents double-stacking over tutorials!)
+    if (!ctx.progression.chatActive && ctx.progression.chatQueue.empty()) {
+        const int cid = std::clamp(ctx.profile.characterId, 0, 5);
+        const std::string speaker = ctx.profile.playerName.empty() ? "Alex" : ctx.profile.playerName;
+        StoryChatEntry cheer;
+        cheer.badgeTitle = fmt::format("ACHIEVEMENT: {} ({})", def.title, rewardStr);
+        cheer.speaker = speaker;
+        cheer.text = def.cheerLine;
+        cheer.portraitId = cid;
+        cheer.portraitExpr = 1; // Happy celebratory expression!
+        cheer.isAchievement = true;
+        cheer.durationSec = 9.0f;
+        QueueStoryChat(ctx.progression, cheer);
+    }
     return true;
 }
 
@@ -268,7 +279,7 @@ bool TriggerTutorial(GameContext& ctx, TutorialId id, const AudioBank& audio) {
     StoryChatEntry tip;
     tip.badgeTitle = "TUTORIAL TIP";
     tip.isAchievement = false;
-    tip.durationSec = 11.5f;
+    tip.durationSec = 18.0f;
 
     switch (id) {
         case TutorialId::ENTER_DATACENTER:
@@ -374,10 +385,65 @@ void UpdateProgression(GameContext& ctx, const AudioBank& audio, float dt) {
         }
     }
 
+    if (prog.missionStepFlashTimer > 0.0f) {
+        prog.missionStepFlashTimer = std::max(0.0f, prog.missionStepFlashTimer - dt);
+    }
+
     if (prog.chatActive) {
-        prog.activeChatTimer -= dt;
-        if (prog.activeChatTimer <= 0.0f) {
-            DismissActiveStoryChat(prog);
+        prog.storyOpenGraceTimer = std::max(0.0f, prog.storyOpenGraceTimer - dt);
+        const float fullLen = static_cast<float>(prog.activeChat.text.size());
+        const int prevChars = static_cast<int>(prog.storyTypewriterChars);
+        prog.storyTypewriterChars = std::min(fullLen, prog.storyTypewriterChars + dt * 26.0f);
+        const int curChars = static_cast<int>(prog.storyTypewriterChars);
+        if (curChars > prevChars && (curChars % 3 == 0) && curChars < static_cast<int>(fullLen)) {
+            audio.PlayVoiceBlip(prog.activeChat.portraitId);
+        }
+
+        // Manual-advance by default (storyWaitForConfirm = true): NEVER auto-vanish before user reads!
+        if (!ctx.settings.storyWaitForConfirm && curChars >= static_cast<int>(fullLen)) {
+            const float pace = (ctx.ui.activeModal != ActiveModal::NONE) ? 0.45f : 0.75f;
+            prog.activeChatTimer -= dt * pace;
+            if (prog.activeChatTimer <= 0.0f) {
+                prog.chatActive = false;
+                prog.activeChatTimer = 0.0f;
+                prog.storyTypewriterChars = 0.0f;
+                prog.storyChatCooldown = 5.0f;
+            }
+        }
+    } else {
+        if (prog.storyChatCooldown > 0.0f) {
+            prog.storyChatCooldown = std::max(0.0f, prog.storyChatCooldown - dt);
+        }
+        if (prog.storyChatCooldown <= 0.0f && !prog.chatQueue.empty()) {
+            prog.activeChat = prog.chatQueue.front();
+            prog.chatQueue.pop_front();
+            prog.chatActive = true;
+            prog.activeChatTimer = prog.activeChat.durationSec;
+            prog.storyTypewriterChars = 0.0f;
+            prog.storyOpenGraceTimer = 0.45f;
+        }
+    }
+
+    // Check Genshin-style Mission step completions -> play crisp harp chime once per step!
+    if (ctx.appScreen == AppScreen::PLAYING) {
+        const MissionTrackerView mv = BuildMissionTrackerView(ctx);
+        bool anyNewStep = false;
+        for (int i = 0; i < mv.stepCount; ++i) {
+            if (mv.steps[static_cast<size_t>(i)].completed) {
+                const uint32_t bit = 1u << static_cast<uint32_t>(std::min(30, (mv.missionNum - 1) * 4 + i));
+                if ((prog.celebratedMissionStepsMask & bit) == 0u) {
+                    prog.celebratedMissionStepsMask |= bit;
+                    anyNewStep = true;
+                }
+            }
+        }
+        if (anyNewStep) {
+            prog.missionStepFlashTimer = 1.8f;
+            if (mv.completedCount >= mv.stepCount) {
+                audio.PlayQuestComplete();
+            } else {
+                audio.PlayQuestStep();
+            }
         }
     }
 
@@ -420,8 +486,8 @@ void UpdateProgression(GameContext& ctx, const AudioBank& audio, float dt) {
 
 void NotifySceneEntered(GameContext& ctx, SceneId scene, const AudioBank& audio) {
     if (scene == SceneId::INTERIOR_DATACENTER) {
-        TryUnlockAchievement(ctx, AchievementId::FIRST_BOOT, audio);
         TriggerTutorial(ctx, TutorialId::ENTER_DATACENTER, audio);
+        TryUnlockAchievement(ctx, AchievementId::FIRST_BOOT, audio);
     } else if (scene == SceneId::INTERIOR_HOME) {
         TriggerTutorial(ctx, TutorialId::OPEN_FAMILY_HOME, audio);
     }
@@ -430,8 +496,8 @@ void NotifySceneEntered(GameContext& ctx, SceneId scene, const AudioBank& audio)
 void NotifyModalOpened(GameContext& ctx, ActiveModal modal, const AudioBank& audio) {
     switch (modal) {
         case ActiveModal::SERVER_SCHEMATIC:
-            TryUnlockAchievement(ctx, AchievementId::PIPELINE_INSPECTOR, audio);
             TriggerTutorial(ctx, TutorialId::OPEN_SCHEMATIC, audio);
+            TryUnlockAchievement(ctx, AchievementId::PIPELINE_INSPECTOR, audio);
             break;
         case ActiveModal::ADMIN_DESK:
             TriggerTutorial(ctx, TutorialId::OPEN_ADMIN_PC, audio);
@@ -477,6 +543,7 @@ void NotifyCrateInstalled(GameContext& ctx, const AudioBank& audio) {
 
 void NotifyMaintenanceDone(GameContext& ctx, const AudioBank& audio) {
     ctx.progression.maintenanceDone += 1;
+    ctx.campaign.today.crisesSolved += 1;
     TryUnlockAchievement(ctx, AchievementId::COOL_OPERATOR, audio);
 }
 
@@ -511,6 +578,7 @@ void NotifyHackerDefended(GameContext& ctx, const AudioBank& audio) {
 void NotifyMinigameCompleted(GameContext& ctx, int rank, const AudioBank& audio) {
     if (rank >= 3) {
         ctx.progression.minigamesMastered += 1;
+        ctx.campaign.today.sRanksEarned += 1;
         if (ctx.progression.minigamesMastered >= 3) {
             TryUnlockAchievement(ctx, AchievementId::MINIGAME_ACE, audio);
         }
@@ -548,6 +616,15 @@ void NotifyCatPetted(GameContext& ctx, const AudioBank& audio) {
 }
 
 FlowObjective GetActiveFlowObjective(const GameContext& ctx) {
+    if (ctx.server.overheatDamageTimer > 0.5f) {
+        return {
+            fmt::format("MELTDOWN ({:.0f}s)! Temp {:.0f}C > 88C - Clean Radiator or Repaste NOW!",
+                        std::max(1.0f, 10.0f - ctx.server.overheatDamageTimer), ctx.server.currentTempC),
+            TextureStyleSpec::SCHEM_RED,
+            true,
+            false
+        };
+    }
     if (ctx.server.hackerBreachActive) {
         return {
             "BREACH! Zero-Day Vex cutting Corp earnings -55% - Counter-Hack now!",
@@ -557,8 +634,33 @@ FlowObjective GetActiveFlowObjective(const GameContext& ctx) {
         };
     }
     if (ctx.server.breakerTripped) {
+        if (ctx.server.spareFuses <= 0) {
+            return {
+                "BREAKER OUT & 0 FUSES! Bleeding SLA fines - Sprint to Volt & Fin ($22 Corp)!",
+                TextureStyleSpec::SCHEM_RED,
+                true,
+                false
+            };
+        }
         return {
-            "CRITICAL: Main Breaker tripped - Fix PCB Circuit Panel in Datacenter",
+            fmt::format("BREAKER TRIPPED (SLA Bleeding!): Reset Panel [E] ({} Fuses left)", ctx.server.spareFuses),
+            TextureStyleSpec::SCHEM_RED,
+            true,
+            false
+        };
+    }
+    if (HasDamagedHardware(ctx)) {
+        return {
+            fmt::format("DAMAGED HARDWARE ({} offline): Repair at Datacenter Workbench ($45 Corp + 1 Paste)!",
+                        CountDamagedHardware(ctx)),
+            TextureStyleSpec::SCHEM_RED,
+            true,
+            false
+        };
+    }
+    if (ctx.economy.companyDebt >= 300.0) {
+        return {
+            fmt::format("DEBT FREEZE (${:.0f} Debt): Repay Debt on Admin PC Tab 3 to unlock upgrades!", ctx.economy.companyDebt),
             TextureStyleSpec::SCHEM_RED,
             true,
             false
@@ -622,6 +724,34 @@ FlowObjective GetActiveFlowObjective(const GameContext& ctx) {
             false
         };
     }
+    if (ctx.campaign.modDraftReady && ctx.campaign.equippedModCount < 4) {
+        return {
+            "BUILD UPGRADE READY! Press [J] Goals to draft 1 of 3 Architecture Mods!",
+            TextureStyleSpec::SCHEM_AMBER,
+            true,
+            false
+        };
+    }
+    if (ctx.campaign.surge.active) {
+        return {
+            fmt::format("{} ({:.0f}s) - {:.0f}/{:.0f} REQ  |  {:.1f}x $/TOK!",
+                        ctx.campaign.surge.title, ctx.campaign.surge.timeLeft,
+                        ctx.campaign.surge.reqProgress, ctx.campaign.surge.reqTarget,
+                        ctx.campaign.surge.billingMult),
+            TextureStyleSpec::SCHEM_AMBER,
+            true,
+            false
+        };
+    }
+    const ChapterStatusView ch = EvaluateChapterStatus(ctx);
+    if (ch.readyForClimax && ctx.campaign.chapter <= 5) {
+        return {
+            fmt::format("CHAPTER {} READY! Open [J] Goals -> Launch '{}'!", ch.chapter, ch.climaxName),
+            TextureStyleSpec::SCHEM_GREEN,
+            true,
+            false
+        };
+    }
     if (ctx.economy.rentOverdue) {
         return {
             fmt::format("RENT OVERDUE: Pay ${:.0f} Pers via Family Phone [M]", ctx.economy.rentDueAmount),
@@ -638,9 +768,34 @@ FlowObjective GetActiveFlowObjective(const GameContext& ctx) {
             false
         };
     }
-    if (ctx.world.activeScene != SceneId::INTERIOR_DATACENTER && ctx.progression.upgradesBought == 0) {
+    if (ctx.economy.dayNumber == 1 && !IsAchievementUnlocked(ctx.progression, AchievementId::FIRST_BOOT)) {
         return {
-            "START OPS: Enter AI Datacenter HQ and tune your first hardware upgrade",
+            "DAY 1 FLOW: Step inside AI Datacenter HQ [E] to start your first shift",
+            TextureStyleSpec::SCHEM_TAB_CYAN,
+            false,
+            false
+        };
+    }
+    if (ctx.economy.dayNumber == 1 && !IsAchievementUnlocked(ctx.progression, AchievementId::PIPELINE_INSPECTOR)) {
+        return {
+            "DAY 1 FLOW: Inspect Cluster C1 Rack [E] to see live packets & thermals",
+            TextureStyleSpec::SCHEM_TAB_CYAN,
+            false,
+            false
+        };
+    }
+    if (ctx.economy.dayNumber == 1 && ctx.progression.upgradesBought == 0) {
+        return {
+            "DAY 1 FLOW: Open NOC Admin PC [E] -> Order your 1st Core, Uplink or PSU upgrade",
+            TextureStyleSpec::SCHEM_BLUE,
+            false,
+            false
+        };
+    }
+    if (ctx.economy.dayNumber == 1 && ctx.server.totalRequestsIn < 300.0f) {
+        return {
+            fmt::format("DAY 1 FLOW: Serve {:.0f}/300 REQ (or sleep to Day 2) to unlock Cooling Fans & HBM!",
+                        ctx.server.totalRequestsIn),
             TextureStyleSpec::SCHEM_BLUE,
             false,
             false
@@ -648,34 +803,169 @@ FlowObjective GetActiveFlowObjective(const GameContext& ctx) {
     }
     if (ctx.tech.hunger < 28.0f || ctx.tech.energy < 24.0f) {
         return {
-            "LOW VITALS: Grab a meal at ByteMart/Diner or sleep in Home Bed",
+            "LOW VITALS: Grab a meal at ByteMart/Diner or sleep in Home Bed for Day Summary",
             TextureStyleSpec::SCHEM_AMBER,
             false,
             false
         };
     }
-    if (!ctx.server.clusters[1].unlocked) {
-        return {
-            "FLOW: Tune upgrades at NOC Admin PC & unlock Cluster C2 for 2x throughput",
-            TextureStyleSpec::SCHEM_BLUE,
-            false,
-            false
-        };
-    }
-    if (!ctx.server.clusters[2].unlocked) {
-        return {
-            "FLOW: Scale Contracts & unlock Cluster C3 to complete your AI Rack Hall",
-            TextureStyleSpec::SCHEM_VIOLET,
-            false,
-            false
-        };
+    // Surface the first uncompleted Chapter Goal directly on the HUD!
+    for (int i = 0; i < ch.goalCount; ++i) {
+        if (!ch.goals[static_cast<size_t>(i)].completed) {
+            return {
+                fmt::format("CH.{} ({}): {}  |  Press [J] Roadmap", ch.chapter, ch.careerRank,
+                            ch.goals[static_cast<size_t>(i)].text),
+                TextureStyleSpec::SCHEM_BLUE,
+                false,
+                false
+            };
+        }
     }
     return {
-        "OPS FLOW: Keep S-Rank Shifts active, upgrade Racks & repel Zero-Day Vex",
+        fmt::format("CH.{} ({}): Keep S-Rank Flow active & check [J] Goals!", ch.chapter, ch.careerRank),
         TextureStyleSpec::SCHEM_GREEN,
         false,
         false
     };
+}
+
+MissionTrackerView BuildMissionTrackerView(const GameContext& ctx) {
+    MissionTrackerView mv{};
+
+    auto pushStep = [&](const std::string& label, const std::string& hint, bool done) {
+        if (mv.stepCount >= 4) return;
+        mv.steps[static_cast<size_t>(mv.stepCount)] = {label, hint, done, false};
+        if (done) ++mv.completedCount;
+        ++mv.stepCount;
+    };
+
+    const bool enteredDc = IsAchievementUnlocked(ctx.progression, AchievementId::FIRST_BOOT);
+    const bool inspectedRack = IsAchievementUnlocked(ctx.progression, AchievementId::PIPELINE_INSPECTOR);
+    const bool boughtUp = (ctx.progression.upgradesBought >= 1);
+    const bool didMaint = (ctx.progression.maintenanceDone >= 1);
+    const bool onboardingDone = enteredDc && inspectedRack && boughtUp && didMaint;
+
+    if (ctx.campaign.chapter == 1 && !onboardingDone) {
+        mv.missionNum = 1;
+        mv.missionTitle = "First Shift at HQ";
+        pushStep("Enter AI Datacenter HQ",      "Walk North to Datacenter Door [E]", enteredDc);
+        pushStep("Inspect Cluster C1 Rack",     "Stand at Server Rack C1 -> [E]",    inspectedRack);
+        pushStep("Order & Install 1st Upgrade", "Admin PC [E] -> Drop Mat -> Rack",  boughtUp);
+        pushStep("Clean Radiator / Service",    "Cooling Radiator Unit [E]",         didMaint);
+    } else if (ctx.campaign.chapter == 1) {
+        mv.missionNum = 2;
+        mv.missionTitle = "Unlock Suppliers & Ch.1";
+        const bool fansUnlocked = IsHardwareTechUnlocked(ctx, PendingUpgradeKind::COOLING_FAN);
+        const auto ch1 = EvaluateChapterStatus(ctx);
+        pushStep("Unlock Fans & HBM",
+                 fmt::format("Hit {:.0f}/300 REQ or Sleep Day 2", std::min(300.0f, ctx.server.totalRequestsIn)),
+                 fansUnlocked);
+        pushStep("Complete LOCALBOT Contract",
+                 fmt::format("{:.0f} / {:.0f} REQ (SLA {:.0f}%)",
+                             ctx.server.jobRequestsCompleted, ctx.server.jobRequestsTarget,
+                             ctx.campaign.contractSla01 * 100.0f),
+                 ch1.goals[0].completed);
+        pushStep("Pay Home Rent On Time",
+                 fmt::format("Press [M] Family -> Pay ${:.0f} Pers", ctx.economy.rentDueAmount),
+                 ch1.goals[1].completed);
+        pushStep("Launch Spotlight Surge",
+                 ch1.readyForClimax ? "Press [J] Goals -> Launch Climax!" : "Reach 65+ TOK/s peak & unlock!",
+                 false);
+    } else {
+        const auto ch = EvaluateChapterStatus(ctx);
+        mv.missionNum = std::min(6, ch.chapter + 1);
+        mv.missionTitle = fmt::format("Ch.{}: {}", ch.chapter, ch.careerRank);
+        for (int i = 0; i < ch.goalCount && i < 3; ++i) {
+            pushStep(ch.goals[static_cast<size_t>(i)].text,
+                     "Check [J] Goals for perks & mods",
+                     ch.goals[static_cast<size_t>(i)].completed);
+        }
+        pushStep(fmt::format("Climax: {}", ch.climaxName),
+                 ch.readyForClimax ? "READY! Press [J] -> Launch!" : "Finish steps above to unlock",
+                 ch.climaxCompleted);
+    }
+
+    // Highlight the first incomplete step as active!
+    for (int i = 0; i < mv.stepCount; ++i) {
+        if (!mv.steps[static_cast<size_t>(i)].completed) {
+            mv.steps[static_cast<size_t>(i)].active = true;
+            break;
+        }
+    }
+
+    // Populate up to 3 Live Pinned Side Tasks / Crises underneath the main mission
+    auto pushTask = [&](const std::string& title, const std::string& detail,
+                        sf::Color col, bool urgent, bool isBreach = false) {
+        if (mv.sideTaskCount >= 3) return;
+        mv.sideTasks[static_cast<size_t>(mv.sideTaskCount++)] = {title, detail, col, urgent, isBreach};
+    };
+
+    if (ctx.server.hackerBreachActive) {
+        pushTask("CYBER BREACH (-55% PAY)", "Click DEFEND or open Admin PC!", TextureStyleSpec::SCHEM_RED, true, true);
+    }
+    if (ctx.server.overheatDamageTimer > 0.5f) {
+        pushTask(fmt::format("MELTDOWN {:.0f}C!", ctx.server.currentTempC),
+                 "Clean Radiator [E] or use Air Can!", TextureStyleSpec::SCHEM_RED, true);
+    }
+    if (ctx.server.breakerTripped) {
+        pushTask("BREAKER TRIPPED!",
+                 ctx.server.spareFuses > 0
+                     ? fmt::format("Reset Panel [E] ({} Fuses left)", ctx.server.spareFuses)
+                     : "0 FUSES! Buy 3-Pack at Volt & Fin!",
+                 TextureStyleSpec::SCHEM_RED, true);
+    }
+    if (HasDamagedHardware(ctx)) {
+        pushTask(fmt::format("BURNT HARDWARE ({})", CountDamagedHardware(ctx)),
+                 "Workbench [E] -> Repair ($45+Paste)", TextureStyleSpec::SCHEM_RED, true);
+    }
+    if (ctx.economy.companyDebt >= 300.0) {
+        pushTask(fmt::format("DEBT FREEZE (${:.0f})", ctx.economy.companyDebt),
+                 "Admin PC Tab 3 -> Repay Debt", TextureStyleSpec::SCHEM_RED, true);
+    }
+    if (ctx.server.fiberLoose) {
+        pushTask("FIBER LOOSE (-55%)",
+                 fmt::format("Re-crimp Panel [E] ({} Kits)", ctx.server.fiberPatchKits),
+                 TextureStyleSpec::SCHEM_AMBER, true);
+    }
+    if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE) {
+        pushTask("CARRYING CRATE",
+                 fmt::format("Install at {} [E]/[Q]", GetInstallStationName(ctx.tech.carriedOrder.kind)),
+                 TextureStyleSpec::SCHEM_GREEN, true);
+    } else if (!ctx.server.deliveredCrates.empty() || ctx.server.pendingDeliveryCrates > 0) {
+        pushTask("CRATE DELIVERED!", "Pick up at Datacenter Drop Mat [E]", TextureStyleSpec::SCHEM_TAB_CYAN, true);
+    } else if (!ctx.server.inTransitOrders.empty()) {
+        pushTask("COURIER EN ROUTE",
+                 fmt::format("{} ({:.0f}s)", ctx.server.inTransitOrders.front().label,
+                             std::max(1.0f, std::ceil(ctx.server.inTransitOrders.front().etaSec))),
+                 TextureStyleSpec::SCHEM_BLUE, false);
+    }
+    if (ctx.server.helpdesk.active) {
+        pushTask(fmt::format("TICKET ({:.0f}s)", ctx.server.helpdesk.timeLeft),
+                 ctx.server.helpdesk.title, TextureStyleSpec::SCHEM_TAB_CYAN, true);
+    }
+    if (ctx.campaign.modDraftReady && ctx.campaign.equippedModCount < 4) {
+        pushTask("MOD CARD READY!", "Press [J] Goals -> Draft 1 of 3!", TextureStyleSpec::SCHEM_AMBER, true);
+    }
+    if (ctx.economy.rentOverdue) {
+        pushTask("RENT OVERDUE!", fmt::format("Pay ${:.0f} Pers in Family [M]", ctx.economy.rentDueAmount),
+                 TextureStyleSpec::SCHEM_RED, true);
+    }
+    if (mv.sideTaskCount < 3 && (ctx.tech.hunger < 32.0f || ctx.tech.energy < 28.0f)) {
+        pushTask("LOW VITALS",
+                 CountInventoryUsedSlots(ctx) > 0
+                     ? "Press [1]-[5] to Eat/Drink from Bag!"
+                     : "Visit ByteMart/Diner or Home Bed",
+                 TextureStyleSpec::SCHEM_AMBER, false);
+    }
+    if (mv.sideTaskCount < 3) {
+        pushTask(fmt::format("JOB: {}", ctx.server.jobName),
+                 fmt::format("{:.0f}/{:.0f} REQ  |  SLA {:.0f}%",
+                             ctx.server.jobRequestsCompleted, ctx.server.jobRequestsTarget,
+                             ctx.campaign.contractSla01 * 100.0f),
+                 TextureStyleSpec::SCHEM_BLUE, false);
+    }
+
+    return mv;
 }
 
 } // namespace yit

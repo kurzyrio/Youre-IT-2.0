@@ -1,4 +1,5 @@
 #include "sim.hpp"
+#include "campaign.hpp"
 #include "math_utils.hpp"
 #include "progression.hpp"
 #include "world.hpp"
@@ -91,19 +92,33 @@ void InitServerSim(ServerRackState& srv) {
     srv.psuLevel = 1;
     srv.psuMaxKW = 1.70f;
     srv.coolingFansInstalled = 2;
+    srv.burntFans = 0;
     srv.radiatorLevel = 1;
     srv.ambientTempC = 28.0f;
     srv.currentTempC = 43.0f;
     srv.throttleLimitTempC = 83.0f;
+    srv.overheatDamageTimer = 0.0f;
     srv.dustLevel = 0.22f; // Light initial dust so Radiator Blowout minigame is playable on Day 1
-    srv.fiberCrisisTimer = 110.0f;
+    srv.spareFuses = 2;
+    srv.thermalPasteTubes = 2;
+    srv.fiberPatchKits = 2;
+    srv.shiftPowerKWhAccum = 0.0f;
+    srv.estShiftPowerBill = 0.0;
+    srv.totalFinesToday = 0.0;
+    srv.totalPowerBillsToday = 0.0;
+    srv.contractsCancelled = 0;
+    srv.activeShortage = SupplyShortageKind::NONE;
+    srv.tomorrowShortage = SupplyShortageKind::NONE;
+    srv.unlockedHardwareNoticeMask = 0u;
+    srv.fiberCrisisTimer = 175.0f;
     srv.coolTuningBonusTimer = 0.0f;
     srv.hackerBreachActive = false;
-    srv.hackerCooldownTimer = 115.0f;
+    srv.hackerCooldownTimer = 165.0f;
     srv.hackerBreachDuration = 0.0f;
     srv.hackerEarningsCutMult = 0.45f;
     srv.hackerTotalSiphoned = 0.0;
     srv.hackerAttacksDefended = 0;
+    srv.helpdeskCooldown = 95.0f;
 
     ApplyJobSpec(srv, 0);
 }
@@ -157,9 +172,9 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
     }
     srv.pendingDeliveryCrates = static_cast<int>(srv.deliveredCrates.size());
 
-    // Live On-Call City IT Helpdesk Ticket dispatch & countdown
+    // Live On-Call City IT Helpdesk Ticket dispatch & countdown (calm Day-1 ramp!)
     if (!srv.helpdesk.active) {
-        if (srv.totalRequestsIn >= 120.0f && !srv.hackerBreachActive) {
+        if (srv.totalRequestsIn >= 420.0f && !srv.hackerBreachActive) {
             srv.helpdeskCooldown -= dt;
             if (srv.helpdeskCooldown <= 0.0f) {
                 TriggerHelpdeskTicket(ctx, -1, audio);
@@ -169,7 +184,7 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
         srv.helpdesk.timeLeft = std::max(0.0f, srv.helpdesk.timeLeft - dt);
         if (srv.helpdesk.timeLeft <= 0.0f) {
             srv.helpdesk.active = false;
-            srv.helpdeskCooldown = 82.0f;
+            srv.helpdeskCooldown = 115.0f;
             ctx.ui.toastText = fmt::format("Helpdesk Ticket expired: {} (Watch for next city dispatch!)", srv.helpdesk.title);
             ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
             ctx.ui.toastTimer = 3.2f;
@@ -177,9 +192,11 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
         }
     }
 
-    // Cyber-Intrusion / Hacker Threat System ("Zero-Day Vex")
+    // Cyber-Intrusion / Hacker Threat System ("Zero-Day Vex") — Act 2 Narrative Escalation!
     if (!srv.hackerBreachActive) {
-        if (srv.totalRequestsIn >= 250.0f) {
+        const bool vexEligible = (ctx.economy.dayNumber >= 2 && srv.totalRequestsIn >= 700.0f) ||
+                                 (srv.totalRequestsIn >= 1250.0f);
+        if (vexEligible) {
             srv.hackerCooldownTimer -= dt;
             if (srv.hackerCooldownTimer <= 0.0f) {
                 TriggerHackerBreach(ctx, audio);
@@ -194,10 +211,10 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
         srv.hackerTotalSiphoned += siphon;
     }
 
-    // Periodic physical fiber cable nudge scaled by difficulty crisis rate
+    // Periodic physical fiber cable nudge (gated past early onboarding for clean flow!)
     srv.fiberCrisisTimer -= dt * diff.crisisRateMult;
     if (srv.fiberCrisisTimer <= 0.0f) {
-        if (!srv.fiberLoose && srv.uplinkLevel >= 1 && srv.totalRequestsIn > 350.0f) {
+        if (!srv.fiberLoose && srv.uplinkLevel >= 1 && srv.totalRequestsIn > 680.0f) {
             srv.fiberLoose = true;
             ctx.ui.toastText = "ALERT: Patch Panel fiber slip (-55% Uplink)! Re-crimp in Server Office.";
             ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
@@ -205,15 +222,45 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
             audio.PlayAlert();
             TriggerTutorial(ctx, TutorialId::FIRST_FIBER_LOOSE, audio);
         }
-        srv.fiberCrisisTimer = 110.0f;
+        srv.fiberCrisisTimer = 175.0f;
+    }
+
+    // Staged Vendor Tech Unlock Beats: announce when Fans, HBM Memory, Batch Slots or Clock Tuning arrive!
+    if (ctx.appScreen == AppScreen::PLAYING) {
+        auto checkUnlockBeat = [&](PendingUpgradeKind k, uint32_t bit, const char* title, const char* msg) {
+            if ((srv.unlockedHardwareNoticeMask & bit) == 0u && IsHardwareTechUnlocked(ctx, k, nullptr)) {
+                srv.unlockedHardwareNoticeMask |= bit;
+                ctx.ui.toastText = fmt::format("NEW HARDWARE AVAILABLE: {} (Open Admin PC!)", title);
+                ctx.ui.toastColor = TextureStyleSpec::SCHEM_TAB_CYAN;
+                ctx.ui.toastTimer = 4.8f;
+                StoryChatEntry beat;
+                beat.badgeTitle = fmt::format("SUPPLIER UNLOCK: {}", title);
+                beat.speaker = "Marcus (Volt & Fin)";
+                beat.portraitId = 13;
+                beat.portraitExpr = 1;
+                beat.isAchievement = false;
+                beat.durationSec = 16.0f;
+                beat.text = msg;
+                QueueStoryChat(ctx.progression, beat);
+            }
+        };
+        checkUnlockBeat(PendingUpgradeKind::COOLING_FAN, 1u << 0, "Cooling Fan Banks",
+                        "Good news! Our supplier cleared your account for Cooling Fan Banks. You can now order extra fans on the Admin PC to tame heavy loads!");
+        checkUnlockBeat(PendingUpgradeKind::HBM, 1u << 1, "HBM Memory Modules",
+                        "HBM Memory allocation just opened up! Order HBM Modules on the Admin PC whenever your Compute Cores hit a Memory Bound ceiling.");
+        checkUnlockBeat(PendingUpgradeKind::CLOCK, 1u << 3, "Core Clock Overclocking",
+                        "Precision Clock Oscillators are now approved for your lab! Push Core GHz higher - just watch PSU wattage (~Clk^1.5) and 88C silicon heat!");
     }
 
     // -------------------------------------------------------------------------
     // STAGE 1: USERS & INGRESS TOKEN BUCKET BUFFER
     // -------------------------------------------------------------------------
+    const auto& fc = GetForecastSpec(ctx.campaign.todayForecast);
+    const float surgeDemandMult = ctx.campaign.surge.active ? ctx.campaign.surge.demandMult : 1.0f;
+    const float endlessDemandScale = 1.0f + static_cast<float>(ctx.campaign.endlessContractCycle) * 0.25f;
     const float wave = 1.0f + 0.11f * std::sin(static_cast<float>(ctx.simTime) * 0.42f)
                             + 0.05f * std::cos(static_cast<float>(ctx.simTime) * 1.15f);
-    srv.rawUsersReqPerSec = contract.incomingReqPerSec * wave;
+    srv.rawUsersReqPerSec = contract.incomingReqPerSec * wave * fc.demandMult * surgeDemandMult * endlessDemandScale;
 
     const float fiberMult = srv.fiberLoose ? 0.45f : 1.0f;
     const float effUplink = srv.uplinkMaxReqPerSec * fiberMult;
@@ -250,6 +297,9 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
     if (srv.cableBoostTimer > 0.0f) {
         droppedReqs *= 0.65f; // Clean Cat8/SFP+ patch bay routing slashes packet drops -35%!
     }
+    if (HasArchitectureMod(ctx, ArchitectureModId::ZERO_COPY_RDMA)) {
+        droppedReqs *= 0.60f; // Zero-Copy RDMA Bus slashes ingress drops -40%!
+    }
 
     srv.acceptedReqPerSec = (dt > 0.0f) ? (acceptedReqs / dt) : 0.0f;
     srv.turnedAwayReqPerSec = (dt > 0.0f) ? (droppedReqs / dt) : 0.0f;
@@ -278,28 +328,47 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
     // -------------------------------------------------------------------------
     // STAGES 3, 4 & 5 PRE-PASS: PSU LOAD COMPUTATION (~ Clock^1.5)
     // -------------------------------------------------------------------------
-    float totalLoadKW = 0.16f + static_cast<float>(srv.coolingFansInstalled) * 0.024f;
+    const int activeFans = std::max(1, srv.coolingFansInstalled - srv.burntFans);
+    float totalLoadKW = 0.16f + static_cast<float>(activeFans) * 0.024f;
     for (const auto& cl : srv.clusters) {
         if (!cl.unlocked) continue;
+        const int workCores = std::max(1, cl.installedCores - cl.damagedCores);
         const float busyFactor = (cl.queueTokens > 0.2f) ? 1.0f : 0.35f;
         const float ocWattMult = (srv.manualOverclockTimer > 0.0f) ? 1.28f : 1.0f;
         const float clockScale = std::pow(cl.clockGHz / 2.0f, 1.5f);
-        totalLoadKW += 0.07f + static_cast<float>(cl.installedCores) * 0.072f * clockScale * busyFactor * ocWattMult;
+        totalLoadKW += 0.07f + static_cast<float>(workCores) * 0.072f * clockScale * busyFactor * ocWattMult;
     }
 
-    // Weather-coupled Grid Storm PSU surge & Ambient Temperature
+    // Weather-coupled Grid Storm PSU surge & Lean Tensor Kernel mod
     if (ctx.world.weather == WorldState::WeatherKind::GRID_STORM && ctx.world.lightningFlash > 0.65f) {
         totalLoadKW += 0.16f;
+    }
+    if (HasArchitectureMod(ctx, ArchitectureModId::LEAN_KERNEL)) {
+        totalLoadKW *= 0.78f; // Lean Tensor Kernel cuts PSU draw -22%!
     }
 
     srv.psuUsedKW = srv.breakerTripped ? 0.0f : totalLoadKW;
     if (!srv.breakerTripped && srv.psuUsedKW > srv.psuMaxKW * 1.18f) {
-        srv.breakerTripped = true;
-        srv.powerThrottleMult = 0.0f;
-        ctx.ui.toastText = "MAIN BREAKER TRIPPED! PSU overloaded - flip Breaker Panel in Server Office!";
-        ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
-        ctx.ui.toastTimer = 5.0f;
-        audio.PlayBreaker();
+        if (HasArchitectureMod(ctx, ArchitectureModId::CAPACITOR_BANK) && !ctx.campaign.capacitorUsedToday) {
+            ctx.campaign.capacitorUsedToday = true;
+            ctx.campaign.overdriveTimer = std::max(ctx.campaign.overdriveTimer, 12.0f);
+            srv.powerThrottleMult = 1.0f;
+            audio.PlayFlowChime(5);
+            SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 36.0f},
+                                   WorldState::ParticleKind::SPARKLE, 6);
+            SpawnFloatingTextPopup(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 54.0f},
+                                   "CAPACITOR SAVED BREAKER! +12s OVERDRIVE!", TextureStyleSpec::SCHEM_GREEN);
+            ctx.ui.toastText = "SUPER-CAPACITOR BANK absorbed a Breaker Trip -> +12s OVERDRIVE Surge!";
+            ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+            ctx.ui.toastTimer = 4.2f;
+        } else {
+            srv.breakerTripped = true;
+            srv.powerThrottleMult = 0.0f;
+            ctx.ui.toastText = "MAIN BREAKER TRIPPED! PSU overloaded - flip Breaker Panel in Server Office!";
+            ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
+            ctx.ui.toastTimer = 5.0f;
+            audio.PlayBreaker();
+        }
     } else if (srv.breakerTripped) {
         srv.powerThrottleMult = 0.0f;
     } else if (srv.psuUsedKW > srv.psuMaxKW) {
@@ -311,17 +380,20 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
     // -------------------------------------------------------------------------
     // STAGE 6: THERMAL PHYSICS (83C THROTTLE), WEATHER, PASTE SHIELD & DUST
     // -------------------------------------------------------------------------
-    float targetAmbient = 28.0f;
+    float targetAmbient = 28.0f + fc.ambientOffsetC;
     if (ctx.world.weather == WorldState::WeatherKind::RAIN) targetAmbient = 24.0f;
     else if (ctx.world.weather == WorldState::WeatherKind::HEATWAVE) targetAmbient = 33.0f;
     else if (ctx.world.weather == WorldState::WeatherKind::GRID_STORM) targetAmbient = 25.0f;
+    if (GetNpcHeartLevel(ctx, NpcBondId::BIT_CAT) >= 4) {
+        targetAmbient -= 2.0f; // Bit Lv4 Cozy Airflow perk!
+    }
     srv.ambientTempC = math::Lerp(srv.ambientTempC, targetAmbient, std::min(1.0f, dt * 0.6f));
 
     const float coolBonusMult = (srv.coolTuningBonusTimer > 0.0f) ? 0.88f : 1.0f;
     const float pasteShieldMult = (srv.thermalPasteShieldTimer > 0.0f) ? 0.78f : 1.0f;
     const float heatInput = srv.breakerTripped ? 0.0f : (srv.psuUsedKW * 24.5f * diff.heatMult * coolBonusMult * pasteShieldMult);
     const float dustEfficiency = std::max(0.42f, 1.0f - srv.dustLevel * 0.58f);
-    const float coolingPower = (static_cast<float>(srv.coolingFansInstalled) * 3.7f
+    const float coolingPower = (static_cast<float>(activeFans) * 3.7f
                                 + static_cast<float>(srv.radiatorLevel) * 6.5f) * dustEfficiency;
     const float targetTemp = srv.ambientTempC + (heatInput / std::max(2.0f, coolingPower)) * 22.0f;
     srv.currentTempC = math::Lerp(srv.currentTempC, targetTemp, std::min(1.0f, dt * 0.55f));
@@ -332,8 +404,45 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
         srv.thermalThrottleMult = 1.0f;
     }
 
+    // Thermal Silicon Burnout (> 88C sustained for 10s scorches a Core or Cooling Fan!)
+    if (!srv.breakerTripped && srv.currentTempC >= 88.0f) {
+        srv.overheatDamageTimer += dt;
+        if (srv.overheatDamageTimer >= 10.0f) {
+            srv.overheatDamageTimer = 0.0f;
+            bool damagedCore = false;
+            for (auto& cl : srv.clusters) {
+                if (cl.unlocked && (cl.installedCores - cl.damagedCores) > 1) {
+                    cl.damagedCores += 1;
+                    damagedCore = true;
+                    ctx.ui.toastText = fmt::format("SILICON BURNOUT (>88C)! Core damaged on {} - Repair at Workbench ($45 Corp + 1 Paste)!", cl.id);
+                    break;
+                }
+            }
+            if (!damagedCore && (srv.coolingFansInstalled - srv.burntFans) > 1) {
+                srv.burntFans += 1;
+                ctx.ui.toastText = "THERMAL SEIZURE (>88C)! Cooling Fan burnt out - Repair at Workbench ($45 Corp + 1 Paste)!";
+            }
+            ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
+            ctx.ui.toastTimer = 5.2f;
+            ctx.world.cameraShake = std::max(ctx.world.cameraShake, 8.0f);
+            audio.PlayBreaker();
+        }
+    } else if (srv.currentTempC < 85.0f && srv.overheatDamageTimer > 0.0f) {
+        srv.overheatDamageTimer = std::max(0.0f, srv.overheatDamageTimer - dt * 1.4f);
+    }
+
+    // Track Shift Electricity Utility Consumption (billed at end of each 90s shift!)
+    srv.shiftPowerKWhAccum += srv.psuUsedKW * dt;
+    const float elapsedShift = std::max(1.0f, ctx.economy.shiftTimer);
+    const float avgShiftKW = srv.shiftPowerKWhAccum / elapsedShift;
+    const double leaseCost = static_cast<double>(std::max(0, ctx.world.datacenterRoomTier - 1)) * 14.0;
+    srv.estShiftPowerBill = std::round((static_cast<double>(avgShiftKW) * 5.5 + leaseCost) * static_cast<double>(diff.powerBillMult));
+
     if (!srv.breakerTripped) {
-        srv.dustLevel = std::min(1.0f, srv.dustLevel + 0.0024f * diff.crisisRateMult * dt);
+        float dustMult = 1.0f;
+        if (HasArchitectureMod(ctx, ArchitectureModId::AUTO_BLOWER_DRONE)) dustMult *= 0.50f;
+        if (GetNpcHeartLevel(ctx, NpcBondId::MR_HALE) >= 4) dustMult *= 0.75f;
+        srv.dustLevel = std::min(1.0f, srv.dustLevel + 0.0018f * diff.crisisRateMult * dustMult * dt);
     }
 
     srv.fanRpmRatio = srv.breakerTripped
@@ -347,9 +456,14 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
     const float ocSpeedMult = (srv.manualOverclockTimer > 0.0f) ? 1.25f : 1.0f;
     const float cableMult = (srv.cableBoostTimer > 0.0f) ? 1.18f : 1.0f;
     const float luckyMult = (srv.luckyClockTimer > 0.0f) ? 1.08f : 1.0f;
+    const float cryoMult = (HasArchitectureMod(ctx, ArchitectureModId::CRYO_LOOP_OVERCLOCK) && srv.currentTempC < 68.0f)
+                         ? 1.28f : 1.0f;
+    const float overdriveClkMult = (ctx.campaign.overdriveTimer > 0.0f) ? 1.30f : 1.0f;
+    const float rdmaHbmMult = HasArchitectureMod(ctx, ArchitectureModId::ZERO_COPY_RDMA) ? 1.30f : 1.0f;
     const float combinedThrottle = srv.breakerTripped
                                    ? 0.0f
-                                   : (srv.powerThrottleMult * srv.thermalThrottleMult * ocSpeedMult * cableMult * luckyMult);
+                                   : (srv.powerThrottleMult * srv.thermalThrottleMult * ocSpeedMult *
+                                      cableMult * luckyMult * cryoMult * overdriveClkMult);
     float totalOutTok = 0.0f;
 
     for (int i = 0; i < 3; ++i) {
@@ -363,8 +477,10 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
             continue;
         }
 
-        cl.rawCoreTokPerSec = static_cast<float>(cl.installedCores) * srv.baseCoreRateTokPerGHz * cl.clockGHz;
-        const float ceiling = std::min(cl.rawCoreTokPerSec, cl.hbmMaxTokPerSec);
+        const int workCores = std::max(1, cl.installedCores - cl.damagedCores);
+        cl.rawCoreTokPerSec = static_cast<float>(workCores) * srv.baseCoreRateTokPerGHz * cl.clockGHz;
+        const float effHbm = cl.hbmMaxTokPerSec * rdmaHbmMult;
+        const float ceiling = std::min(cl.rawCoreTokPerSec, effHbm);
         cl.effectiveCapTokPerSec = ceiling * combinedThrottle;
 
         const float consumed = std::min(cl.queueTokens, cl.effectiveCapTokPerSec * dt);
@@ -379,7 +495,7 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
             cl.bottleneck = BottleneckState::THERMAL_THROTTLED;
         } else if (srv.powerThrottleMult < 0.99f) {
             cl.bottleneck = BottleneckState::POWER_THROTTLED;
-        } else if (cl.hbmMaxTokPerSec < cl.rawCoreTokPerSec * 0.97f) {
+        } else if (effHbm < cl.rawCoreTokPerSec * 0.97f) {
             cl.bottleneck = BottleneckState::MEMORY_BOUND;
         } else if (cl.queueFull) {
             cl.bottleneck = BottleneckState::COMPUTE_BOUND;
@@ -390,8 +506,21 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
 
     const auto& arch = GetCharacterArchetypes()[static_cast<size_t>(std::clamp(ctx.profile.characterId, 0, 5))];
     const float breachMult = srv.hackerBreachActive ? srv.hackerEarningsCutMult : 1.0f;
+    const float surgeBillMult = ctx.campaign.surge.active ? ctx.campaign.surge.billingMult : 1.0f;
+    const float overdriveBillMult = (ctx.campaign.overdriveTimer > 0.0f) ? 1.50f : 1.0f;
+    const float thermalSurfMult = (HasArchitectureMod(ctx, ArchitectureModId::THERMAL_SURFING) &&
+                                   srv.currentTempC >= 72.0f && srv.currentTempC < srv.throttleLimitTempC)
+                                ? 1.35f : 1.0f;
+    const float caffeineBillMult = (HasArchitectureMod(ctx, ArchitectureModId::CAFFEINE_OVERCLOCK) &&
+                                    ctx.tech.coffeeBoostTimer > 0.0f) ? 1.20f : 1.0f;
+    const float haleRefMult = (GetNpcHeartLevel(ctx, NpcBondId::MR_HALE) >= 3) ? 1.10f : 1.0f;
+    const float bitFameMult = (GetNpcHeartLevel(ctx, NpcBondId::BIT_CAT) >= 5) ? 1.06f : 1.0f;
+    const float endlessPayMult = 1.0f + static_cast<float>(ctx.campaign.endlessContractCycle) * 0.25f;
+
     srv.outputTokPerSec = totalOutTok;
-    srv.incomePerSec = srv.outputTokPerSec * srv.billingRatePerTok * arch.billingMult * diff.billingMult * breachMult;
+    srv.incomePerSec = srv.outputTokPerSec * srv.billingRatePerTok * arch.billingMult * diff.billingMult *
+                       breachMult * fc.billingMult * surgeBillMult * overdriveBillMult *
+                       thermalSurfMult * caffeineBillMult * haleRefMult * bitFameMult * endlessPayMult;
     srv.incomePerMin = srv.incomePerSec * 60.0f;
 
     // Credit server revenue strictly to COMPANY MONEY & track gross shift revenue for balanced payroll
@@ -399,21 +528,109 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
     ctx.economy.companyMoney += earnedThisStep;
     ctx.economy.shiftRevenueAccum += earnedThisStep;
 
-    // Advance contract JOB counter
+    // REAL FINANCIAL PENALTIES: Live SLA Breach Fines during Breaker Trips or Heavy Packet Drops!
+    double liveFinePerSec = 0.0;
+    if (srv.breakerTripped) {
+        liveFinePerSec += (0.45 + static_cast<double>(srv.currentJobIndex) * 0.25) * static_cast<double>(diff.penaltyMult);
+    }
+    if (srv.turnedAwayReqPerSec > 2.5f) {
+        liveFinePerSec += static_cast<double>(srv.turnedAwayReqPerSec - 2.0f) * 0.06 * static_cast<double>(diff.penaltyMult);
+    }
+    if (liveFinePerSec > 0.0001) {
+        ChargeCompanyPenaltyOrBill(ctx, liveFinePerSec * static_cast<double>(dt), false);
+    }
+
+    // REAL CLIENT CANCELLATION: Letting SLA crash below 40% terminates the contract with a Breach Penalty!
+    if (ctx.campaign.contractSla01 < 0.40f && srv.jobRequestsCompleted > 20.0f) {
+        const double cancelFine = std::round((75.0 + static_cast<double>(srv.currentJobIndex) * 45.0) *
+                                             static_cast<double>(diff.penaltyMult));
+        const std::string lostName = srv.jobName;
+        ChargeCompanyPenaltyOrBill(ctx, cancelFine, false);
+        srv.contractsCancelled += 1;
+        srv.jobRequestsCompleted = 0.0f;
+        ctx.campaign.contractSla01 = 1.0f;
+        ctx.campaign.reputationStars = std::max(0, ctx.campaign.reputationStars - 1);
+        AddNpcBondXp(ctx, NpcBondId::MR_HALE, -25, audio, true);
+        if (srv.currentJobIndex > 0) {
+            ApplyJobSpec(srv, srv.currentJobIndex - 1);
+        }
+        audio.PlayHackerAlert();
+        ctx.world.cameraShake = std::max(ctx.world.cameraShake, 7.0f);
+        ctx.ui.toastText = fmt::format("CONTRACT CANCELLED ({} SLA < 40%)! -${:.0f} Corp Breach Fine & -1 Rep Star!",
+                                       lostName, cancelFine);
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
+        ctx.ui.toastTimer = 5.4f;
+
+        StoryChatEntry scold;
+        scold.badgeTitle = "SLA BREACH TERMINATION";
+        scold.speaker = "Mr. Hale (CTO)";
+        scold.portraitId = 10;
+        scold.portraitExpr = 2;
+        scold.isAchievement = false;
+        scold.durationSec = 7.5f;
+        scold.text = fmt::format("{} pulled their contract after our SLA collapsed below 40%! Fix bottlenecks, keep fuses stocked, and rebuild trust!", lostName);
+        QueueStoryChat(ctx.progression, scold);
+    }
+
+    // Speculative Decoding Mod: 18% Golden Token Crit (2.5x $/TOK burst every second!)
+    if (HasArchitectureMod(ctx, ArchitectureModId::SPECULATIVE_DECODING) && srv.incomePerSec > 0.05f) {
+        ctx.campaign.critRollAccum += dt;
+        if (ctx.campaign.critRollAccum >= 1.0f) {
+            ctx.campaign.critRollAccum -= 1.0f;
+            const int roll = static_cast<int>(ctx.simTime * 37.0 + srv.totalRequestsIn * 3.0) % 100;
+            if (roll < 18) {
+                const double critBonus = static_cast<double>(srv.incomePerSec * 1.5f);
+                ctx.economy.companyMoney += critBonus;
+                ctx.economy.shiftRevenueAccum += critBonus;
+                ctx.campaign.critFlashTimer = 0.70f;
+                audio.PlayGoldenCrit();
+                if (ctx.world.activeScene == SceneId::INTERIOR_DATACENTER) {
+                    SpawnFloatingTextPopup(ctx.world, SceneId::INTERIOR_DATACENTER,
+                                           {ctx.tech.pos.x, ctx.tech.pos.y - 48.0f},
+                                           fmt::format("GOLDEN TOK +${:.1f}C!", critBonus),
+                                           TextureStyleSpec::SCHEM_AMBER);
+                }
+            }
+        }
+    }
+
+    // Advance contract JOB counter with Live SLA Gold Jackpot & Endless Scaling!
     const float reqProcessed = srv.outputTokPerSec / static_cast<float>(std::max(1, srv.tokensPerReq));
     srv.jobRequestsCompleted += reqProcessed * dt;
     if (srv.jobRequestsCompleted >= srv.jobRequestsTarget) {
         srv.jobRequestsCompleted = 0.0f;
-        const double bonusPersonal = static_cast<double>(contract.completionBonusPersonal);
+        const bool goldSla = (ctx.campaign.contractSla01 >= 0.92f);
+        const double slaMult = goldSla ? 1.50 : 1.0;
+        const double arbMult = HasArchitectureMod(ctx, ArchitectureModId::BATCH_ARBITRAGE) ? 2.0 : 1.0;
+        const double corpBase = 110.0 + static_cast<double>(srv.currentJobIndex) * 55.0
+                              + static_cast<double>(ctx.campaign.endlessContractCycle) * 120.0;
+        const double persBase = static_cast<double>(contract.completionBonusPersonal)
+                              * (1.0 + static_cast<double>(srv.currentJobIndex) * 0.35);
+        const double bonusCompany = std::round(corpBase * slaMult * arbMult);
+        const double bonusPersonal = std::round(persBase * slaMult * arbMult);
         ctx.economy.personalMoney += bonusPersonal;
-        ctx.economy.companyMoney += 110.0;
+        ctx.economy.companyMoney += bonusCompany;
+
+        ctx.campaign.today.contractsFinished += 1;
+        if (goldSla) {
+            ctx.campaign.goldSlaContracts += 1;
+            audio.PlayStampThump();
+        }
+        ctx.campaign.contractSla01 = 1.0f;
+        AddNpcBondXp(ctx, NpcBondId::MR_HALE, goldSla ? 35 : 18, audio);
+        AddNpcBondXp(ctx, NpcBondId::MAYA, 12, audio, true);
+
         const int nextIdx = (srv.currentJobIndex + 1) % static_cast<int>(GetContracts().size());
+        if (nextIdx == 0) {
+            ctx.campaign.endlessContractCycle += 1;
+        }
         ApplyJobSpec(srv, nextIdx);
         audio.PlayCoin();
-        ctx.ui.toastText = fmt::format("CONTRACT COMPLETE! +$110 Corp & +${:.0f} Personal Bonus -> Next: {}",
-                                       bonusPersonal, srv.jobName);
-        ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
-        ctx.ui.toastTimer = 4.5f;
+        ctx.ui.toastText = fmt::format("{}CONTRACT COMPLETE! +${:.0f} Corp & +${:.0f} Pers -> Next: {}",
+                                       goldSla ? "GOLD SLA (1.5x)! " : "",
+                                       bonusCompany, bonusPersonal, srv.jobName);
+        ctx.ui.toastColor = goldSla ? TextureStyleSpec::SCHEM_AMBER : TextureStyleSpec::SCHEM_GREEN;
+        ctx.ui.toastTimer = 4.8f;
         NotifyContractCompleted(ctx, audio);
     }
 
@@ -684,17 +901,201 @@ bool TransferSalaryDraw(GameContext& ctx, double companyAmount, const AudioBank&
     return true;
 }
 
-bool SelectContract(GameContext& ctx, int contractIdx, const AudioBank& audio) {
+bool CanSelectContract(const GameContext& ctx, int contractIdx, std::string* outReason) {
     const auto& list = GetContracts();
     if (contractIdx < 0 || contractIdx >= static_cast<int>(list.size())) return false;
+    if (contractIdx == 0) return true; // LOCALBOT always available
+    if (contractIdx == 1) {
+        if (ctx.progression.contractsCompleted >= 1 || ctx.server.benchmarkScore >= 300) return true;
+        if (outReason) *outReason = "Complete LOCALBOT or hit Bench 300";
+        return false;
+    }
+    if (contractIdx == 2) {
+        if (ctx.server.clusters[1].unlocked && ctx.server.benchmarkScore >= 550) return true;
+        if (outReason) *outReason = "Need Cluster C2 & Bench 550";
+        return false;
+    }
+    if (contractIdx == 3) {
+        if (ctx.server.clusters[1].unlocked && ctx.world.datacenterRoomTier >= 3 && ctx.server.benchmarkScore >= 900) return true;
+        if (outReason) *outReason = "Need Room Tier 3, C2 & Bench 900";
+        return false;
+    }
+    if (ctx.server.clusters[2].unlocked && ctx.server.benchmarkScore >= 1400) return true;
+    if (outReason) *outReason = "Need Cluster C3 & Bench 1400";
+    return false;
+}
+
+bool SelectContract(GameContext& ctx, int contractIdx, const AudioBank& audio) {
+    std::string reason;
+    if (!CanSelectContract(ctx, contractIdx, &reason)) {
+        audio.PlayAlert();
+        ctx.ui.toastText = fmt::format("Contract Locked: {}!", reason);
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
+        ctx.ui.toastTimer = 3.2f;
+        return false;
+    }
     ApplyJobSpec(ctx.server, contractIdx);
     ctx.server.jobRequestsCompleted = 0.0f;
+    ctx.campaign.contractSla01 = 1.0f;
     RecordPlayerAction(ctx, 8.0f);
     audio.PlayClick();
     ctx.ui.toastText = fmt::format("Switched Contract -> {} (${:.3f} /TOK)",
                                    ctx.server.jobName, ctx.server.billingRatePerTok);
     ctx.ui.toastColor = TextureStyleSpec::SCHEM_BLUE;
     ctx.ui.toastTimer = 2.8f;
+    return true;
+}
+
+void ChargeCompanyPenaltyOrBill(GameContext& ctx, double amount, bool isPowerBill) {
+    if (amount <= 0.0) return;
+    if (isPowerBill) ctx.server.totalPowerBillsToday += amount;
+    else ctx.server.totalFinesToday += amount;
+
+    if (ctx.economy.companyMoney >= amount) {
+        ctx.economy.companyMoney -= amount;
+    } else {
+        const double shortfall = amount - ctx.economy.companyMoney;
+        ctx.economy.companyMoney = 0.0;
+        ctx.economy.companyDebt = std::min(800.0, ctx.economy.companyDebt + shortfall);
+    }
+}
+
+bool HasDamagedHardware(const GameContext& ctx) {
+    return CountDamagedHardware(ctx) > 0;
+}
+
+int CountDamagedHardware(const GameContext& ctx) {
+    int n = ctx.server.burntFans;
+    for (const auto& cl : ctx.server.clusters) {
+        n += cl.damagedCores;
+    }
+    return n;
+}
+
+bool RepairDamagedHardware(GameContext& ctx, const AudioBank& audio) {
+    if (!HasDamagedHardware(ctx)) {
+        audio.PlayClick();
+        ctx.ui.toastText = "All server cores and fans are healthy!";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+        ctx.ui.toastTimer = 2.4f;
+        return false;
+    }
+    if (ctx.server.thermalPasteTubes <= 0) {
+        audio.PlayAlert();
+        ctx.ui.toastText = "OUT OF THERMAL PASTE! Buy a Paste 3-Pack at Volt & Fin Hardware ($20 Corp)!";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
+        ctx.ui.toastTimer = 3.8f;
+        return false;
+    }
+    const double repairCost = std::round(45.0 * static_cast<double>(GetDifficultySpec(ctx.profile.difficulty).upgradeCostMult));
+    if (ctx.economy.companyMoney + 0.001 < repairCost) {
+        audio.PlayAlert();
+        ctx.ui.toastText = fmt::format("Need ${:.0f} Corp to replace burnt silicon/fan (or take Emergency Credit on Admin PC)!", repairCost);
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
+        ctx.ui.toastTimer = 3.6f;
+        return false;
+    }
+
+    ctx.economy.companyMoney -= repairCost;
+    ctx.server.thermalPasteTubes -= 1;
+    std::string what;
+    for (auto& cl : ctx.server.clusters) {
+        if (cl.damagedCores > 0) {
+            cl.damagedCores -= 1;
+            what = fmt::format("Scorched Core on {}", cl.id);
+            break;
+        }
+    }
+    if (what.empty() && ctx.server.burntFans > 0) {
+        ctx.server.burntFans -= 1;
+        what = "Burnt Cooling Fan";
+    }
+    ctx.server.overheatDamageTimer = 0.0f;
+    RecordPlayerAction(ctx, 16.0f);
+    audio.PlayRepair();
+    audio.PlayCoin();
+    ctx.ui.toastText = fmt::format("REPAIRED {} (-${:.0f} Corp, -1 Paste Tube)!", what, repairCost);
+    ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+    ctx.ui.toastTimer = 3.4f;
+    return true;
+}
+
+bool BuySparePartPack(GameContext& ctx, int partKind, const AudioBank& audio) {
+    static constexpr double kBasePrices[3] = {22.0, 20.0, 18.0};
+    static constexpr const char* kNames[3] = {"3x Breaker Fuses", "3x Thermal Paste Tubes", "3x Fiber Patch Kits"};
+    if (partKind < 0 || partKind > 2) return false;
+
+    const double price = std::round(kBasePrices[partKind] * static_cast<double>(GetFinalUpgradeCostMultiplier(ctx)));
+    bool onCredit = false;
+    if (ctx.economy.companyMoney + 0.001 >= price) {
+        ctx.economy.companyMoney -= price;
+    } else if (ctx.economy.companyDebt + price <= 500.0) {
+        // Emergency Credit guardrail: Spare parts can ALWAYS be bought on credit up to $500 debt (zero soft-lock!)
+        const double shortAmt = price - ctx.economy.companyMoney;
+        ctx.economy.companyMoney = 0.0;
+        ctx.economy.companyDebt += shortAmt;
+        onCredit = true;
+    } else {
+        audio.PlayAlert();
+        ctx.ui.toastText = fmt::format("Need ${:.0f} Corp (Credit Limit $500 reached)!", price);
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
+        ctx.ui.toastTimer = 3.0f;
+        return false;
+    }
+
+    if (partKind == 0) ctx.server.spareFuses += 3;
+    else if (partKind == 1) ctx.server.thermalPasteTubes += 3;
+    else ctx.server.fiberPatchKits += 3;
+
+    AddNpcBondXp(ctx, NpcBondId::MERCHANTS, 8, audio, true);
+    audio.PlayCashRegister();
+    ctx.ui.toastText = onCredit
+        ? fmt::format("STOCKED {} (${:.0f} on Emergency Debt)!", kNames[partKind], price)
+        : fmt::format("STOCKED {} (-${:.0f} Corp)!", kNames[partKind], price);
+    ctx.ui.toastColor = onCredit ? TextureStyleSpec::SCHEM_AMBER : TextureStyleSpec::SCHEM_GREEN;
+    ctx.ui.toastTimer = 3.0f;
+    return true;
+}
+
+bool RepayCompanyDebt(GameContext& ctx, double amount, const AudioBank& audio) {
+    if (ctx.economy.companyDebt <= 0.01) {
+        audio.PlayClick();
+        ctx.ui.toastText = "Zero Company Debt! Balance sheet is spotless.";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+        ctx.ui.toastTimer = 2.4f;
+        return false;
+    }
+    const double pay = std::min({amount, ctx.economy.companyDebt, ctx.economy.companyMoney});
+    if (pay < 1.0) {
+        audio.PlayAlert();
+        ctx.ui.toastText = "Not enough Company Money to pay down debt yet.";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
+        ctx.ui.toastTimer = 2.4f;
+        return false;
+    }
+    ctx.economy.companyMoney -= pay;
+    ctx.economy.companyDebt = std::max(0.0, ctx.economy.companyDebt - pay);
+    audio.PlayCoin();
+    ctx.ui.toastText = fmt::format("REPAID ${:.0f} Company Debt! Remaining Debt: ${:.0f}", pay, ctx.economy.companyDebt);
+    ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+    ctx.ui.toastTimer = 3.0f;
+    return true;
+}
+
+bool TakeEmergencyCreditLine(GameContext& ctx, const AudioBank& audio) {
+    if (ctx.economy.companyDebt >= 350.0) {
+        audio.PlayAlert();
+        ctx.ui.toastText = "Credit Line Maxed ($350+ Debt)! Earn revenue or clear Helpdesk Tickets to repay!";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
+        ctx.ui.toastTimer = 3.4f;
+        return false;
+    }
+    ctx.economy.companyMoney += 150.0;
+    ctx.economy.companyDebt += 172.5; // 15% emergency financing fee
+    audio.PlayCoin();
+    ctx.ui.toastText = "EMERGENCY CREDIT: +$150 Corp Cash (+$172.50 added to Company Debt @ 10%/day)!";
+    ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
+    ctx.ui.toastTimer = 4.0f;
     return true;
 }
 
@@ -715,14 +1116,20 @@ void TriggerHackerBreach(GameContext& ctx, const AudioBank& audio) {
     ctx.ui.toastTimer = 5.5f;
 
     if (!TriggerTutorial(ctx, TutorialId::FIRST_HACKER_BREACH, audio)) {
+        static const char* kVexTaunts[4] = {
+            "Back in your network! Slicing Company earnings -55% until you stop me at the NOC PC!",
+            "OmniCloud pays me triple to shut down indie labs like yours. Catch my rootkit if you can!",
+            "Still standing? Let's see your precious clusters survive my multi-vector firewall siege!",
+            "Final round, chief tech! If you break this trace, OmniCloud's contract is toast!"
+        };
         StoryChatEntry taunt;
-        taunt.badgeTitle = "CYBER BREACH ALERT";
+        taunt.badgeTitle = fmt::format("CYBER BREACH // ACT {}", std::min(4, srv.hackerAttacksDefended + 1));
         taunt.speaker = "Zero-Day Vex (Hacker)";
         taunt.portraitId = 14;
         taunt.portraitExpr = 1; // Manic hacking grin
         taunt.isAchievement = false;
         taunt.durationSec = 7.5f;
-        taunt.text = "Back in your network! Slicing Company earnings by 55% until you stop me at your NOC Admin PC or [DEFEND BREACH]!";
+        taunt.text = kVexTaunts[std::clamp(srv.hackerAttacksDefended, 0, 3)];
         QueueStoryChat(ctx.progression, taunt);
     }
 }
@@ -734,31 +1141,49 @@ void ResolveHackerBreach(GameContext& ctx, int rank, const AudioBank& audio) {
     srv.hackerAttacksDefended += 1;
 
     float baseCooldown = (ctx.profile.difficulty == DifficultyLevel::JUNIOR)
-                         ? 160.0f
-                         : (ctx.profile.difficulty == DifficultyLevel::SENIOR ? 80.0f : 115.0f);
-    srv.hackerCooldownTimer = std::max(55.0f, baseCooldown - std::min(20.0f, static_cast<float>(srv.currentJobIndex) * 4.0f));
+                         ? 210.0f
+                         : (ctx.profile.difficulty == DifficultyLevel::SENIOR ? 115.0f : 165.0f);
+    srv.hackerCooldownTimer = std::max(85.0f, baseCooldown - std::min(20.0f, static_cast<float>(srv.currentJobIndex) * 4.0f));
 
-    const double bounty = (rank >= 3) ? 45.0 : ((rank == 2) ? 35.0 : 25.0);
+    double bounty = (rank >= 3) ? 45.0 : ((rank == 2) ? 35.0 : 25.0);
+    if (ctx.campaign.todayForecast == DailyForecastKind::CYBER_CHATTER_DOUBLE_BOUNTY) {
+        bounty *= 2.0; // Double Firewall Bounty Day!
+    }
     const char rankChar = (rank >= 3) ? 'S' : ((rank == 2) ? 'A' : 'B');
     ctx.economy.personalMoney += bounty;
     ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 10.0f);
+    ctx.campaign.today.crisesSolved += 1;
     RecordPlayerAction(ctx, (rank >= 3) ? 38.0f : ((rank == 2) ? 32.0f : 26.0f));
+    AddNpcBondXp(ctx, NpcBondId::MR_HALE, 25, audio);
     RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
 
-    audio.PlayFanfare();
-    ctx.ui.toastText = fmt::format("BREACH REPELLED ({}-Rank)! 100% Earnings Restored +${:.0f} Pers Bounty!",
-                                   rankChar, bounty);
-    ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
-    ctx.ui.toastTimer = 4.5f;
+    std::string extraMsg;
+    if (HasArchitectureMod(ctx, ArchitectureModId::HONEYPOT_TRAP)) {
+        ctx.economy.companyMoney += 180.0;
+        ctx.campaign.overdriveTimer = std::max(ctx.campaign.overdriveTimer, 20.0f);
+        extraMsg = " + HONEYPOT +$180 Corp & 20s OVERDRIVE!";
+    }
 
+    audio.PlayFanfare();
+    ctx.ui.toastText = fmt::format("BREACH REPELLED ({}-Rank)! 100% Earnings Restored +${:.0f} Pers!{}",
+                                   rankChar, bounty, extraMsg);
+    ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+    ctx.ui.toastTimer = 4.8f;
+
+    static const char* kVexDefeats[4] = {
+        "Gah! My rootkit got wiped?! You're faster on that firewall than OmniCloud's dossier said... I'll be back!",
+        "Wait - you traced my proxy hops?! Fine... tell Mr. Hale that OmniCloud's VP isn't done with your little datacenter!",
+        "No way! My siege shell collapsed in seconds! How are you keeping thermals green while fighting me?!",
+        "Alright, alright - I'm out! Trace complete, contract burned. Respect, chief tech... you really ARE IT."
+    };
     StoryChatEntry defeat;
     defeat.badgeTitle = "FIREWALL RESTORED";
     defeat.speaker = "Zero-Day Vex (Hacker)";
     defeat.portraitId = 14;
     defeat.portraitExpr = 2; // Shocked cracked visor!
     defeat.isAchievement = false;
-    defeat.durationSec = 6.0f;
-    defeat.text = "Gah! My rootkit got wiped?! You're faster on that firewall than I thought... I'll be back!";
+    defeat.durationSec = 6.5f;
+    defeat.text = kVexDefeats[std::clamp(srv.hackerAttacksDefended - 1, 0, 3)];
     QueueStoryChat(ctx.progression, defeat);
 
     NotifyHackerDefended(ctx, audio);
@@ -769,26 +1194,31 @@ float GetPendingUpgradeCost(const GameContext& ctx, PendingUpgradeKind kind, int
     const int ci = std::clamp(clusterIdx, 0, 2);
     const auto& cl = ctx.server.clusters[static_cast<size_t>(ci)];
     const auto diff = ctx.profile.difficulty;
+    const float saleMult = GetFinalUpgradeCostMultiplier(ctx);
+    float base = 0.0f;
     switch (kind) {
-        case PendingUpgradeKind::UPLINK:         return GetEffectiveUpgradeCost(GetUplinkUpgradeCost(ctx.server.uplinkLevel), diff);
-        case PendingUpgradeKind::TOKENIZER:      return GetEffectiveUpgradeCost(GetTokenizerUpgradeCost(ctx.server.tokenizerLevel), diff);
-        case PendingUpgradeKind::BATCH_SLOTS:    return GetEffectiveUpgradeCost(GetBatchSlotsUpgradeCost(ctx.server.batchSlotLevel), diff);
-        case PendingUpgradeKind::UNLOCK_CLUSTER: return GetEffectiveUpgradeCost(GetClusterUnlockCost(ci), diff);
+        case PendingUpgradeKind::UPLINK:         base = GetEffectiveUpgradeCost(GetUplinkUpgradeCost(ctx.server.uplinkLevel), diff); break;
+        case PendingUpgradeKind::TOKENIZER:      base = GetEffectiveUpgradeCost(GetTokenizerUpgradeCost(ctx.server.tokenizerLevel), diff); break;
+        case PendingUpgradeKind::BATCH_SLOTS:    base = GetEffectiveUpgradeCost(GetBatchSlotsUpgradeCost(ctx.server.batchSlotLevel), diff); break;
+        case PendingUpgradeKind::UNLOCK_CLUSTER: base = GetEffectiveUpgradeCost(GetClusterUnlockCost(ci), diff); break;
         case PendingUpgradeKind::CLUSTER_CORE:
-            return cl.unlocked
+            base = cl.unlocked
                    ? GetEffectiveUpgradeCost(GetCoreUpgradeCost(cl.installedCores), diff)
                    : GetEffectiveUpgradeCost(GetClusterUnlockCost(ci), diff);
-        case PendingUpgradeKind::HBM:            return GetEffectiveUpgradeCost(GetHbmUpgradeCost(cl.hbmLevel), diff);
-        case PendingUpgradeKind::CLOCK:          return GetEffectiveUpgradeCost(GetClockUpgradeCost(cl.clockLevel), diff);
-        case PendingUpgradeKind::PSU:            return GetEffectiveUpgradeCost(GetPsuUpgradeCost(ctx.server.psuLevel), diff);
+            break;
+        case PendingUpgradeKind::HBM:            base = GetEffectiveUpgradeCost(GetHbmUpgradeCost(cl.hbmLevel), diff); break;
+        case PendingUpgradeKind::CLOCK:          base = GetEffectiveUpgradeCost(GetClockUpgradeCost(cl.clockLevel), diff); break;
+        case PendingUpgradeKind::PSU:            base = GetEffectiveUpgradeCost(GetPsuUpgradeCost(ctx.server.psuLevel), diff); break;
         case PendingUpgradeKind::COOLING_FAN:
-            return (ctx.server.coolingFansInstalled >= 8)
+            base = (ctx.server.coolingFansInstalled >= 8)
                    ? GetEffectiveUpgradeCost(GetFanUpgradeCost(ctx.server.coolingFansInstalled + ctx.server.radiatorLevel), diff)
                    : GetEffectiveUpgradeCost(GetFanUpgradeCost(ctx.server.coolingFansInstalled), diff);
-        case PendingUpgradeKind::ROOM_TIER:      return GetEffectiveUpgradeCost(GetRoomTierCost(ctx.world.datacenterRoomTier), diff);
+            break;
+        case PendingUpgradeKind::ROOM_TIER:      base = GetEffectiveUpgradeCost(GetRoomTierCost(ctx.world.datacenterRoomTier), diff); break;
         case PendingUpgradeKind::INSTALL_CRATE:  return 0.0f;
         default:                                 return 0.0f;
     }
+    return std::round(base * saleMult);
 }
 
 bool CanAffordPendingUpgrade(const GameContext& ctx, PendingUpgradeKind kind, int clusterIdx, std::string* outReason) {
@@ -914,9 +1344,9 @@ const char* GetInstallStationName(PendingUpgradeKind kind) {
         case PendingUpgradeKind::UPLINK:         return "Fiber Patch Panel";
         case PendingUpgradeKind::PSU:            return "Main Breaker Panel";
         case PendingUpgradeKind::COOLING_FAN:    return "Cooling Radiator Unit";
-        case PendingUpgradeKind::ROOM_TIER:      return "Hardware Workbench";
+        case PendingUpgradeKind::ROOM_TIER:      return "Server Rack or Breaker Panel";
         case PendingUpgradeKind::HBM:
-        case PendingUpgradeKind::CLOCK:          return "Server Rack or Workbench";
+        case PendingUpgradeKind::CLOCK:
         case PendingUpgradeKind::TOKENIZER:
         case PendingUpgradeKind::BATCH_SLOTS:
         case PendingUpgradeKind::CLUSTER_CORE:
@@ -936,8 +1366,7 @@ bool IsStationValidForOrder(InteractAction stationAction, PendingUpgradeKind kin
         case PendingUpgradeKind::COOLING_FAN:
             return stationAction == InteractAction::CLEAN_RADIATOR;
         case PendingUpgradeKind::ROOM_TIER:
-            return stationAction == InteractAction::USE_WORKBENCH ||
-                   stationAction == InteractAction::INSPECT_RACK ||
+            return stationAction == InteractAction::INSPECT_RACK ||
                    stationAction == InteractAction::RESET_BREAKER;
         case PendingUpgradeKind::HBM:
         case PendingUpgradeKind::CLOCK:
@@ -946,8 +1375,7 @@ bool IsStationValidForOrder(InteractAction stationAction, PendingUpgradeKind kin
         case PendingUpgradeKind::CLUSTER_CORE:
         case PendingUpgradeKind::UNLOCK_CLUSTER:
         case PendingUpgradeKind::INSTALL_CRATE:
-            return stationAction == InteractAction::INSPECT_RACK ||
-                   stationAction == InteractAction::USE_WORKBENCH;
+            return stationAction == InteractAction::INSPECT_RACK;
         default:
             return false;
     }
@@ -972,11 +1400,154 @@ int CountQueuedOrdersOfKind(const GameContext& ctx, PendingUpgradeKind kind, int
     return count;
 }
 
-bool CanOrderHardwareUpgrade(const GameContext& ctx, PendingUpgradeKind kind, int clusterIdx, std::string* outReason) {
-    if (!CanAffordPendingUpgrade(ctx, kind, clusterIdx, outReason)) return false;
+bool IsHardwareTechUnlocked(const GameContext& ctx, PendingUpgradeKind kind, std::string* outUnlockHint) {
+    switch (kind) {
+        case PendingUpgradeKind::COOLING_FAN:
+            if (ctx.economy.dayNumber >= 2 || ctx.server.totalRequestsIn >= 300.0f || ctx.campaign.chapter >= 2) {
+                return true;
+            }
+            if (outUnlockHint) *outUnlockHint = "UNAVAILABLE: Day 2 or 300 REQ";
+            return false;
+        case PendingUpgradeKind::HBM:
+            if (ctx.economy.dayNumber >= 2 || ctx.server.clusters[0].installedCores >= 3 || ctx.campaign.chapter >= 2) {
+                return true;
+            }
+            if (outUnlockHint) *outUnlockHint = "UNAVAILABLE: Day 2 or 3+ C1 Cores";
+            return false;
+        case PendingUpgradeKind::BATCH_SLOTS:
+            if (ctx.economy.dayNumber >= 2 || ctx.server.totalRequestsIn >= 250.0f || ctx.campaign.chapter >= 2) {
+                return true;
+            }
+            if (outUnlockHint) *outUnlockHint = "UNAVAILABLE: Day 2 or 250 REQ";
+            return false;
+        case PendingUpgradeKind::CLOCK:
+            if (ctx.economy.dayNumber >= 3 || ctx.campaign.chapter >= 2 ||
+                (ctx.world.datacenterRoomTier >= 2 && ctx.server.psuLevel >= 2 && ctx.server.coolingFansInstalled >= 4)) {
+                return true;
+            }
+            if (outUnlockHint) *outUnlockHint = "UNAVAILABLE: Day 3 or Ch.2";
+            return false;
+        default:
+            return true;
+    }
+}
 
+bool IsHardwareInSupplyShortage(const GameContext& ctx, PendingUpgradeKind kind) {
+    switch (ctx.server.activeShortage) {
+        case SupplyShortageKind::COOLING_FANS:  return kind == PendingUpgradeKind::COOLING_FAN;
+        case SupplyShortageKind::HBM_MEMORY:    return kind == PendingUpgradeKind::HBM;
+        case SupplyShortageKind::COMPUTE_CORES: return kind == PendingUpgradeKind::CLUSTER_CORE;
+        case SupplyShortageKind::CLOCK_MODULES: return kind == PendingUpgradeKind::CLOCK;
+        default:                                return false;
+    }
+}
+
+const char* GetSupplyShortageLabel(SupplyShortageKind kind) {
+    switch (kind) {
+        case SupplyShortageKind::COOLING_FANS:  return "Cooling Fan Bank Backordered";
+        case SupplyShortageKind::HBM_MEMORY:    return "HBM Memory Chips Out of Stock";
+        case SupplyShortageKind::COMPUTE_CORES: return "Compute Core Silicon Backordered";
+        case SupplyShortageKind::CLOCK_MODULES: return "Clock Oscillators Out of Stock";
+        default:                                return "All Suppliers Fully Stocked";
+    }
+}
+
+SupplyShortageKind RollDailySupplyShortage(int dayNumber, int chapter) {
+    if (dayNumber < 3) return SupplyShortageKind::NONE; // Clean Days 1-2 onboarding before shortages begin!
+    const int roll = (dayNumber * 7 + chapter * 5 + 1) % 7;
+    if (roll == 1) return SupplyShortageKind::COOLING_FANS;
+    if (roll == 2) return SupplyShortageKind::HBM_MEMORY;
+    if (roll == 4) return SupplyShortageKind::COMPUTE_CORES;
+    if (roll == 6) return SupplyShortageKind::CLOCK_MODULES;
+    return SupplyShortageKind::NONE;
+}
+
+bool CanOrderHardwareUpgrade(const GameContext& ctx, PendingUpgradeKind kind, int clusterIdx, std::string* outReason) {
     const int ci = std::clamp(clusterIdx, 0, 2);
     const auto& cl = ctx.server.clusters[static_cast<size_t>(ci)];
+
+    // 1. Overdraft Debt Freeze: Heavy unpaid debt blocks new expansion until paid down!
+    if (ctx.economy.companyDebt >= 300.0) {
+        if (outReason) *outReason = "DEBT FREEZE ($300+): Repay Debt on Tab 3 first!";
+        return false;
+    }
+
+    // 1B. Staged Vendor Tech Unlocks ("Not available yet!" until supplier clears your startup!)
+    if (!IsHardwareTechUnlocked(ctx, kind, outReason)) {
+        return false;
+    }
+
+    // 1C. Daily Global Chip Supply Chain Shortage ("Out of Stock — returns tomorrow!")
+    if (IsHardwareInSupplyShortage(ctx, kind)) {
+        if (outReason) *outReason = "OUT OF STOCK: Backordered Today!";
+        return false;
+    }
+
+    // 2. STRICT HARDWARE & INFRASTRUCTURE PREREQUISITES ("Can't upgrade without enough stuff!")
+    if (kind == PendingUpgradeKind::UNLOCK_CLUSTER ||
+        (kind == PendingUpgradeKind::CLUSTER_CORE && !cl.unlocked)) {
+        if (ci == 1 && (ctx.world.datacenterRoomTier < 2 || ctx.server.psuLevel < 2)) {
+            if (outReason) *outReason = "LOCKED: Need Room Tier 2 & PSU Lv2!";
+            return false;
+        }
+        if (ci == 2 && (ctx.world.datacenterRoomTier < 3 || ctx.server.psuLevel < 4 || !ctx.server.clusters[1].unlocked)) {
+            if (outReason) *outReason = "LOCKED: Need Room Tier 3, PSU Lv4 & C2!";
+            return false;
+        }
+    }
+    if (kind == PendingUpgradeKind::CLUSTER_CORE && cl.unlocked) {
+        const int nextCores = cl.installedCores + CountQueuedOrdersOfKind(ctx, kind, ci) + 1;
+        if (nextCores >= 7 && ctx.world.datacenterRoomTier < 3) {
+            if (outReason) *outReason = "LOCKED: Need Room Tier 3 for 7+ Cores!";
+            return false;
+        }
+        if (nextCores >= 10 && ctx.world.datacenterRoomTier < 4) {
+            if (outReason) *outReason = "LOCKED: Need Room Tier 4 for 10+ Cores!";
+            return false;
+        }
+    }
+    if (kind == PendingUpgradeKind::CLOCK && cl.unlocked) {
+        const int nextClk = cl.clockLevel + CountQueuedOrdersOfKind(ctx, kind, ci) + 1;
+        if (nextClk >= 3 && (ctx.server.coolingFansInstalled < 4 || ctx.server.psuLevel < 2)) {
+            if (outReason) *outReason = "LOCKED: Need 4+ Fans & PSU Lv2 for Clk Lv3+!";
+            return false;
+        }
+        if (nextClk >= 5 && (ctx.server.coolingFansInstalled < 6 || ctx.server.psuLevel < 4)) {
+            if (outReason) *outReason = "LOCKED: Need 6+ Fans & PSU Lv4 for Clk Lv5+!";
+            return false;
+        }
+    }
+    if (kind == PendingUpgradeKind::HBM && cl.unlocked) {
+        const int nextHbm = cl.hbmLevel + CountQueuedOrdersOfKind(ctx, kind, ci) + 1;
+        if (nextHbm >= 4 && ctx.server.tokenizerLevel < 3) {
+            if (outReason) *outReason = "LOCKED: Need Tokenizer Lv3+ for HBM Lv4+!";
+            return false;
+        }
+    }
+    if (kind == PendingUpgradeKind::TOKENIZER) {
+        const int nextTok = ctx.server.tokenizerLevel + CountQueuedOrdersOfKind(ctx, kind) + 1;
+        if (nextTok >= 4 && ctx.server.uplinkLevel < 3) {
+            if (outReason) *outReason = "LOCKED: Need Uplink Lv3+ for Tokenizer Lv4+!";
+            return false;
+        }
+    }
+    if (kind == PendingUpgradeKind::ROOM_TIER) {
+        const int nextTier = ctx.world.datacenterRoomTier + CountQueuedOrdersOfKind(ctx, kind) + 1;
+        if (nextTier == 2 && ctx.server.clusters[0].installedCores < 4) {
+            if (outReason) *outReason = "LOCKED: Need 4+ C1 Cores for Tier 2!";
+            return false;
+        }
+        if (nextTier == 3 && (!ctx.server.clusters[1].unlocked || ctx.progression.contractsCompleted < 1)) {
+            if (outReason) *outReason = "LOCKED: Need C2 & 1 Contract for Tier 3!";
+            return false;
+        }
+        if (nextTier == 4 && (!ctx.server.clusters[2].unlocked || ctx.progression.contractsCompleted < 2)) {
+            if (outReason) *outReason = "LOCKED: Need C3 & 2 Contracts for Tier 4!";
+            return false;
+        }
+    }
+
+    if (!CanAffordPendingUpgrade(ctx, kind, clusterIdx, outReason)) return false;
 
     if (kind == PendingUpgradeKind::UNLOCK_CLUSTER && CountQueuedOrdersOfKind(ctx, kind, ci) > 0) {
         if (outReason) *outReason = fmt::format("Cluster {} Unlock Crate is already ordered / waiting!", cl.id);
@@ -1017,7 +1588,7 @@ bool OrderHardwareUpgrade(GameContext& ctx, PendingUpgradeKind kind, int cluster
         ctx.ui.toastText = reason.empty() ? "Cannot order this hardware right now." : reason;
         ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
         ctx.ui.toastTimer = 2.6f;
-        audio.PlayAlert();
+        audio.PlayErrorBuzz();
         return false;
     }
 
@@ -1029,12 +1600,13 @@ bool OrderHardwareUpgrade(GameContext& ctx, PendingUpgradeKind kind, int cluster
     order.kind = kind;
     order.clusterIdx = ci;
     order.label = label.empty() ? "Hardware Module" : label;
-    order.etaSec = 3.5f;
+    order.etaSec = (GetNpcHeartLevel(ctx, NpcBondId::MERCHANTS) >= 3) ? 1.5f : 3.5f;
     ctx.server.inTransitOrders.push_back(order);
 
     RecordPlayerAction(ctx, 6.0f);
-    ctx.ui.toastText = fmt::format("ORDERED: {} (${:.0f} Corp) -> Arriving at Datacenter Drop Mat in 3.5s!",
-                                   order.label, cost);
+    AddNpcBondXp(ctx, NpcBondId::MERCHANTS, 6, audio, true);
+    ctx.ui.toastText = fmt::format("ORDERED: {} (${:.0f} Corp) -> Arriving at Drop Mat in {:.1f}s!",
+                                   order.label, cost, order.etaSec);
     ctx.ui.toastColor = TextureStyleSpec::SCHEM_BLUE;
     ctx.ui.toastTimer = 3.6f;
     return true;
@@ -1170,41 +1742,51 @@ bool CompleteCarriedHardwareInstall(GameContext& ctx, int rank, const AudioBank&
             return false;
     }
 
-    // Craftsmanship rank bonuses + Flow Streak + Shift Performance
-    double streakBonus = 0.0;
-    RegisterOpsStreak(ctx, {ctx.tech.pos.x, ctx.tech.pos.y - 44.0f}, audio, &streakBonus);
-    const double baseTip = (rank >= 3) ? 18.0 : ((rank == 2) ? 10.0 : 5.0);
-    const double tip = std::round(baseTip * (1.0 + streakBonus));
-    ctx.economy.personalMoney += tip;
-    if (rank >= 3) {
-        ctx.server.manualOverclockTimer = std::max(ctx.server.manualOverclockTimer, 15.0f);
-        ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 6.0f);
-        RecordPlayerAction(ctx, 24.0f);
-        audio.PlayFanfare();
-    } else if (rank == 2) {
-        ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 3.0f);
-        RecordPlayerAction(ctx, 18.0f);
-        audio.PlayCoin();
+    // Craftsmanship rank bonuses (rank == 0 is Quick Bolt-In: fast, no tip/overclock; rank >= 1 is Minigame Masterwork!)
+    double tip = 0.0;
+    if (rank >= 1) {
+        double streakBonus = 0.0;
+        RegisterOpsStreak(ctx, {ctx.tech.pos.x, ctx.tech.pos.y - 44.0f}, audio, &streakBonus);
+        const double baseTip = (rank >= 3) ? 18.0 : ((rank == 2) ? 10.0 : 5.0);
+        tip = std::round(baseTip * (1.0 + streakBonus));
+        ctx.economy.personalMoney += tip;
+        if (rank >= 3) {
+            ctx.server.manualOverclockTimer = std::max(ctx.server.manualOverclockTimer, 15.0f);
+            ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 6.0f);
+            RecordPlayerAction(ctx, 24.0f);
+            audio.PlayFanfare();
+        } else if (rank == 2) {
+            ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 3.0f);
+            RecordPlayerAction(ctx, 18.0f);
+            audio.PlayCoin();
+        } else {
+            RecordPlayerAction(ctx, 12.0f);
+            audio.PlayRepair();
+        }
+        NotifyMinigameCompleted(ctx, rank, audio);
     } else {
-        RecordPlayerAction(ctx, 12.0f);
+        // Quick Bolt-In ([Q]): snappy install with zero minigame tax!
+        RecordPlayerAction(ctx, 8.0f);
         audio.PlayRepair();
     }
 
     if (notifyCrate) NotifyCrateInstalled(ctx, audio);
     else NotifyUpgradeBought(ctx, audio);
-    NotifyMinigameCompleted(ctx, rank, audio);
     RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
 
     SpawnFloatingParticles(ctx.world, ctx.world.activeScene,
                            {ctx.tech.pos.x, ctx.tech.pos.y - 34.0f},
-                           WorldState::ParticleKind::SPARKLE, 5);
+                           WorldState::ParticleKind::SPARKLE, (rank >= 1) ? 5 : 3);
     SpawnFloatingTextPopup(ctx.world, ctx.world.activeScene,
                            {ctx.tech.pos.x, ctx.tech.pos.y - 54.0f},
-                           fmt::format("INSTALLED: {} (+${:.0f} PERS)", appliedMsg, tip),
+                           (rank >= 1) ? fmt::format("INSTALLED: {} (+${:.0f} PERS)", appliedMsg, tip)
+                                       : fmt::format("BOLTED: {}", appliedMsg),
                            TextureStyleSpec::SCHEM_GREEN);
-    ctx.ui.toastText = fmt::format("INSTALLED {}! (+${:.0f} Pers Craft Tip)", appliedMsg, tip);
+    ctx.ui.toastText = (rank >= 1)
+        ? fmt::format("INSTALLED {}! (+${:.0f} Pers Craft Tip)", appliedMsg, tip)
+        : fmt::format("QUICK BOLTED {}! (Tip: Use [E] Minigame for S-Rank Tips & Overclock!)", appliedMsg);
     ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
-    ctx.ui.toastTimer = 3.6f;
+    ctx.ui.toastTimer = 3.4f;
     return true;
 }
 
@@ -1265,22 +1847,29 @@ void CompleteHelpdeskTicket(GameContext& ctx, int rank, const AudioBank& audio) 
     if (!tk.active) return;
 
     const double rankMult = (rank >= 3) ? 1.25 : ((rank == 2) ? 1.10 : 1.0);
+    const double favMult = HasArchitectureMod(ctx, ArchitectureModId::NEIGHBORHOOD_FAVORITE) ? 2.0 : 1.0;
     double streakBonus = 0.0;
     RegisterOpsStreak(ctx, {ctx.tech.pos.x, ctx.tech.pos.y - 42.0f}, audio, &streakBonus);
 
-    const double persPay = std::round(tk.rewardPers * rankMult * (1.0 + streakBonus));
-    const double corpPay = std::round(tk.rewardCorp * rankMult);
+    const double persPay = std::round(tk.rewardPers * rankMult * favMult * (1.0 + streakBonus));
+    const double corpPay = std::round(tk.rewardCorp * rankMult * favMult);
     ctx.economy.personalMoney += persPay;
     ctx.economy.companyMoney += corpPay;
     ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 8.0f);
+    ctx.campaign.today.crisesSolved += 1;
     RecordPlayerAction(ctx, 28.0f);
+
+    const int bondXp = static_cast<int>(std::round(24.0 * favMult));
+    if (tk.kind == 0) AddNpcBondXp(ctx, NpcBondId::DR_VANCE, bondXp, audio);
+    else if (tk.kind == 2) AddNpcBondXp(ctx, NpcBondId::MERCHANTS, bondXp, audio);
+    else AddNpcBondXp(ctx, NpcBondId::MR_HALE, bondXp, audio);
     RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
 
     const std::string solvedTitle = tk.title;
     tk.active = false;
     tk.timeLeft = 0.0f;
     ctx.server.helpdeskCompleted += 1;
-    ctx.server.helpdeskCooldown = 86.0f;
+    ctx.server.helpdeskCooldown = 120.0f;
 
     SpawnFloatingParticles(ctx.world, ctx.world.activeScene,
                            {ctx.tech.pos.x, ctx.tech.pos.y - 34.0f},

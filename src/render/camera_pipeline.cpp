@@ -138,15 +138,28 @@ void UpdateCameraAndViewport(GameContext& ctx, sf::RenderWindow& window, float d
     const float halfViewW = static_cast<float>(ctx.screenWidth) / (2.0f * currentZoom);
     const float halfViewH = static_cast<float>(ctx.screenHeight) / (2.0f * currentZoom);
 
-    if (worldW > halfViewW * 2.0f) {
-        desiredTarget.x = std::clamp(desiredTarget.x, halfViewW, worldW - halfViewW);
+    // Indoor rooms allow generous HUD-safe overscroll so top-wall utility panels (Breaker,
+    // Fiber, Cooling Radiator) and bottom stations are never hidden behind Top/Bottom HUD bars!
+    const bool isIndoor = (ctx.world.activeScene != SceneId::EXTERIOR_CITY);
+    const float topPadWorld  = isIndoor ? (136.0f / currentZoom) : 0.0f;
+    const float botPadWorld  = isIndoor ? (116.0f / currentZoom) : 0.0f;
+    const float sidePadWorld = isIndoor ? (64.0f  / currentZoom) : 0.0f;
+
+    const float minCamX = halfViewW - sidePadWorld;
+    const float maxCamX = worldW - halfViewW + sidePadWorld;
+    if (minCamX < maxCamX) {
+        desiredTarget.x = std::clamp(desiredTarget.x, minCamX, maxCamX);
     } else {
         desiredTarget.x = worldW * 0.5f;
     }
-    if (worldH > halfViewH * 2.0f) {
-        desiredTarget.y = std::clamp(desiredTarget.y, halfViewH, worldH - halfViewH);
+
+    const float minCamY = halfViewH - topPadWorld;
+    const float maxCamY = worldH - halfViewH + botPadWorld;
+    if (minCamY < maxCamY) {
+        desiredTarget.y = std::clamp(desiredTarget.y, minCamY, maxCamY);
     } else {
-        desiredTarget.y = worldH * 0.5f;
+        // Entire interior fits vertically: center inside the HUD-safe band below the Top HUD!
+        desiredTarget.y = worldH * 0.5f - (topPadWorld - botPadWorld) * 0.5f;
     }
 
     ctx.smoothCamTarget = math::Lerp(ctx.smoothCamTarget, desiredTarget, damp);

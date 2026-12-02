@@ -59,4 +59,31 @@ struct FlowObjective {
 };
 FlowObjective GetActiveFlowObjective(const GameContext& ctx);
 
+// Genshin-style Floating Side Mission & Live Task Tracker (v2.9)
+struct MissionStepView {
+    std::string label;
+    std::string hint;
+    bool completed = false;
+    bool active = false;
+};
+
+struct SideTaskView {
+    std::string title;
+    std::string detail;
+    sf::Color accent = TextureStyleSpec::SCHEM_BLUE;
+    bool urgent = false;
+    bool isHackerBreach = false;
+};
+
+struct MissionTrackerView {
+    int missionNum = 1;
+    std::string missionTitle;
+    std::array<MissionStepView, 4> steps{};
+    int stepCount = 0;
+    int completedCount = 0;
+    std::array<SideTaskView, 3> sideTasks{};
+    int sideTaskCount = 0;
+};
+MissionTrackerView BuildMissionTrackerView(const GameContext& ctx);
+
 } // namespace yit

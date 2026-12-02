@@ -168,7 +168,7 @@ void RenderSettingsModal(sf::RenderTarget& target, sf::RenderWindow& window, Gam
     DrawFilledRect(target, {{0.0f, 0.0f}, {sw, sh}}, {14, 10, 18, 178});
 
     const float w = std::min(sw - 36.0f, 540.0f);
-    const float h = std::min(sh - 36.0f, 392.0f);
+    const float h = std::min(sh - 36.0f, 446.0f);
     const sf::FloatRect box{{std::round((sw - w) * 0.5f), std::round((sh - h) * 0.5f)}, {w, h}};
     DrawNineSlice(target, assets.uiPanelFrame, box, 12.0f, 12.0f, 12.0f, 12.0f);
 
@@ -223,6 +223,18 @@ void RenderSettingsModal(sf::RenderTarget& target, sf::RenderWindow& window, Gam
                          ctx.settings.tutorialChatsEnabled ? "TUTORIALS: ON" : "TUTORIALS: OFF",
                          true, ctx.settings.tutorialChatsEnabled)) {
         ctx.settings.tutorialChatsEnabled = !ctx.settings.tutorialChatsEnabled;
+        SaveSettingsToDisk(ctx.settings, ctx.borderlessFullscreen);
+        audio.PlayClick();
+    }
+    y += 52.0f;
+
+    // Pause & Wait on Story Cards Toggle
+    DrawUiText(target, assets, "Story Card Manual Pace", x0, y + 9.0f, 16.0f, TextureStyleSpec::UI_INK);
+    const sf::FloatRect waitBtn{{x0 + rw - 196.0f, y + 2.0f}, {196.0f, 34.0f}};
+    if (DrawHearthButton(target, ctx, assets, waitBtn,
+                         ctx.settings.storyWaitForConfirm ? "WAIT [SPACE]: ON" : "AUTO-HIDE: ON",
+                         true, ctx.settings.storyWaitForConfirm)) {
+        ctx.settings.storyWaitForConfirm = !ctx.settings.storyWaitForConfirm;
         SaveSettingsToDisk(ctx.settings, ctx.borderlessFullscreen);
         audio.PlayClick();
     }

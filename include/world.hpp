@@ -8,6 +8,7 @@ namespace yit {
 // World construction (data-driven blueprints from assets/maps/ + strict spatial audit)
 void InitWorld(WorldState& world, TechnicianState& tech);
 void RebuildDatacenterTier(WorldState& world, int newTier, const ServerRackState* server = nullptr);
+void RebuildHomeTier(WorldState& world, int homeTier);
 bool AuditWorldBlueprints(const WorldState& world, std::vector<std::string>& outErrors);
 
 // Transition machine (NONE -> FADE_OUT -> SWAP_SCENE -> FADE_IN)
@@ -39,6 +40,7 @@ struct InteractionCandidate {
 
 InteractionCandidate FindNearestInteraction(const GameContext& ctx, float maxDistPx = 46.0f);
 void TriggerInteraction(GameContext& ctx, const AudioBank& audio);
+bool TriggerQuickBoltInstall(GameContext& ctx, const AudioBank& audio);
 bool TriggerInteractionAtPoint(GameContext& ctx, sf::Vector2f worldPt, const AudioBank& audio, float maxReachPx = 68.0f);
 
 } // namespace yit

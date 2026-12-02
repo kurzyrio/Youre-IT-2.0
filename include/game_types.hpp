@@ -226,7 +226,8 @@ enum class InteractAction : int {
     USE_BUS_TRANSIT,
     PET_CAT,
     COOK_HOME_MEAL,
-    SERVICE_HELPDESK_NODE
+    SERVICE_HELPDESK_NODE,
+    QUICK_INSTALL_CRATE
 };
 
 struct PropEntity {
@@ -517,6 +518,7 @@ struct ComputeClusterState {
     std::string id = "C1";
     bool unlocked = false;
     int installedCores = 0; // max 12 (2x6)
+    int damagedCores = 0;   // Scorched cores offline until repaired at Workbench!
     int maxCores = 12;
     int hbmLevel = 1;
     float hbmMaxTokPerSec = 182.0f;
@@ -556,6 +558,14 @@ struct PacketParticle {
     float speed = 0.7f;
 };
 
+enum class SupplyShortageKind : int {
+    NONE = 0,
+    COOLING_FANS = 1,
+    HBM_MEMORY = 2,
+    COMPUTE_CORES = 3,
+    CLOCK_MODULES = 4
+};
+
 struct ServerRackState {
     // Stage 1: Traffic & Uplink + Token Bucket Buffer
     int uplinkLevel = 1;
@@ -588,15 +598,32 @@ struct ServerRackState {
     float powerThrottleMult = 1.0f;
     bool breakerTripped = false;
 
-    // Stage 6: Cooling & Thermals (83C Throttle Limit)
+    // Stage 6: Cooling & Thermals (83C Throttle Limit, 88C Silicon Burnout!)
     int coolingFansInstalled = 4; // up to 8 (2x4 bank)
+    int burntFans = 0;            // Burnt cooling fans offline until repaired!
     int radiatorLevel = 1;
     float ambientTempC = 28.0f;
     float currentTempC = 44.0f;
     float throttleLimitTempC = 83.0f;
     float thermalThrottleMult = 1.0f;
+    float overheatDamageTimer = 0.0f; // Reaches 10s above 88C -> scorches a core or fan!
     float dustLevel = 0.0f; // 0.0 -> 1.0 reduces dissipation
     float fanRpmRatio = 0.6f;
+
+    // Physical Spare Parts Stock (Bought at Volt & Fin Hardware Shop!)
+    int spareFuses = 2;        // Required to reset a tripped Main Breaker
+    int thermalPasteTubes = 2; // Required for GPU Repaste & repairing scorched cores
+    int fiberPatchKits = 2;    // Required to re-crimp a slipped Fiber Trunk
+
+    // Operating Burn Rate, Real SLA Penalties & Supply Chain Availability (v2.7–v2.8)
+    float shiftPowerKWhAccum = 0.0f;
+    double estShiftPowerBill = 0.0;
+    double totalFinesToday = 0.0;
+    double totalPowerBillsToday = 0.0;
+    int contractsCancelled = 0;
+    SupplyShortageKind activeShortage = SupplyShortageKind::NONE;
+    SupplyShortageKind tomorrowShortage = SupplyShortageKind::NONE;
+    uint32_t unlockedHardwareNoticeMask = 0u; // bit0=Fans, bit1=HBM, bit2=Batch, bit3=Clock
 
     // Stage 7: Output & Billing & Contract
     float outputTokPerSec = 0.0f;
@@ -675,6 +702,32 @@ enum class HeldItemKind : int {
     BENTO_MEAL = 3
 };
 
+enum class InventoryItemKind : int {
+    NONE = 0,
+    WATER_BOTTLE = 1,
+    CHIPS_BAG = 2,
+    ENERGY_DRINK = 3,
+    ICED_ESPRESSO = 4,
+    MATCHA_LATTE = 5,
+    CROISSANT = 6,
+    TRAIL_MIX = 7,
+    BENTO_BOX = 8,
+    HOME_STIR_FRY = 9,
+    TAKEOUT_RAMEN = 10,
+    CAT_TREATS = 11,
+    PORTABLE_AIR_CAN = 12,
+    POCKET_FUSE = 13,
+    POCKET_PASTE = 14,
+    COUNT = 15
+};
+
+static constexpr int kMaxInventorySlots = 5;
+
+struct InventorySlot {
+    InventoryItemKind kind = InventoryItemKind::NONE;
+    int count = 0;
+};
+
 struct PersonalGearState {
     int runningShoesLv = 0;    // +15% walk speed per lv (max 2)
     int electricDriverLv = 0;  // faster install/repair
@@ -716,10 +769,13 @@ struct TechnicianState {
 
     // Temporary buffs & feedback
     float coffeeBoostTimer = 0.0f;
+    float collapseWarningTimer = 0.0f; // 5s at 0% Energy/Hunger -> Exhaustion Collapse ER warp!
     float hitFlashTimer = 0.0f;
     sf::Vector2f knockbackVel = {0.0f, 0.0f};
     HeldItemKind heldItem = HeldItemKind::NONE;
     HardwareOrder carriedOrder{};
+    std::array<InventorySlot, kMaxInventorySlots> inventory{};
+    int selectedInvSlot = 0;
     PersonalGearState gear{};
 
     // Active timed physical task bar (e.g., cleaning dust, installing crate)
@@ -737,8 +793,9 @@ struct FamilyMessage {
 };
 
 struct EconomyState {
-    // STRICT DUAL-CURRENCY SEPARATION
+    // STRICT DUAL-CURRENCY SEPARATION + REAL OVERDRAFT DEBT
     double companyMoney = 420.00;  // Earned via token billing & contracts; spent ONLY on hardware/rooms/payroll
+    double companyDebt = 0.00;     // Unpaid SLA fines, power bills & emergency credit (10% daily interest!)
     double personalMoney = 180.00; // Earned via wages, bonuses, manual tips; spent ONLY on food, family, clinic, gear
 
     float salaryRateFraction = 0.22f; // 22% owner revenue share draw on shift cycle
@@ -757,7 +814,8 @@ struct EconomyState {
     // Family life-sim tracking
     float familyHappiness = 82.0f;
     float rentDueAmount = 80.0f;
-    float rentTimerSec = 270.0f;
+    float lateRentFees = 0.0f;     // Compounding +$25 penalty when rent goes overdue!
+    float rentTimerSec = 360.0f;
     bool rentOverdue = false;
     int homeUpgradeTier = 1; // 1..4
     int groceriesStock = 2;
@@ -823,16 +881,18 @@ struct DifficultySpec {
     float heatMult = 1.00f;
     double erCopay = 35.0;
     double shiftRetainerPersonal = 24.0;
+    float penaltyMult = 1.00f;    // Scales SLA fines, power bills & cancellation penalties
+    float powerBillMult = 1.00f;  // Scales per-kW shift electricity bill
 };
 
 inline const DifficultySpec& GetDifficultySpec(DifficultyLevel diff) {
     static constexpr std::array<DifficultySpec, 3> kSpecs = {{
-        {DifficultyLevel::JUNIOR, "Junior", "JUNIOR", "Relaxed bills & generous capital",
-         520.0, 240.0, 1.20f, 0.85f,  60.0f, 320.0f, 0.70f, 0.65f, 0.90f, 20.0, 30.0},
-        {DifficultyLevel::MID,    "Mid",    "MID",    "Balanced IT operations & bills",
-         420.0, 180.0, 1.00f, 1.00f,  80.0f, 270.0f, 1.00f, 1.00f, 1.00f, 35.0, 24.0},
-        {DifficultyLevel::SENIOR, "Senior", "SENIOR", "Tight budgets, crises & higher rent",
-         320.0, 135.0, 0.90f, 1.18f, 105.0f, 220.0f, 1.30f, 1.40f, 1.12f, 55.0, 18.0}
+        {DifficultyLevel::JUNIOR, "Junior", "JUNIOR", "Relaxed bills & forgiving fines",
+         520.0, 240.0, 1.20f, 0.85f,  60.0f, 420.0f, 0.70f, 0.65f, 0.90f, 20.0, 30.0, 0.55f, 0.65f},
+        {DifficultyLevel::MID,    "Mid",    "MID",    "Real bills, prereqs & SLA fines",
+         420.0, 180.0, 1.00f, 1.00f,  80.0f, 360.0f, 1.00f, 1.00f, 1.00f, 35.0, 24.0, 1.00f, 1.00f},
+        {DifficultyLevel::SENIOR, "Senior", "SENIOR", "Hardcore OpEx, burnout & brutal SLA",
+         320.0, 135.0, 0.90f, 1.18f, 105.0f, 300.0f, 1.30f, 1.40f, 1.12f, 55.0, 18.0, 1.45f, 1.40f}
     }};
     const int idx = (diff == DifficultyLevel::JUNIOR) ? 0 : (diff == DifficultyLevel::SENIOR ? 2 : 1);
     return kSpecs[static_cast<size_t>(idx)];
@@ -850,6 +910,7 @@ struct SettingsState {
     float sfxVolume = 0.85f;
     bool autoAdvanceStory = false;
     bool tutorialChatsEnabled = true;
+    bool storyWaitForConfirm = true; // Story cards wait calmly for [Space] / Continue -> instead of auto-vanishing!
 };
 
 struct SaveSummary {
@@ -898,7 +959,12 @@ enum class ActiveModal : int {
     ACHIEVEMENTS,
     MINIGAME,
     WORKBENCH_HUB,
-    BUS_TRANSIT
+    BUS_TRANSIT,
+    DAY_SUMMARY,
+    CHAPTER_ROADMAP,
+    MOD_DRAFT,
+    DILEMMA,
+    CHAPTER_FINALE
 };
 
 // ============================================================================
@@ -1098,16 +1164,24 @@ struct ProgressionState {
     bool chatActive = false;
     StoryChatEntry activeChat{};
     float activeChatTimer = 0.0f;
+    float storyChatCooldown = 0.0f; // Calm breathing gap between queued story beats!
+    float storyTypewriterChars = 0.0f;
+    float storyOpenGraceTimer = 0.0f;
+    uint32_t celebratedMissionStepsMask = 0u;
+    float missionStepFlashTimer = 0.0f;
 
     AchievementBannerState banner{};
 };
 
 struct UiState {
     ActiveModal activeModal = ActiveModal::NONE;
+    bool missionTrackerExpanded = true; // Collapsible Genshin-style left side Mission Tracker ([Tab])
     int pcTab = 0;      // 0=Hardware Upgrades, 1=AI Contracts, 2=Payroll & Finance
     int marketTab = 0;  // 0=Groceries & Meals, 1=Family Care & Home, 2=Personal Gear
+    int roadmapTab = 0; // 0=Campaign & Home, 1=Architecture Mods, 2=Town Bonds
     int activeTextField = -1; // -1=none, 0=playerName, 1=datacenterName
     float uiAnimTime = 0.0f;
+    float modalAnimTimer = 0.0f; // Smooth reveal / stamp animation timer for modals
     std::string vendingLastDispensed;
     bool vendingLastFailed = false;
     std::string dialogueSpeaker;
@@ -1118,6 +1192,174 @@ struct UiState {
     std::string toastText;
     float toastTimer = 0.0f;
     sf::Color toastColor = TextureStyleSpec::SCHEM_GREEN;
+};
+
+// ============================================================================
+// EMOTIONAL CAMPAIGN, ARCHITECTURE MODS, BONDS, SURGES, DILEMMAS & DAY RITUAL
+// ============================================================================
+enum class ArchitectureModId : int {
+    SPECULATIVE_DECODING = 0,  // 18% Golden Token Crit (2.5x $/TOK)
+    CRYO_LOOP_OVERCLOCK = 1,   // +28% Clock GHz while Temp < 68C
+    THERMAL_SURFING = 2,       // +35% Billing while Temp 72..82.9C
+    CAPACITOR_BANK = 3,        // Absorbs 1 Breaker Trip/day -> 12s Overdrive
+    ZERO_COPY_RDMA = 4,        // +30% HBM ceiling & -40% packet drops
+    HONEYPOT_TRAP = 5,         // Repelling Vex siphons +$180 Corp + 20s Overdrive
+    CAFFEINE_OVERCLOCK = 6,    // Coffee boost also adds +20% Server Billing
+    NEIGHBORHOOD_FAVORITE = 7, // Helpdesk tickets pay 2x & double Bond XP
+    AUTO_BLOWER_DRONE = 8,     // -50% dust buildup & auto-crimps fiber after 15s
+    LEAN_KERNEL = 9,           // -22% PSU wattage load across all clusters
+    BATCH_ARBITRAGE = 10,      // +100% Contract completion bonus (Corp & Pers)
+    FLOW_RESONATOR = 11,       // Flow timer 90s & Overdrive triggers at x4
+    COUNT = 12
+};
+
+enum class DailyForecastKind : int {
+    CLEAR_NORMAL = 0,
+    VIRAL_SURGE_DAY = 1,
+    FLASH_HARDWARE_SALE = 2,
+    HEATWAVE_WARNING = 3,
+    INVESTOR_SPOT_CHECK = 4,
+    DATE_NIGHT_BONUS = 5,
+    CYBER_CHATTER_DOUBLE_BOUNTY = 6,
+    COOL_RAIN_BONUS = 7,
+    COUNT = 8
+};
+
+enum class NpcBondId : int {
+    MAYA = 0,
+    MR_HALE = 1,
+    DR_VANCE = 2,
+    MERCHANTS = 3,
+    BIT_CAT = 4,
+    COUNT = 5
+};
+
+struct NpcBondEntry {
+    int xp = 0;        // Thresholds: Lv1=0, Lv2=60, Lv3=150, Lv4=280, Lv5=440
+    int heartLevel = 1; // 1..5
+};
+
+struct TrafficSurgeState {
+    bool active = false;
+    bool isChapterClimax = false;
+    bool isInvestorAudit = false;
+    int chapterTarget = 0; // 1..5 when climax
+    std::string title;
+    std::string subtitle;
+    float demandMult = 1.6f;
+    float billingMult = 1.5f;
+    float timeLeft = 0.0f;
+    float maxTime = 45.0f;
+    float reqProgress = 0.0f;
+    float reqTarget = 350.0f;
+    float maxAllowedTempC = 999.0f; // < 90 when thermal constraint active
+    bool forbidBreakerTrip = false;
+    bool failedConstraint = false;
+    double rewardCorp = 150.0;
+    double rewardPers = 50.0;
+};
+
+struct DayLedgerSnapshot {
+    int dayNumber = 1;
+    double startCompany = 420.0;
+    double startPersonal = 180.0;
+    double netCompany = 0.0;
+    double netPersonal = 0.0;
+    double finesPaid = 0.0;
+    double powerBillsPaid = 0.0;
+    double debtInterestAdded = 0.0;
+    double tokensProcessed = 0.0;
+    float peakTokPerSec = 0.0f;
+    bool beatAllTimePeak = false;
+    int slaGoodSamples = 0;
+    int slaTotalSamples = 0;
+    int sRanksEarned = 0;
+    int crisesSolved = 0;
+    int contractsFinished = 0;
+    bool cookedWithMaya = false;
+    bool cameHomeLate = false;
+    bool rentMissedToday = false;
+    double studioIncomePaid = 0.0;
+    double dailyBonusPers = 0.0;
+    char dailyGrade = 'B';
+    std::string mayaReaction;
+    int mayaExpr = 1; // 0=neutral, 1=happy, 2=surprised/worried
+};
+
+struct DilemmaState {
+    bool active = false;
+    int dilemmaId = -1;
+    std::string title;
+    std::string speaker;
+    int portraitId = 11;
+    int portraitExpr = 2;
+    std::string prompt;
+    std::string choiceALabel;
+    std::string choiceASub;
+    std::string choiceBLabel;
+    std::string choiceBSub;
+};
+
+struct ChapterCutsceneState {
+    bool active = false;
+    bool isGrandFinale = false;
+    int promotedToChapter = 2; // 2..6
+    std::string badge;
+    std::string headline;
+    std::string subline;
+    std::string quoteSpeaker;
+    std::string quoteText;
+    int quotePortraitId = 11;
+    int quotePortraitExpr = 1;
+    float animTimer = 0.0f;
+};
+
+struct CampaignState {
+    int chapter = 1;                   // 1..5 Campaign Chapters; 6 = Endless Prestige
+    bool campaignCompleted = false;
+    bool endlessModeActive = false;
+    int prestigeLevel = 0;
+    int endlessContractCycle = 0;      // Scales demand & pay cleanly past Frontier AGI!
+    int reputationStars = 0;           // 0..5 City/Industry Reputation Stars
+
+    // Build-Crafting: Up to 4 Architecture Mods drafted 1-of-3 per milestone
+    std::array<int, 4> equippedMods = {-1, -1, -1, -1};
+    int equippedModCount = 0;
+    std::array<int, 3> draftPool = {-1, -1, -1};
+    bool modDraftReady = false;
+
+    // Live Contract SLA & Flow Overdrive ("IN THE ZONE")
+    float contractSla01 = 1.0f;
+    int goldSlaContracts = 0;
+    float overdriveTimer = 0.0f;
+    float critRollAccum = 0.0f;
+    float critFlashTimer = 0.0f;
+    float autoFiberTimer = 0.0f;
+    bool capacitorUsedToday = false;
+    bool freeEspressoUsedToday = false;
+    int freeClinicCooldownDays = 0;
+    bool dinnerPingSentToday = false;
+    bool bitWarningSent = false;
+
+    // Climax / Surge / Forecast / Day-End / Bonds / Dilemmas
+    DailyForecastKind todayForecast = DailyForecastKind::CLEAR_NORMAL;
+    DailyForecastKind tomorrowForecast = DailyForecastKind::VIRAL_SURGE_DAY;
+    bool chapterClimaxDone = false;
+    float randomSurgeCooldown = 140.0f;
+    TrafficSurgeState surge{};
+    float allTimePeakTokPerSec = 0.0f;
+    int dayStreakCount = 0;
+    DayLedgerSnapshot today{};
+    DayLedgerSnapshot lastDaySummary{};
+    std::array<NpcBondEntry, static_cast<size_t>(NpcBondId::COUNT)> bonds{};
+    DilemmaState dilemma{};
+    ChapterCutsceneState cutscene{};
+    uint32_t seenDilemmasMask = 0u;
+    uint32_t epilogueFlagsMask = 0u; // bit0=MayaShowcase, bit1=ClinicMRI, bit2=RefusedVexBribe, bit3=PrototypedChip, bit4=SavedKitten
+    int lastDilemmaDay = 0;
+    float pendingDilemmaDelaySec = 0.0f; // Calm morning grace period before Dilemma triggers!
+    bool mortgagePaidOff = false;        // Home Tier 4 emotional milestone!
+    int totalDilemmasResolved = 0;
 };
 
 // ============================================================================
@@ -1137,6 +1379,7 @@ struct GameContext {
     TechnicianState tech;
     EconomyState economy;
     ProgressionState progression;
+    CampaignState campaign;
     MinigameState minigame;
     TransitionState transition;
     UiState ui;

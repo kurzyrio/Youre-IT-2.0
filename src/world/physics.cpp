@@ -357,7 +357,7 @@ InteractionCandidate FindNearestInteraction(const GameContext& ctx, float maxDis
             } else if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE &&
                        ctx.tech.carriedOrder.kind != PendingUpgradeKind::NONE &&
                        IsStationValidForOrder(p.action, ctx.tech.carriedOrder.kind)) {
-                best.label = fmt::format("Install: {} [E]", ctx.tech.carriedOrder.label);
+                best.label = fmt::format("Tune: {} [E] | Quick Bolt [Q]", ctx.tech.carriedOrder.label);
             }
         }
     }
@@ -473,11 +473,18 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
         case InteractAction::RESET_BREAKER:
             if (tryInstallCarriedHere(InteractAction::RESET_BREAKER)) break;
             if (ctx.server.breakerTripped) {
+                if (ctx.server.spareFuses <= 0) {
+                    audio.PlayAlert();
+                    ctx.ui.toastText = "OUT OF SPARE FUSES! Sprint to Volt & Fin Hardware ($22 Corp) while SLA bleeds!";
+                    ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
+                    ctx.ui.toastTimer = 4.2f;
+                    break;
+                }
                 StartCircuitFixMinigame(ctx, false, audio);
             } else {
                 audio.PlayClick();
-                ctx.ui.toastText = fmt::format("Main Breaker Online ({:.2f} / {:.2f} kW) - Carry PSU crates here to install!",
-                                               ctx.server.psuUsedKW, ctx.server.psuMaxKW);
+                ctx.ui.toastText = fmt::format("Main Breaker Online ({:.2f}/{:.2f} kW) | Spare Fuses: {}",
+                                               ctx.server.psuUsedKW, ctx.server.psuMaxKW, ctx.server.spareFuses);
                 ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
                 ctx.ui.toastTimer = 2.6f;
             }
@@ -498,10 +505,17 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
         case InteractAction::CRIMP_FIBER:
             if (tryInstallCarriedHere(InteractAction::CRIMP_FIBER)) break;
             if (ctx.server.fiberLoose) {
+                if (ctx.server.fiberPatchKits <= 0) {
+                    audio.PlayAlert();
+                    ctx.ui.toastText = "OUT OF FIBER PATCH KITS! Buy a 3-Pack at Volt & Fin Hardware ($18 Corp)!";
+                    ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
+                    ctx.ui.toastTimer = 4.0f;
+                    break;
+                }
                 StartCircuitFixMinigame(ctx, true, audio);
             } else {
                 audio.PlayClick();
-                ctx.ui.toastText = "Fiber Patch Trunk locked at 100% uplink - Carry Fiber Uplink crates here to install.";
+                ctx.ui.toastText = fmt::format("Fiber Trunk 100% Locked | Patch Kits Stocked: {}", ctx.server.fiberPatchKits);
                 ctx.ui.toastColor = TextureStyleSpec::SCHEM_BLUE;
                 ctx.ui.toastTimer = 2.4f;
             }
@@ -595,12 +609,20 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
             break;
 
         case InteractAction::USE_WORKBENCH:
-            if (tryInstallCarriedHere(InteractAction::USE_WORKBENCH)) break;
+            if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE) {
+                audio.PlayErrorBuzz();
+                const char* destName = GetInstallStationName(ctx.tech.carriedOrder.kind);
+                ctx.ui.toastText = fmt::format("Workbench is for Repairs & Thermal Prep! Carry [{}] to {} [E].",
+                                               ctx.tech.carriedOrder.label, destName);
+                ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
+                ctx.ui.toastTimer = 3.4f;
+                break;
+            }
             if (ctx.server.helpdesk.active && ctx.server.helpdesk.kind == 3) {
                 StartThermalPasteMinigame(ctx, ctx.server.selectedClusterIdx, audio);
             } else {
                 ctx.ui.activeModal = ActiveModal::WORKBENCH_HUB;
-                audio.PlayClick();
+                audio.PlayModalWhoosh(true);
             }
             break;
 
@@ -657,6 +679,43 @@ void TriggerInteraction(GameContext& ctx, const AudioBank& audio) {
 
     const InteractionCandidate cand = FindNearestInteraction(ctx, 46.0f);
     ExecuteInteractionCandidate(ctx, cand, audio);
+}
+
+bool TriggerQuickBoltInstall(GameContext& ctx, const AudioBank& audio) {
+    if (ctx.transition.phase != TransitionPhase::NONE || ctx.transition.inputLocked) return false;
+    if (ctx.tech.isPerformingTask) return false;
+    if (ctx.tech.heldItem != HeldItemKind::HARDWARE_CRATE) return false;
+
+    const InteractionCandidate cand = FindNearestInteraction(ctx, 46.0f);
+    if (!cand.valid || cand.isDoor || cand.isNpc) return false;
+    if (ctx.tech.carriedOrder.kind == PendingUpgradeKind::NONE) {
+        ctx.tech.carriedOrder = {PendingUpgradeKind::INSTALL_CRATE, ctx.server.selectedClusterIdx, "Server Core Crate", 0.0f};
+    }
+
+    // Track cluster ref if bolting directly onto a rack prop
+    for (const auto& p : ctx.world.props) {
+        if (p.id == cand.entityId && p.clusterRef >= 0 && p.clusterRef < 3) {
+            ctx.server.selectedClusterIdx = p.clusterRef;
+            break;
+        }
+    }
+
+    if (!IsStationValidForOrder(cand.action, ctx.tech.carriedOrder.kind)) {
+        audio.PlayAlert();
+        ctx.ui.toastText = fmt::format("Carry [{}] to {} to Quick Bolt [Q] or Tune [E]!",
+                                       ctx.tech.carriedOrder.label,
+                                       GetInstallStationName(ctx.tech.carriedOrder.kind));
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
+        ctx.ui.toastTimer = 2.8f;
+        return false;
+    }
+
+    if (ctx.tech.carriedOrder.kind == PendingUpgradeKind::INSTALL_CRATE) {
+        ctx.tech.carriedOrder.clusterIdx = std::clamp(ctx.server.selectedClusterIdx, 0, 2);
+    }
+    StartPhysicalTask(ctx, InteractAction::QUICK_INSTALL_CRATE, cand.entityId, 0.95f);
+    audio.PlayRepair();
+    return true;
 }
 
 bool TriggerInteractionAtPoint(GameContext& ctx, sf::Vector2f worldPt, const AudioBank& audio, float maxReachPx) {

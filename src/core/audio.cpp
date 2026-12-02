@@ -75,7 +75,7 @@ sf::SoundBuffer BuildSoftUiClick() {
         const float body = 0.72f * std::sin(p1) + 0.28f * TriangleWave(p2);
         buf[i] = body * env;
     }
-    return UploadMonoSamples(buf, 0.34f, 0.30f);
+    return UploadMonoSamples(buf, 0.42f, 0.52f);
 }
 
 // Warm harmonic arpeggio chord (e.g. C5 -> E5 -> G5 for coins / payroll / heal)
@@ -125,7 +125,7 @@ sf::SoundBuffer BuildDoorSound() {
         const float whooshEnv = (t >= 0.03f) ? AdsrEnv(t - 0.03f, dur - 0.03f, 0.02f, 0.05f, 0.35f, 0.07f) : 0.0f;
         buf[i] = latch * 0.7f + noise * whooshEnv * 0.45f;
     }
-    return UploadMonoSamples(buf, 0.26f, 0.34f);
+    return UploadMonoSamples(buf, 0.32f, 0.54f);
 }
 
 // Low non-jarring thud / collision impact
@@ -151,7 +151,7 @@ sf::SoundBuffer BuildSoftImpact() {
 
 // Gentle two-note amber/thermal alert chime (non-jarring warm triangle)
 sf::SoundBuffer BuildSoftAlert() {
-    return BuildHarmonicArp({392.0f, 329.63f}, 0.14f, 0.10f, 0.28f, 0.24f, false);
+    return BuildHarmonicArp({392.0f, 329.63f}, 0.14f, 0.10f, 0.34f, 0.46f, false);
 }
 
 // Mechanical circuit breaker clack + brief low relay drop
@@ -192,7 +192,7 @@ sf::SoundBuffer BuildRackLatchOrRepair(bool upwardSweep) {
         const float env = AdsrEnv(t, dur, 0.006f, 0.05f, 0.38f, 0.06f);
         buf[i] = (0.65f * std::sin(p1) + 0.35f * TriangleWave(p2)) * env;
     }
-    return UploadMonoSamples(buf, 0.32f, 0.28f);
+    return UploadMonoSamples(buf, 0.38f, 0.50f);
 }
 
 // Soft low-volume surface-aware footstep (0=tile, 1=wood, 2=outdoor)
@@ -216,7 +216,7 @@ sf::SoundBuffer BuildFootstep(int surfaceKind) {
         const float grit = dist(rng) * (surfaceKind == 2 ? 0.55f : 0.28f);
         buf[i] = (0.65f * std::sin(p) + grit) * env;
     }
-    return UploadMonoSamples(buf, lpf, 0.15f);
+    return UploadMonoSamples(buf, lpf, 0.34f);
 }
 
 // Vending machine drop thud + soft carbonated fizz
@@ -282,17 +282,17 @@ sf::SoundBuffer BuildTypeBlip() {
         const float env = AdsrEnv(t, dur, 0.002f, 0.012f, 0.2f, 0.014f);
         buf[i] = (0.7f * std::sin(p) + 0.3f * TriangleWave(p * 1.5f)) * env;
     }
-    return UploadMonoSamples(buf, 0.35f, 0.14f);
+    return UploadMonoSamples(buf, 0.42f, 0.38f);
 }
 
 // Cheerful 2-note switch chime when cycling playable Technicians
 sf::SoundBuffer BuildSwitchChar() {
-    return BuildHarmonicArp({440.0f, 587.33f}, 0.11f, 0.045f, 0.36f, 0.22f, true);
+    return BuildHarmonicArp({440.0f, 587.33f}, 0.11f, 0.045f, 0.40f, 0.42f, true);
 }
 
 // Celebratory bright opening fanfare ("You're IT!" spotlight & Shift Start)
 sf::SoundBuffer BuildOpeningFanfare() {
-    return BuildHarmonicArp({523.25f, 659.25f, 783.99f, 987.77f, 1046.50f}, 0.32f, 0.075f, 0.42f, 0.32f, true);
+    return BuildHarmonicArp({523.25f, 659.25f, 783.99f, 987.77f, 1046.50f}, 0.32f, 0.075f, 0.46f, 0.54f, true);
 }
 
 // Urgent dual-tone cyber intrusion siren (Zero-Day Vex alert!)
@@ -656,12 +656,162 @@ sf::SoundBuffer BuildRainLoop() {
     return UploadMonoSamples(buf, 0.32f, 0.22f);
 }
 
+// v2.9: Genshin-inspired warm 3-note Quest Step harp/marimba chime
+sf::SoundBuffer BuildQuestStepChime() {
+    return BuildHarmonicArp({659.25f, 830.61f, 987.77f}, 0.24f, 0.07f, 0.48f, 0.52f, true);
+}
+
+// v2.9: Lush 5-note Mission Complete arpeggio
+sf::SoundBuffer BuildQuestCompleteChime() {
+    return BuildHarmonicArp({523.25f, 659.25f, 783.99f, 987.77f, 1046.50f, 1318.51f}, 0.34f, 0.068f, 0.50f, 0.58f, true);
+}
+
+// v2.9: Backpack zip + bubbly pocket pop
+sf::SoundBuffer BuildBagPickup() {
+    const float twoPi = math::TwoPi();
+    const float dur = 0.14f;
+    const size_t n = static_cast<size_t>(static_cast<float>(kSampleRate) * dur);
+    std::vector<float> buf(n, 0.0f);
+    std::mt19937 rng(0xBA905123u);
+    std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
+    float p = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+        const float u = t / dur;
+        const float zip = (t < 0.055f) ? dist(rng) * AdsrEnv(t, 0.055f, 0.005f, 0.02f, 0.3f, 0.02f) * 0.45f : 0.0f;
+        const float f = 320.0f + 560.0f * u;
+        p += twoPi * f / static_cast<float>(kSampleRate);
+        const float popEnv = (t >= 0.035f) ? AdsrEnv(t - 0.035f, dur - 0.035f, 0.004f, 0.03f, 0.35f, 0.05f) : 0.0f;
+        buf[i] = zip + (0.72f * std::sin(p) + 0.28f * TriangleWave(p * 1.5f)) * popEnv;
+    }
+    return UploadMonoSamples(buf, 0.44f, 0.56f);
+}
+
+// v2.9: Woody soft inventory slot tick
+sf::SoundBuffer BuildSlotSwitch() {
+    const float twoPi = math::TwoPi();
+    const float dur = 0.042f;
+    const size_t n = static_cast<size_t>(static_cast<float>(kSampleRate) * dur);
+    std::vector<float> buf(n, 0.0f);
+    float p = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+        const float f = 540.0f - 180.0f * (t / dur);
+        p += twoPi * f / static_cast<float>(kSampleRate);
+        const float env = AdsrEnv(t, dur, 0.002f, 0.015f, 0.25f, 0.018f);
+        buf[i] = (0.75f * std::sin(p) + 0.25f * TriangleWave(p * 2.0f)) * env;
+    }
+    return UploadMonoSamples(buf, 0.44f, 0.46f);
+}
+
+// v2.9: Crispy double-crunch eat SFX
+sf::SoundBuffer BuildEatCrunch() {
+    const float dur = 0.28f;
+    const size_t n = static_cast<size_t>(static_cast<float>(kSampleRate) * dur);
+    std::vector<float> buf(n, 0.0f);
+    std::mt19937 rng(0xEA7C400Cu);
+    std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
+    float prev = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+        const float e1 = AdsrEnv(t, 0.11f, 0.004f, 0.03f, 0.45f, 0.04f);
+        const float e2 = (t >= 0.13f) ? AdsrEnv(t - 0.13f, 0.14f, 0.004f, 0.04f, 0.42f, 0.05f) : 0.0f;
+        const float raw = dist(rng);
+        const float hp = raw - 0.55f * prev;
+        prev = raw;
+        const float chomp = std::sin(math::TwoPi() * 145.0f * t) * 0.25f;
+        buf[i] = (hp * 0.85f + chomp) * std::max(e1, e2);
+    }
+    return UploadMonoSamples(buf, 0.56f, 0.52f);
+}
+
+// v2.9: Smooth liquid drink sip + refreshing sparkle chime
+sf::SoundBuffer BuildDrinkSip() {
+    const float twoPi = math::TwoPi();
+    const float dur = 0.26f;
+    const size_t n = static_cast<size_t>(static_cast<float>(kSampleRate) * dur);
+    std::vector<float> buf(n, 0.0f);
+    float p1 = 0.0f, p2 = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+        const float u = t / dur;
+        const float fGulp = 240.0f + 420.0f * (u * u);
+        p1 += twoPi * fGulp / static_cast<float>(kSampleRate);
+        p2 += twoPi * 1046.5f / static_cast<float>(kSampleRate);
+        const float gulpEnv = AdsrEnv(t, 0.18f, 0.015f, 0.06f, 0.45f, 0.06f);
+        const float chimeEnv = (t >= 0.13f) ? AdsrEnv(t - 0.13f, 0.13f, 0.005f, 0.04f, 0.35f, 0.06f) : 0.0f;
+        buf[i] = std::sin(p1) * gulpEnv * 0.72f + std::sin(p2) * chimeEnv * 0.48f;
+    }
+    return UploadMonoSamples(buf, 0.46f, 0.52f);
+}
+
+// v2.9: Crisp metallic two-bell Cash Register cha-ching!
+sf::SoundBuffer BuildCashRegister() {
+    const float twoPi = math::TwoPi();
+    const float dur = 0.30f;
+    const size_t n = static_cast<size_t>(static_cast<float>(kSampleRate) * dur);
+    std::vector<float> buf(n, 0.0f);
+    std::mt19937 rng(0xCA541234u);
+    std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
+    float p1 = 0.0f, p2 = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+        const float latch = (t < 0.035f) ? dist(rng) * AdsrEnv(t, 0.035f, 0.002f, 0.012f, 0.25f, 0.015f) * 0.55f : 0.0f;
+        p1 += twoPi * 1318.51f / static_cast<float>(kSampleRate);
+        p2 += twoPi * 1760.00f / static_cast<float>(kSampleRate);
+        const float b1 = (t >= 0.025f) ? (0.7f * std::sin(p1) + 0.3f * std::sin(p1 * 2.0f)) *
+                         AdsrEnv(t - 0.025f, 0.14f, 0.003f, 0.04f, 0.35f, 0.08f) : 0.0f;
+        const float b2 = (t >= 0.085f) ? (0.7f * std::sin(p2) + 0.3f * std::sin(p2 * 2.0f)) *
+                         AdsrEnv(t - 0.085f, 0.21f, 0.003f, 0.05f, 0.38f, 0.12f) : 0.0f;
+        buf[i] = latch + b1 * 0.55f + b2 * 0.65f;
+    }
+    return UploadMonoSamples(buf, 0.58f, 0.54f);
+}
+
+// v2.9: Damped low double-thud Error / Locked / Bag Full buzz
+sf::SoundBuffer BuildErrorBuzz() {
+    const float twoPi = math::TwoPi();
+    const float dur = 0.22f;
+    const size_t n = static_cast<size_t>(static_cast<float>(kSampleRate) * dur);
+    std::vector<float> buf(n, 0.0f);
+    float p = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+        const float f = (t < 0.10f) ? 185.0f : 132.0f;
+        p += twoPi * f / static_cast<float>(kSampleRate);
+        const float e1 = AdsrEnv(t, 0.085f, 0.005f, 0.03f, 0.45f, 0.03f);
+        const float e2 = (t >= 0.10f) ? AdsrEnv(t - 0.10f, 0.115f, 0.005f, 0.035f, 0.45f, 0.045f) : 0.0f;
+        buf[i] = (0.58f * TriangleWave(p) + 0.42f * std::sin(p * 1.5f)) * std::max(e1, e2);
+    }
+    return UploadMonoSamples(buf, 0.32f, 0.52f);
+}
+
+// v2.9: Soft parchment / UI modal open & close whoosh
+sf::SoundBuffer BuildModalWhoosh(bool opening) {
+    const float twoPi = math::TwoPi();
+    const float dur = 0.13f;
+    const size_t n = static_cast<size_t>(static_cast<float>(kSampleRate) * dur);
+    std::vector<float> buf(n, 0.0f);
+    std::mt19937 rng(opening ? 0xD00D1111u : 0xD00D2222u);
+    std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
+    float p = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+        const float u = t / dur;
+        const float f = opening ? (240.0f + 260.0f * u) : (440.0f - 220.0f * u);
+        p += twoPi * f / static_cast<float>(kSampleRate);
+        const float env = AdsrEnv(t, dur, 0.012f, 0.04f, 0.35f, 0.06f);
+        buf[i] = (0.55f * std::sin(p) + 0.45f * dist(rng)) * env;
+    }
+    return UploadMonoSamples(buf, 0.30f, 0.42f);
+}
+
 } // namespace
 
 void AudioBank::Init() {
     if (initialized) return;
     bufClick           = BuildSoftUiClick();
-    bufCoin            = BuildHarmonicArp({523.25f, 659.25f, 783.99f}, 0.16f, 0.055f, 0.36f, 0.28f, true);
+    bufCoin            = BuildHarmonicArp({523.25f, 659.25f, 783.99f}, 0.16f, 0.055f, 0.42f, 0.50f, true);
     bufDoor            = BuildDoorSound();
     bufImpact          = BuildSoftImpact();
     bufAlert           = BuildSoftAlert();
@@ -671,7 +821,7 @@ void AudioBank::Init() {
     bufFootstepWood    = BuildFootstep(1);
     bufFootstepOutdoor = BuildFootstep(2);
     bufVending         = BuildVendingSound();
-    bufHeal            = BuildHarmonicArp({523.25f, 659.25f, 783.99f, 1046.50f}, 0.22f, 0.07f, 0.30f, 0.25f, true);
+    bufHeal            = BuildHarmonicArp({523.25f, 659.25f, 783.99f, 1046.50f}, 0.22f, 0.07f, 0.36f, 0.48f, true);
     bufRackOpen        = BuildRackLatchOrRepair(false);
     bufFanHum          = BuildFanHumLoop();
     bufTitleBgm        = BuildCozyLoop(false);
@@ -692,6 +842,16 @@ void AudioBank::Init() {
     bufPlayBgm         = BuildPlayBgmLoop();
     bufBreachBgm       = BuildBreachBgmLoop();
     bufRainLoop        = BuildRainLoop();
+    bufQuestStep       = BuildQuestStepChime();
+    bufQuestComplete   = BuildQuestCompleteChime();
+    bufBagPickup       = BuildBagPickup();
+    bufSlotSwitch      = BuildSlotSwitch();
+    bufEatCrunch       = BuildEatCrunch();
+    bufDrinkSip        = BuildDrinkSip();
+    bufCashRegister    = BuildCashRegister();
+    bufErrorBuzz       = BuildErrorBuzz();
+    bufModalOpen       = BuildModalWhoosh(true);
+    bufModalClose      = BuildModalWhoosh(false);
 
     if (bufFanHum.getSampleCount() > 0u) {
         fanHumVoice.emplace(bufFanHum);
@@ -874,6 +1034,71 @@ void AudioBank::PlaySizzle() const {
 
 void AudioBank::PlayTicketPing() const {
     PlayBuffer(bufTicketPing, 1.0f, 0.76f);
+}
+
+void AudioBank::PlayFlowChime(int streakLevel) const {
+    static constexpr float kPitches[6] = {0.96f, 1.06f, 1.18f, 1.32f, 1.48f, 1.62f};
+    const int idx = std::clamp(streakLevel - 1, 0, 5);
+    PlayBuffer(bufSwitchChar, kPitches[idx], 0.80f);
+    if (streakLevel >= 5) {
+        PlayBuffer(bufFanfare, 1.08f, 0.85f);
+    }
+}
+
+void AudioBank::PlayStampThump() const {
+    PlayBuffer(bufImpact, 0.78f, 0.78f);
+    PlayBuffer(bufCoin, 1.12f, 0.72f);
+}
+
+void AudioBank::PlayGoldenCrit() const {
+    PlayBuffer(bufCoin, NextPitchJitter(1.24f, 1.36f), 0.62f);
+}
+
+void AudioBank::PlayQuestStep() const {
+    PlayBuffer(bufQuestStep, NextPitchJitter(0.99f, 1.02f), 0.88f);
+}
+
+void AudioBank::PlayQuestComplete() const {
+    PlayBuffer(bufQuestComplete, 1.0f, 0.94f);
+}
+
+void AudioBank::PlayBagPickup() const {
+    PlayBuffer(bufBagPickup, NextPitchJitter(0.96f, 1.06f), 0.86f);
+}
+
+void AudioBank::PlaySlotSwitch() const {
+    PlayBuffer(bufSlotSwitch, NextPitchJitter(0.95f, 1.06f), 0.72f);
+}
+
+void AudioBank::PlayEatCrunch() const {
+    PlayBuffer(bufEatCrunch, NextPitchJitter(0.94f, 1.08f), 0.84f);
+}
+
+void AudioBank::PlayDrinkSip() const {
+    PlayBuffer(bufDrinkSip, NextPitchJitter(0.96f, 1.06f), 0.86f);
+}
+
+void AudioBank::PlayCashRegister() const {
+    PlayBuffer(bufCashRegister, NextPitchJitter(0.98f, 1.03f), 0.86f);
+}
+
+void AudioBank::PlayErrorBuzz() const {
+    PlayBuffer(bufErrorBuzz, NextPitchJitter(0.97f, 1.03f), 0.82f);
+}
+
+void AudioBank::PlayModalWhoosh(bool open) const {
+    PlayBuffer(open ? bufModalOpen : bufModalClose, NextPitchJitter(0.97f, 1.03f), 0.72f);
+}
+
+void AudioBank::PlayVoiceBlip(int portraitId) const {
+    float basePitch = 1.00f;
+    if (portraitId == 10) basePitch = 0.76f;      // Mr. Hale (rich baritone)
+    else if (portraitId == 11) basePitch = 1.22f; // Maya (warm alto)
+    else if (portraitId == 12) basePitch = 1.10f; // Dr. Vance (crisp clear)
+    else if (portraitId == 13) basePitch = 0.94f; // Sam / Marcus (friendly mid)
+    else if (portraitId == 14) basePitch = 1.38f; // Zero-Day Vex (sharp glitch)
+    else if (portraitId < 0)   basePitch = 1.54f; // Bit the Server Cat (chirp!)
+    PlayBuffer(bufTypeBlip, basePitch * NextPitchJitter(0.94f, 1.08f), 0.64f);
 }
 
 void AudioBank::UpdateDatacenterHum(bool inDatacenter, bool breakerTripped, float fanRpmRatio, float dt) {
