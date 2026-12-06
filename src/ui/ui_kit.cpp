@@ -59,6 +59,64 @@ void DrawThickLine(sf::RenderTarget& target, sf::Vector2f a, sf::Vector2f b, flo
     target.draw(line);
 }
 
+float EaseOutCubic(float t01) {
+    const float t = std::clamp(t01, 0.0f, 1.0f);
+    const float inv = 1.0f - t;
+    return 1.0f - inv * inv * inv;
+}
+
+float EaseOutBack(float t01) {
+    const float t = std::clamp(t01, 0.0f, 1.0f);
+    constexpr float c1 = 1.45f;
+    constexpr float c3 = c1 + 1.0f;
+    const float x = t - 1.0f;
+    return 1.0f + c3 * x * x * x + c1 * x * x;
+}
+
+void TriggerTabTransition(UiState& ui, int newTab, int oldTab) {
+    if (newTab == oldTab) return;
+    ui.tabSlideDir = (newTab > oldTab) ? 1 : -1;
+    ui.tabAnimTimer = 0.0f;
+}
+
+void RequestAppScreenTransition(GameContext& ctx, AppScreen nextScreen, bool startFresh, bool skipIntro) {
+    ctx.ui.pendingAppScreen = nextScreen;
+    ctx.ui.pendingStartFresh = startFresh;
+    ctx.ui.pendingSkipIntro = skipIntro;
+    ctx.ui.screenFadeDir = 1;
+}
+
+void UpdateAndRenderScreenFade(sf::RenderTarget& target, GameContext& ctx, const AudioBank& audio, float dt) {
+    auto& ui = ctx.ui;
+    if (ui.screenFadeDir == 1) {
+        ui.screenFadeAlpha = std::min(1.0f, ui.screenFadeAlpha + dt * 4.4f);
+        if (ui.screenFadeAlpha >= 1.0f) {
+            if (ui.pendingStartFresh) {
+                StartFreshGameAndIntro(ctx, audio, ui.pendingSkipIntro);
+                ui.pendingStartFresh = false;
+                ui.pendingSkipIntro = false;
+            } else {
+                ctx.appScreen = ui.pendingAppScreen;
+                ctx.ui.modalAnimTimer = 0.0f;
+                ctx.ui.tabAnimTimer = 0.0f;
+            }
+            ui.screenFadeDir = -1;
+        }
+    } else if (ui.screenFadeDir == -1) {
+        ui.screenFadeAlpha = std::max(0.0f, ui.screenFadeAlpha - dt * 4.0f);
+        if (ui.screenFadeAlpha <= 0.0f) {
+            ui.screenFadeDir = 0;
+        }
+    }
+    if (ui.screenFadeAlpha > 0.005f) {
+        const float sw = static_cast<float>(ctx.screenWidth);
+        const float sh = static_cast<float>(ctx.screenHeight);
+        const uint8_t a = static_cast<uint8_t>(std::clamp(EaseOutCubic(ui.screenFadeAlpha) * 255.0f, 0.0f, 255.0f));
+        target.setView(ctx.uiView);
+        DrawFilledRect(target, {{0.0f, 0.0f}, {sw, sh}}, {14, 10, 20, a});
+    }
+}
+
 void DrawNineSlice(sf::RenderTarget& target, const sf::Texture& tex, const sf::FloatRect& dst,
                    float borderL, float borderT, float borderR, float borderB, sf::Color tint) {
     if (!HasTexture(tex) || dst.size.x <= 0.0f || dst.size.y <= 0.0f) return;
@@ -128,6 +186,7 @@ bool DrawHearthButton(sf::RenderTarget& target, GameContext& ctx, const AssetPac
 
     const sf::Texture* tex = &assets.uiBtnNormal;
     sf::Color textCol = TextureStyleSpec::UI_INK;
+    float yBtnOffset = 0.0f;
     float yTextOffset = 0.0f;
 
     if (!enabled) {
@@ -135,13 +194,30 @@ bool DrawHearthButton(sf::RenderTarget& target, GameContext& ctx, const AssetPac
         textCol = {112, 92, 86, 255};
     } else if (down) {
         tex = &assets.uiBtnPressed;
+        yBtnOffset = 1.5f;
         yTextOffset = 1.0f;
-    } else if (hovered || highlighted) {
+    } else if (hovered) {
+        tex = &assets.uiBtnHover;
+        yBtnOffset = -1.5f;
+    } else if (highlighted) {
         tex = &assets.uiBtnHover;
     }
 
+    const sf::FloatRect drawRect{{bounds.position.x, bounds.position.y + yBtnOffset}, bounds.size};
     const sf::Color texTint = highlighted ? sf::Color{255, 240, 200, 255} : sf::Color::White;
-    DrawNineSlice(target, *tex, bounds, 10.0f, 6.0f, 10.0f, 6.0f, texTint);
+    DrawNineSlice(target, *tex, drawRect, 10.0f, 6.0f, 10.0f, 6.0f, texTint);
+
+    // Subtle animated highlight sheen sweep across highlighted CTA buttons
+    if (enabled && highlighted && !down && bounds.size.x >= 48.0f) {
+        const float phase = std::fmod(ctx.ui.uiAnimTime * 0.72f, 1.8f);
+        if (phase < 1.0f) {
+            const float sheenW = std::min(34.0f, bounds.size.x * 0.28f);
+            const float sx = drawRect.position.x + 6.0f + phase * (drawRect.size.x - sheenW - 12.0f);
+            DrawFilledRect(target, {{std::round(sx), drawRect.position.y + 4.0f},
+                                    {sheenW, std::max(4.0f, drawRect.size.y - 8.0f)}},
+                           {255, 252, 232, 34});
+        }
+    }
 
     if (!label.empty()) {
         float fs = std::clamp(bounds.size.y * 0.48f, 12.0f, 18.0f);
@@ -151,8 +227,8 @@ bool DrawHearthButton(sf::RenderTarget& target, GameContext& ctx, const AssetPac
             fs = std::max(10.0f, fs);
             tw = MeasureUiTextW(assets, label, fs);
         }
-        const float tx = bounds.position.x + (bounds.size.x - tw) * 0.5f;
-        const float ty = bounds.position.y + (bounds.size.y - fs) * 0.5f + yTextOffset;
+        const float tx = drawRect.position.x + (drawRect.size.x - tw) * 0.5f;
+        const float ty = drawRect.position.y + (drawRect.size.y - fs) * 0.5f + yTextOffset;
         DrawUiText(target, assets, label, tx, ty, fs, textCol);
     }
 

@@ -66,6 +66,9 @@ void HandleHotkeys(yit::GameContext& ctx, sf::RenderWindow& window,
             // Protect mandatory narrative/choice modals from accidental Escape dismissal
             return;
         } else if (ctx.ui.activeModal != yit::ActiveModal::NONE) {
+            if (ctx.ui.activeModal == yit::ActiveModal::VENDING_MACHINE) {
+                yit::FlushStuckVendingItemSafe(ctx, audio);
+            }
             ctx.ui.activeModal = yit::ActiveModal::NONE;
             audio.PlayModalWhoosh(false);
         } else if (ctx.tech.isPerformingTask) {
@@ -135,6 +138,7 @@ void HandleHotkeys(yit::GameContext& ctx, sf::RenderWindow& window,
         };
         for (int s = 0; s < yit::kMaxInventorySlots; ++s) {
             if (ctx.input.IsKeyPressed(kInvKeys[s])) {
+                ctx.ui.invSlotBounce[static_cast<size_t>(s)] = 1.0f;
                 yit::UseInventorySlot(ctx, s, audio);
                 return;
             }
@@ -1608,10 +1612,10 @@ int main(int argc, char** argv) {
             // 17. 100% Textured Minigame 4: Counter-Hack Firewall Defense vs Zero-Day Vex
             ctx.server.hackerBreachActive = true;
             yit::StartCounterHackMinigame(ctx, audio);
-            ctx.minigame.cyberGrid[2] = {2, 2.4f, 3.3f};
-            ctx.minigame.cyberGrid[5] = {1, 2.5f, 3.0f};
-            ctx.minigame.cyberGrid[7] = {2, 1.9f, 3.3f};
-            ctx.minigame.cyberGrid[9] = {3, 0.4f, 0.42f};
+            ctx.minigame.cyberGrid[2] = {2, 1, 2.4f, 3.3f};
+            ctx.minigame.cyberGrid[5] = {1, 1, 2.5f, 3.0f};
+            ctx.minigame.cyberGrid[7] = {2, 1, 1.9f, 3.3f};
+            ctx.minigame.cyberGrid[9] = {3, 1, 0.4f, 0.42f};
             capture("qa_17_mg_counter_hack.png");
             yit::CancelActiveMinigame(ctx);
             ctx.server.hackerBreachActive = false;
@@ -1917,6 +1921,170 @@ int main(int argc, char** argv) {
             ctx.tech.facing = yit::FacingDir::NORTH;
             for (int f = 0; f < 60; ++f) yit::UpdateCameraAndViewport(ctx, window, FIXED_DT);
             capture("qa_42_datacenter_top_wall_clear.png");
+
+            // 43. v3.1 Upgraded Exterior Crosswalk, Clean Vehicles/Pedestrians & Overheard Comic Speech Bubbles!
+            ctx.world.activeScene = yit::SceneId::EXTERIOR_CITY;
+            ctx.ui.activeModal = yit::ActiveModal::NONE;
+            ctx.tech.pos = {46.0f * 32.0f, 29.5f * 32.0f};
+            ctx.tech.facing = yit::FacingDir::SOUTH;
+            ctx.smoothCamTarget = {46.0f * 32.0f, 31.5f * 32.0f};
+            ctx.world.speechBubbles.clear();
+            yit::SpawnWorldSpeechBubble(ctx.world, yit::SceneId::EXTERIOR_CITY,
+                                        {45.5f * 32.0f, 28.0f * 32.0f}, "BEEP! NICE SHOES, TECH!", 4.0f,
+                                        {254, 243, 199, 255}, yit::TextureStyleSpec::SCHEM_AMBER);
+            yit::SpawnWorldSpeechBubble(ctx.world, yit::SceneId::EXTERIOR_CITY,
+                                        {49.5f * 32.0f, 30.2f * 32.0f}, "My prompt just wrote a sonnet.", 4.0f);
+            for (int f = 0; f < 25; ++f) yit::UpdateCameraAndViewport(ctx, window, FIXED_DT);
+            capture("qa_43_v31_crosswalk_banter.png");
+            ctx.world.speechBubbles.clear();
+
+            // 44. v3.1 Datacenter Bit Perched on Rack + Haunted Printer Jam + Mr. Hale Standup Emote!
+            ctx.world.activeScene = yit::SceneId::INTERIOR_DATACENTER;
+            yit::TriggerBitMischief(ctx, yit::WorldState::BitMischiefMode::LOAFING_ON_RACK, audio);
+            ctx.world.printerJammed = true;
+            ctx.economy.bossStandupPending = true;
+            ctx.tech.pos = {6.0f * 32.0f, 7.2f * 32.0f};
+            ctx.smoothCamTarget = {7.0f * 32.0f, 6.2f * 32.0f};
+            for (int f = 0; f < 25; ++f) yit::UpdateCameraAndViewport(ctx, window, FIXED_DT);
+            capture("qa_44_v31_bit_rack_comedy.png");
+            ctx.world.bitMode = yit::WorldState::BitMischiefMode::LOUNGE;
+            ctx.world.printerJammed = false;
+            ctx.world.speechBubbles.clear();
+
+            // 45. v3.1 Upgraded Counter-Hack Minigame (3 Threat Types + EMP Nuke [Q] + Live Vex Trash-Talk!)
+            yit::StartCounterHackMinigame(ctx, audio);
+            ctx.minigame.cyberWave = 2;
+            ctx.minigame.cyberEmpCharge = 5;
+            ctx.minigame.comboCount = 4;
+            ctx.minigame.comboTimer = 2.5f;
+            ctx.minigame.openAnimTimer = 1.0f;
+            ctx.minigame.cyberGrid[1] = {4, 1, 1.8f, 2.2f}; // Fast Amber Worm
+            ctx.minigame.cyberGrid[6] = {5, 2, 3.1f, 3.6f}; // Armored 2-HP Purple Rootkit
+            capture("qa_45_v31_counterhack_emp.png");
+            yit::CancelActiveMinigame(ctx);
+        }
+
+        // Verify v3.1 Comedy, Traffic Stopping, New NPC Sheets, Toy Props & Essential NPC Mechanics
+        bool v31ComedyWorldToysPass = false;
+        {
+            const bool newSheetsOk = yit::HasTexture(assets.npcDoctorWalk) &&
+                                     yit::HasTexture(assets.npcClerkWalk) &&
+                                     yit::HasTexture(assets.npcBossWalk) &&
+                                     yit::HasTexture(assets.npcMarcusIdle) &&
+                                     yit::HasTexture(assets.npcMarcusWalk);
+
+            // 1. Traffic strictly brakes to 0 px/s for standing player ahead (never runs over!)
+            yit::GameContext trCtx = ctx;
+            trCtx.appScreen = yit::AppScreen::PLAYING;
+            trCtx.world.activeScene = yit::SceneId::EXTERIOR_CITY;
+            trCtx.transition = yit::TransitionState{};
+            trCtx.world.speechBubbles.clear();
+            bool stoppedCleanly = false;
+            if (!trCtx.world.vehicles.empty()) {
+                auto& v = trCtx.world.vehicles[0];
+                v.dir = yit::FacingDir::EAST;
+                v.pos = {36.0f * 32.0f, 32.5f * 32.0f};
+                v.currentSpeed = 90.0f;
+                v.targetSpeed = 120.0f;
+                v.hornCooldown = 0.0f;
+                trCtx.tech.pos = {39.0f * 32.0f, 32.5f * 32.0f}; // Standing directly in lane ahead
+                for (int f = 0; f < 120; ++f) {
+                    trCtx.simTime += static_cast<double>(FIXED_DT);
+                    yit::UpdateTraffic(trCtx, audio, FIXED_DT);
+                }
+                stoppedCleanly = (v.currentSpeed <= 0.5f) &&
+                                 (trCtx.transition.phase == yit::TransitionPhase::NONE) &&
+                                 !trCtx.world.speechBubbles.empty();
+            }
+
+            // 2. Bit Gremlin Mode (Rack loafing + shoo + Keyboard Feline Neural Weight buff)
+            yit::GameContext toyCtx = ctx;
+            yit::ApplyCharacterStartingPerk(toyCtx);
+            toyCtx.world.activeScene = yit::SceneId::INTERIOR_DATACENTER;
+            yit::TriggerBitMischief(toyCtx, yit::WorldState::BitMischiefMode::LOAFING_ON_RACK, audio);
+            const bool bitLoafSet = (toyCtx.world.bitMode == yit::WorldState::BitMischiefMode::LOAFING_ON_RACK);
+            const bool bitShooOk = yit::PetServerCat(toyCtx, audio) &&
+                                   (toyCtx.world.bitMode == yit::WorldState::BitMischiefMode::LOUNGE);
+            yit::TriggerBitMischief(toyCtx, yit::WorldState::BitMischiefMode::TYPING_ON_KEYBOARD, audio);
+            toyCtx.tech.catPetsCount = 0; // Next increment -> odd -> Feline Neural Weight!
+            const bool bitKeyOk = yit::ResolveBitKeyboardMischief(toyCtx, audio) &&
+                                  (toyCtx.server.felineWeightBoostTimer >= 25.0f);
+
+            // 3. Haunted Printer ("PC LOAD LETTER") + Fonzie smack
+            toyCtx.world.printerJammed = true;
+            const double pBeforePrint = toyCtx.economy.personalMoney;
+            const bool printerOk = yit::InteractOfficePrinter(toyCtx, audio) &&
+                                   !toyCtx.world.printerJammed &&
+                                   (toyCtx.economy.personalMoney >= pBeforePrint + 15.0);
+
+            // 4. Stuck Vending Machine coil jam + Shake reward
+            toyCtx.economy.personalMoney = 200.0;
+            toyCtx.ui.vendingPurchaseCount = 1; // Next purchase #2 triggers stuck coil!
+            const bool vStuck = yit::BuyVendingItem(toyCtx, 0, audio) && toyCtx.ui.vendingItemStuck;
+            const bool vShook = yit::ShakeStuckVendingMachine(toyCtx, audio) && !toyCtx.ui.vendingItemStuck;
+
+            // 5. Caffeine Turbo Jitters stack 2+
+            toyCtx.tech.caffeineStacks = 0;
+            yit::RegisterCaffeineIntake(toyCtx, 30.0f, audio);
+            yit::RegisterCaffeineIntake(toyCtx, 30.0f, audio);
+            const bool jitterOk = (toyCtx.tech.caffeineJitterTimer >= 20.0f);
+
+            // 6. All 5 Essential NPC mechanics (Maya, Hale, Dr. Vance, Marcus, Sam)
+            toyCtx.economy.daysSinceHomeVisit = 3;
+            yit::RecordHomeVisitHarmony(toyCtx, audio, true);
+            const bool mayaOk = (toyCtx.economy.daysSinceHomeVisit == 0) && (toyCtx.economy.homeHarmonyTimer >= 170.0f);
+
+            toyCtx.economy.dayNumber = 2;
+            toyCtx.economy.bossStandupPending = true;
+            const bool haleOk = yit::ResolveBossStandup(toyCtx, false, audio) &&
+                                !toyCtx.economy.bossStandupPending &&
+                                (toyCtx.economy.bossRushBillingTimer >= 40.0f);
+
+            toyCtx.tech.chronicStrain = 80.0f;
+            const bool vanceOk = yit::ReceiveDoctorErgoClearance(toyCtx, audio) &&
+                                 (toyCtx.tech.chronicStrain <= 0.1f) &&
+                                 (toyCtx.tech.ergoClearanceTimer >= 170.0f);
+
+            toyCtx.economy.companyMoney = 500.0;
+            toyCtx.server.activeShortage = yit::SupplyShortageKind::HBM_MEMORY;
+            toyCtx.economy.marcusDailyDealUsedToday = false;
+            toyCtx.economy.marcusShortageBypassUsedToday = false;
+            const bool marcusOk = yit::BuyMarcusDailyDeal(toyCtx, audio) &&
+                                  yit::UseMarcusShortageBypass(toyCtx, audio) &&
+                                  (toyCtx.server.activeShortage == yit::SupplyShortageKind::NONE);
+
+            toyCtx.economy.samCouponClaimedToday = false;
+            const bool samOk = yit::ClaimSamTownIntelCoupon(toyCtx, audio) &&
+                               toyCtx.economy.samDiscountActive &&
+                               yit::BuySamChefSpecial(toyCtx, audio) &&
+                               !toyCtx.economy.samDiscountActive;
+
+            // 7. Save/Load v3.1 fields round-trip
+            const std::string tmpV31 = qaDir.empty() ? "smoke_v31_tmp.json" : (qaDir + "/smoke_v31_tmp.json");
+            toyCtx.tech.chronicStrain = 42.5f;
+            toyCtx.economy.daysSinceHomeVisit = 2;
+            toyCtx.economy.bossStandupPending = true;
+            toyCtx.economy.samDiscountActive = true;
+            yit::GameContext loadedV31{};
+            const bool saveV31Ok = yit::SaveGameToDisk(toyCtx, tmpV31) &&
+                                   yit::LoadGameFromDisk(loadedV31, tmpV31) &&
+                                   (std::abs(loadedV31.tech.chronicStrain - 42.5f) < 0.1f) &&
+                                   (loadedV31.economy.daysSinceHomeVisit == 2) &&
+                                   loadedV31.economy.bossStandupPending &&
+                                   loadedV31.economy.samDiscountActive;
+            std::error_code ec31;
+            std::filesystem::remove(tmpV31, ec31);
+
+            v31ComedyWorldToysPass = newSheetsOk && stoppedCleanly && bitLoafSet && bitShooOk && bitKeyOk &&
+                                     printerOk && vStuck && vShook && jitterOk &&
+                                     mayaOk && haleOk && vanceOk && marcusOk && samOk && saveV31Ok;
+            std::printf("SMOKE_V31_COMEDY_TOYS: %s (sheets=%d stop=%d bit=%d/%d/%d print=%d vend=%d/%d jit=%d npcs=%d/%d/%d/%d/%d save=%d)\n",
+                        v31ComedyWorldToysPass ? "PASS" : "FAIL",
+                        newSheetsOk ? 1 : 0, stoppedCleanly ? 1 : 0,
+                        bitLoafSet ? 1 : 0, bitShooOk ? 1 : 0, bitKeyOk ? 1 : 0,
+                        printerOk ? 1 : 0, vStuck ? 1 : 0, vShook ? 1 : 0, jitterOk ? 1 : 0,
+                        mayaOk ? 1 : 0, haleOk ? 1 : 0, vanceOk ? 1 : 0, marcusOk ? 1 : 0, samOk ? 1 : 0,
+                        saveV31Ok ? 1 : 0);
         }
 
         const bool allPass = assets.loaded && assets.auditErrors.empty() &&
@@ -1937,6 +2105,7 @@ int main(int argc, char** argv) {
                              hardcoreChallengePass && techGatesFlowPass &&
                              v29MissionsInvAudioPass &&
                              v30WorkbenchCameraPass &&
+                             v31ComedyWorldToysPass &&
                              roundTripErr < 0.01f;
         audio.Unload();
         assets.UnloadAll();
@@ -1983,6 +2152,7 @@ int main(int argc, char** argv) {
             }
             audio.UpdateDatacenterHum(false, false, 0.0f, frameDt);
             yit::UpdateAndRenderTitleMenu(window, window, ctx, assets, audio, frameDt);
+            yit::UpdateAndRenderScreenFade(window, ctx, audio, frameDt);
             window.display();
             continue;
         }
@@ -1991,6 +2161,7 @@ int main(int argc, char** argv) {
             accum = 0.0f;
             audio.UpdateDatacenterHum(false, false, 0.0f, frameDt);
             yit::UpdateAndRenderCharSelect(window, ctx, assets, audio, frameDt);
+            yit::UpdateAndRenderScreenFade(window, ctx, audio, frameDt);
             window.display();
             continue;
         }
@@ -2006,6 +2177,7 @@ int main(int argc, char** argv) {
             audio.UpdateDatacenterHum(ctx.world.activeScene == yit::SceneId::INTERIOR_DATACENTER,
                                       false, 0.45f, frameDt);
             yit::UpdateAndRenderIntroStory(window, ctx, assets, audio, frameDt);
+            yit::UpdateAndRenderScreenFade(window, ctx, audio, frameDt);
             lastAutosaveDay = ctx.economy.dayNumber;
             window.display();
             continue;
@@ -2057,6 +2229,7 @@ int main(int argc, char** argv) {
 
         yit::RenderWorldScene(window, ctx, assets);
         yit::UpdateAndRenderUI(window, window, ctx, assets, audio, frameDt);
+        yit::UpdateAndRenderScreenFade(window, ctx, audio, frameDt);
         if (!paused) {
             HandleWorldClicks(ctx, audio);
         }

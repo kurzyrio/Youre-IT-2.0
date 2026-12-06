@@ -152,8 +152,13 @@ bool AssetPack::LoadAll(const std::string& assetRoot) {
     ok &= LoadPointTexture(base + "/textures/characters/npc_family_idle.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, npcFamilyIdle, auditErrors);
     ok &= LoadPointTexture(base + "/textures/characters/npc_family_walking.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, npcFamilyWalk, auditErrors);
     ok &= LoadPointTexture(base + "/textures/characters/npc_doctor.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, npcDoctor, auditErrors);
+    ok &= LoadPointTexture(base + "/textures/characters/npc_doctor_walking.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, npcDoctorWalk, auditErrors);
     ok &= LoadPointTexture(base + "/textures/characters/npc_clerk.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, npcClerk, auditErrors);
+    ok &= LoadPointTexture(base + "/textures/characters/npc_clerk_walking.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, npcClerkWalk, auditErrors);
     ok &= LoadPointTexture(base + "/textures/characters/npc_boss.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, npcBoss, auditErrors);
+    ok &= LoadPointTexture(base + "/textures/characters/npc_boss_walking.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, npcBossWalk, auditErrors);
+    ok &= LoadPointTexture(base + "/textures/characters/npc_marcus_idle.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, npcMarcusIdle, auditErrors);
+    ok &= LoadPointTexture(base + "/textures/characters/npc_marcus_walking.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, npcMarcusWalk, auditErrors);
     for (int i = 0; i < 5; ++i) {
         ok &= LoadPointTexture(base + "/textures/characters/npc_ped_" + std::to_string(i) + ".png",
                                TextureStyleSpec::CHARACTER_FRAME_SIZE,
@@ -286,8 +291,13 @@ void AssetPack::UnloadAll() {
     npcFamilyIdle = sf::Texture{};
     npcFamilyWalk = sf::Texture{};
     npcDoctor = sf::Texture{};
+    npcDoctorWalk = sf::Texture{};
     npcClerk = sf::Texture{};
+    npcClerkWalk = sf::Texture{};
     npcBoss = sf::Texture{};
+    npcBossWalk = sf::Texture{};
+    npcMarcusIdle = sf::Texture{};
+    npcMarcusWalk = sf::Texture{};
     for (auto& ped : npcPedestrians) ped = sf::Texture{};
 
     uiTitleLogo = sf::Texture{};

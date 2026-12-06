@@ -123,14 +123,34 @@ void DrawDoorEntity(sf::RenderTarget& target, const DoorEntity& door,
                     const AssetPack& assets, bool highlighted) {
     const sf::FloatRect dst = door.GetBounds();
     if (!(door.scene == SceneId::EXTERIOR_CITY && door.isScenePortal)) {
-        const int col = (door.orientation == DoorOrientation::HORIZONTAL ? 0 : 2) + (door.isOpen ? 1 : 0);
+        const int baseCol = (door.orientation == DoorOrientation::HORIZONTAL ? 0 : 2);
         const int maxRows = std::max(1, static_cast<int>(assets.doorsSheet.getSize().y) / TextureStyleSpec::TILE_SIZE);
         const int row = std::clamp(static_cast<int>(door.style), 0, maxRows - 1);
-        const sf::IntRect src{
-            {col * TextureStyleSpec::TILE_SIZE, row * TextureStyleSpec::TILE_SIZE},
-            {TextureStyleSpec::TILE_SIZE, TextureStyleSpec::TILE_SIZE}
-        };
-        DrawSubSprite(target, assets.doorsSheet, src, dst);
+        const float open01 = std::clamp(door.openAnim01, 0.0f, 1.0f);
+        if (open01 >= 0.88f) {
+            const sf::IntRect srcOpen{{(baseCol + 1) * TextureStyleSpec::TILE_SIZE, row * TextureStyleSpec::TILE_SIZE},
+                                      {TextureStyleSpec::TILE_SIZE, TextureStyleSpec::TILE_SIZE}};
+            DrawSubSprite(target, assets.doorsSheet, srcOpen, dst);
+        } else {
+            // Smoothly slide/glide closed door leaf open along wall axis while revealing open frame behind!
+            if (open01 > 0.04f) {
+                const sf::IntRect srcOpen{{(baseCol + 1) * TextureStyleSpec::TILE_SIZE, row * TextureStyleSpec::TILE_SIZE},
+                                          {TextureStyleSpec::TILE_SIZE, TextureStyleSpec::TILE_SIZE}};
+                DrawSubSprite(target, assets.doorsSheet, srcOpen, dst);
+            }
+            const sf::IntRect srcClosed{{baseCol * TextureStyleSpec::TILE_SIZE, row * TextureStyleSpec::TILE_SIZE},
+                                        {TextureStyleSpec::TILE_SIZE, TextureStyleSpec::TILE_SIZE}};
+            const float slide = EaseOutCubic(open01) * 18.0f;
+            sf::FloatRect slideDst = dst;
+            if (door.orientation == DoorOrientation::HORIZONTAL) {
+                slideDst.position.x += std::round(slide);
+                slideDst.size.x = std::max(8.0f, dst.size.x - slide * 0.65f);
+            } else {
+                slideDst.position.y -= std::round(slide * 0.75f);
+                slideDst.size.y = std::max(8.0f, dst.size.y - slide * 0.55f);
+            }
+            DrawSubSprite(target, assets.doorsSheet, srcClosed, slideDst);
+        }
     }
     if (highlighted) {
         DrawRectOutline(target,
@@ -198,11 +218,25 @@ void DrawPropEntity(sf::RenderTarget& target, const PropEntity& prop,
         return;
     }
 
-    const sf::FloatRect dst{
+    sf::FloatRect dst{
         math::RoundVec(prop.pos),
         {static_cast<float>(TextureStyleSpec::PROP_CELL_SIZE),
          static_cast<float>(TextureStyleSpec::PROP_CELL_SIZE)}
     };
+
+    // v3.1 Haunted NOC Printer rattle + springy squash-and-stretch bounce on interacted props!
+    if (prop.kind == PropKind::OFFICE_PRINTER && ctx.world.printerJammed) {
+        dst.position.x += std::round(std::sin(static_cast<float>(ctx.simTime) * 58.0f) * 1.5f);
+    }
+    if (ctx.world.bounceTimer > 0.0f && !ctx.world.bounceIsNpc && ctx.world.bounceEntityId == prop.id) {
+        const float bWave = std::sin(ctx.world.bounceTimer * 18.0f) * std::min(1.0f, ctx.world.bounceTimer * 3.0f);
+        const float dx = bWave * 3.0f;
+        const float dy = -bWave * 3.5f;
+        dst.position.x -= dx * 0.5f;
+        dst.position.y -= dy;
+        dst.size.x += dx;
+        dst.size.y += dy;
+    }
 
     // 4-frame Animated Park Fountain water jets & concentric basin ripples!
     if (prop.kind == PropKind::PARK_FOUNTAIN && HasTexture(assets.fountainAnim)) {
@@ -269,6 +303,14 @@ void DrawPropEntity(sf::RenderTarget& target, const PropEntity& prop,
             statusCol = TextureStyleSpec::SCHEM_AMBER;
         }
         DrawFilledRect(target, {{dst.position.x + 25.0f, dst.position.y + 22.0f}, {14.0f, 5.0f}}, statusCol);
+        if (ctx.server.breakerTripped && (static_cast<int>(ctx.simTime * 14.0) % 3 == 0)) {
+            const float spX = dst.position.x + 24.0f + static_cast<float>(static_cast<int>(ctx.simTime * 23.0) % 14);
+            DrawFilledRect(target, {{spX, dst.position.y + 18.0f}, {3.0f, 3.0f}}, TextureStyleSpec::SCHEM_TAB_CYAN);
+        }
+    } else if (prop.kind == PropKind::OFFICE_PRINTER && ctx.world.printerJammed) {
+        const sf::Color jamLed = (static_cast<int>(ctx.simTime * 9.0) % 2 == 0)
+                                 ? TextureStyleSpec::SCHEM_RED : TextureStyleSpec::SCHEM_AMBER;
+        DrawFilledRect(target, {{dst.position.x + 24.0f, dst.position.y + 22.0f}, {16.0f, 5.0f}}, jamLed);
     } else if (prop.kind == PropKind::FIBER_PATCH_PANEL && ctx.server.fiberLoose) {
         const sf::Color blink = (static_cast<int>(ctx.simTime * 6.0) % 2 == 0)
                                 ? TextureStyleSpec::SCHEM_RED : TextureStyleSpec::SCHEM_AMBER;
@@ -308,8 +350,11 @@ void DrawVehicleEntity(sf::RenderTarget& target, const VehicleEntity& v,
                        const GameContext& ctx, const AssetPack& assets) {
     const int col = VehicleSheetCol(v.dir);
     const int row = std::clamp(static_cast<int>(v.kind), 0, 5);
+    const float idleBob = (v.currentSpeed < 6.0f)
+        ? std::round(std::sin(static_cast<float>(ctx.simTime) * 24.0f + static_cast<float>(v.id)) * 0.6f)
+        : 0.0f;
     const sf::FloatRect dst{
-        {std::round(v.pos.x - 40.0f), std::round(v.pos.y - 44.0f)},
+        {std::round(v.pos.x - 40.0f), std::round(v.pos.y - 44.0f + idleBob)},
         {static_cast<float>(TextureStyleSpec::VEHICLE_CELL_SIZE),
          static_cast<float>(TextureStyleSpec::VEHICLE_CELL_SIZE)}
     };
@@ -330,6 +375,16 @@ void DrawVehicleEntity(sf::RenderTarget& target, const VehicleEntity& v,
         if (v.dir == FacingDir::WEST)  DrawFilledRect(target, {{dst.position.x + 68.0f, dst.position.y + 34.0f}, {4.0f, 8.0f}},  {255, 60, 60, 210});
         if (v.dir == FacingDir::SOUTH) DrawFilledRect(target, {{dst.position.x + 28.0f, dst.position.y + 18.0f}, {24.0f, 3.0f}}, {255, 60, 60, 200});
         if (v.dir == FacingDir::NORTH) DrawFilledRect(target, {{dst.position.x + 28.0f, dst.position.y + 58.0f}, {24.0f, 3.0f}}, {255, 60, 60, 200});
+    }
+    // v3.1 Animated Amber Turn-Signal Blinkers (4 Hz) before randomized intersection turns!
+    if ((v.turnSignalLeft || v.turnSignalRight) && (static_cast<int>(ctx.simTime * 8.0 + v.id) % 2 == 0)) {
+        const sf::Color blinkCol{255, 196, 36, 245};
+        sf::Vector2f bPos = v.pos;
+        if (v.dir == FacingDir::EAST)       bPos = {dst.position.x + 66.0f, dst.position.y + (v.turnSignalLeft ? 30.0f : 44.0f)};
+        else if (v.dir == FacingDir::WEST)  bPos = {dst.position.x + 10.0f, dst.position.y + (v.turnSignalLeft ? 44.0f : 30.0f)};
+        else if (v.dir == FacingDir::SOUTH) bPos = {dst.position.x + (v.turnSignalLeft ? 48.0f : 26.0f), dst.position.y + 56.0f};
+        else if (v.dir == FacingDir::NORTH) bPos = {dst.position.x + (v.turnSignalLeft ? 26.0f : 48.0f), dst.position.y + 18.0f};
+        DrawFilledRect(target, {{bPos.x, bPos.y}, {5.0f, 4.0f}}, blinkCol);
     }
     if (v.kind == VehicleKind::AMBULANCE || v.kind == VehicleKind::POLICE_CAR) {
         const bool flashRed = (static_cast<int>(ctx.simTime * 10.0 + v.id) % 2) == 0;
@@ -580,7 +635,9 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
     for (int i = 0; i < static_cast<int>(ctx.world.npcs.size()); ++i) {
         const auto& n = ctx.world.npcs[static_cast<size_t>(i)];
         if (n.scene != ctx.world.activeScene) continue;
-        yList.push_back({n.pos.y, 4, YSortableDraw::Kind::NPC, i, 0});
+        const bool bitPerched = (n.role == NpcRole::SERVER_CAT &&
+                                 ctx.world.bitMode != WorldState::BitMischiefMode::LOUNGE);
+        yList.push_back({n.pos.y + (bitPerched ? 28.0f : 0.0f), 4, YSortableDraw::Kind::NPC, i, 0});
     }
 
     if (ctx.appScreen != AppScreen::TITLE_MENU) {
@@ -671,25 +728,57 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
             }
             case YSortableDraw::Kind::NPC: {
                 const auto& npc = ctx.world.npcs[static_cast<size_t>(item.indexA)];
-                if (npc.role == NpcRole::SERVER_CAT && HasTexture(assets.npcCat)) {
-                    sf::CircleShape catSh(7.5f, 16);
-                    catSh.setOrigin({7.5f, 7.5f});
-                    catSh.setScale({1.0f, 0.48f});
-                    catSh.setPosition(math::RoundVec(npc.pos));
-                    catSh.setFillColor({22, 18, 28, 110});
-                    target.draw(catSh);
+                const bool bounceNow = (ctx.world.bounceTimer > 0.0f && ctx.world.bounceIsNpc && ctx.world.bounceEntityId == npc.id);
+                const float bounceY = bounceNow ? (-std::abs(std::sin(ctx.world.bounceTimer * 18.0f)) * 5.0f) : 0.0f;
 
-                    const int catRow = (ctx.world.catHappyTimer > 0.0f) ? 1 : 0;
+                if (npc.role == NpcRole::SERVER_CAT && HasTexture(assets.npcCat)) {
+                    const bool perched = (ctx.world.bitMode != WorldState::BitMischiefMode::LOUNGE);
+                    const float perchLift = perched ? -18.0f : 0.0f;
+                    if (!perched) {
+                        sf::CircleShape catSh(7.5f, 16);
+                        catSh.setOrigin({7.5f, 7.5f});
+                        catSh.setScale({1.0f, 0.48f});
+                        catSh.setPosition(math::RoundVec(npc.pos));
+                        catSh.setFillColor({22, 18, 28, 110});
+                        target.draw(catSh);
+                    }
+
+                    const int catRow = (ctx.world.catHappyTimer > 0.0f || perched) ? 1 : 0;
                     const int catCol = npc.animFrame % 4;
-                    const sf::FloatRect catDst{{std::round(npc.pos.x - 18.0f), std::round(npc.pos.y - 31.0f)},
+                    const sf::FloatRect catDst{{std::round(npc.pos.x - 18.0f), std::round(npc.pos.y - 31.0f + perchLift + bounceY)},
                                                {36.0f, 36.0f}};
                     DrawSubSprite(target, assets.npcCat, {{catCol * 48, catRow * 48}, {48, 48}}, catDst);
                 } else {
                     const sf::Texture* tex = &assets.npcDoctor;
-                    if (npc.role == NpcRole::CLERK) tex = &assets.npcClerk;
-                    else if (npc.role == NpcRole::FAMILY_PARTNER) tex = &assets.npcFamilyIdle;
-                    else if (npc.role == NpcRole::BOSS) tex = &assets.npcBoss;
-                    DrawCharacterFrame(target, *tex, npc.pos, npc.facing, npc.animFrame, sf::Color::White, true);
+                    if (npc.role == NpcRole::DOCTOR) {
+                        tex = (npc.isMoving && HasTexture(assets.npcDoctorWalk)) ? &assets.npcDoctorWalk : &assets.npcDoctor;
+                    } else if (npc.role == NpcRole::CLERK) {
+                        tex = (npc.isMoving && HasTexture(assets.npcClerkWalk)) ? &assets.npcClerkWalk : &assets.npcClerk;
+                    } else if (npc.role == NpcRole::FAMILY_PARTNER) {
+                        tex = (npc.isMoving && HasTexture(assets.npcFamilyWalk)) ? &assets.npcFamilyWalk : &assets.npcFamilyIdle;
+                    } else if (npc.role == NpcRole::BOSS) {
+                        tex = (npc.isMoving && HasTexture(assets.npcBossWalk)) ? &assets.npcBossWalk : &assets.npcBoss;
+                    } else if (npc.role == NpcRole::HARDWARE_SUPPLIER) {
+                        if (npc.isMoving && HasTexture(assets.npcMarcusWalk)) tex = &assets.npcMarcusWalk;
+                        else if (HasTexture(assets.npcMarcusIdle)) tex = &assets.npcMarcusIdle;
+                        else tex = &assets.npcClerk;
+                    }
+                    DrawCharacterFrame(target, *tex, {npc.pos.x, npc.pos.y + bounceY}, npc.facing, npc.animFrame, sf::Color::White, true);
+                }
+
+                // Floating NPC status / routine emote bubble icon (Heart / Sparkle / Urgent '!' badge)
+                if (npc.emoteTimer > 0.0f && npc.emoteKind > 0) {
+                    const float bob = std::sin(static_cast<float>(ctx.simTime) * 6.5f) * 2.0f;
+                    if (npc.emoteKind == 3) {
+                        const sf::FloatRect eb{{std::round(npc.pos.x - 7.0f), std::round(npc.pos.y - 54.0f + bob)}, {14.0f, 14.0f}};
+                        DrawFilledRect(target, eb, TextureStyleSpec::SCHEM_AMBER);
+                        DrawRectOutline(target, eb, 1.0f, TextureStyleSpec::OUTLINE_PLUM);
+                        DrawUiText(target, assets, "!", eb.position.x + 5.0f, eb.position.y + 1.0f, 11.0f, TextureStyleSpec::UI_INK);
+                    } else if (HasTexture(assets.worldFxSprites)) {
+                        const int fxCol = (npc.emoteKind == 1) ? 0 : 1;
+                        DrawSubSprite(target, assets.worldFxSprites, {{fxCol * 32, 0}, {32, 32}},
+                                      {{std::round(npc.pos.x - 8.0f), std::round(npc.pos.y - 55.0f + bob)}, {16.0f, 16.0f}});
+                    }
                 }
                 if (nearest.valid && nearest.isNpc && nearest.entityId == npc.id) {
                     sf::CircleShape ring(13.0f, 24);
@@ -715,11 +804,20 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
                     tint = (static_cast<int>(ctx.tech.hitFlashTimer * 18.0f) % 2 == 0)
                            ? sf::Color{255, 100, 100, 255} : sf::Color::White;
                 }
-                DrawCharacterFrame(target, sheet, ctx.tech.pos, ctx.tech.facing, ctx.tech.walkAnimFrame, tint, true);
+                // Expressive walk stride hop, caffeine Turbo Jitters 1px X-vibration, & tinkering bob!
+                const float jitterX = (ctx.tech.caffeineJitterTimer > 0.0f)
+                                    ? std::round(std::sin(static_cast<float>(ctx.simTime) * 65.0f) * 1.1f)
+                                    : 0.0f;
+                const float strideHop = ctx.tech.isMoving
+                                      ? ((ctx.tech.walkAnimFrame % 2 == 1) ? (ctx.tech.isSprinting ? -2.0f : -1.0f) : 0.0f)
+                                      : (ctx.tech.isPerformingTask ? std::sin(static_cast<float>(ctx.simTime) * 16.0f) * 1.2f : 0.0f);
+                DrawCharacterFrame(target, sheet, {ctx.tech.pos.x + jitterX, ctx.tech.pos.y + strideHop},
+                                   ctx.tech.facing, ctx.tech.walkAnimFrame, tint, true);
 
                 if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE) {
-                    const sf::FloatRect crateDst{{std::round(ctx.tech.pos.x - 10.0f),
-                                                  std::round(ctx.tech.pos.y - 58.0f)},
+                    const float crateBob = ctx.tech.isMoving ? (strideHop * 1.15f) : std::sin(static_cast<float>(ctx.simTime) * 3.0f) * 0.8f;
+                    const sf::FloatRect crateDst{{std::round(ctx.tech.pos.x - 10.0f + jitterX),
+                                                  std::round(ctx.tech.pos.y - 58.0f + crateBob)},
                                                  {20.0f, 18.0f}};
                     if (HasTexture(assets.props[26])) {
                         DrawSubSprite(target, assets.props[26], {{18, 30}, {28, 26}}, crateDst);
@@ -890,6 +988,33 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
         const float py = std::round(pop.pos.y);
         DrawUiText(target, assets, pop.text, px + 1.0f, py + 1.0f, 12.0f, {16, 12, 20, a});
         DrawUiText(target, assets, pop.text, px, py, 12.0f, {pop.color.r, pop.color.g, pop.color.b, a});
+    }
+
+    // v3.1 Comic World Speech Bubbles (Pedestrian banter, car road-rage, Bit, Printer, Caffeine Jitters!)
+    for (const auto& b : ctx.world.speechBubbles) {
+        if (b.scene != ctx.world.activeScene || b.text.empty()) continue;
+        const float elapsed = b.maxLife - b.life;
+        const float popIn = EaseOutBack(std::clamp(elapsed * 5.2f, 0.0f, 1.0f));
+        const float fadeOut = std::clamp(b.life * 2.4f, 0.0f, 1.0f);
+        const uint8_t alpha = static_cast<uint8_t>(std::clamp(fadeOut * 255.0f, 0.0f, 255.0f));
+        const float fs = 10.5f;
+        const float tw = MeasureUiTextW(assets, b.text, fs);
+        const float bw = std::max(32.0f, tw + 12.0f);
+        const float bh = 18.0f;
+        const float lift = (1.0f - popIn) * 6.0f;
+        const float bx = std::round(b.pos.x - bw * 0.5f);
+        const float by = std::round(b.pos.y - bh - 4.0f + lift);
+        const sf::FloatRect box{{bx, by}, {bw, bh}};
+
+        DrawFilledRect(target, {{bx + 1.0f, by + 1.5f}, {bw, bh}}, {20, 14, 24, static_cast<uint8_t>(alpha * 0.35f)});
+        DrawFilledRect(target, box, {b.bgColor.r, b.bgColor.g, b.bgColor.b, alpha});
+        DrawRectOutline(target, box, 1.0f, {b.borderColor.r, b.borderColor.g, b.borderColor.b, alpha});
+        // Crisp tiny downward pixel tail
+        const float tx = std::round(b.pos.x);
+        DrawFilledRect(target, {{tx - 2.0f, by + bh - 1.0f}, {4.0f, 3.0f}}, {b.bgColor.r, b.bgColor.g, b.bgColor.b, alpha});
+        DrawFilledRect(target, {{tx - 1.0f, by + bh + 2.0f}, {2.0f, 2.0f}}, {b.borderColor.r, b.borderColor.g, b.borderColor.b, alpha});
+        DrawUiText(target, assets, b.text, bx + (bw - tw) * 0.5f, by + 3.0f, fs,
+                   {b.textColor.r, b.textColor.g, b.textColor.b, alpha});
     }
 }
 

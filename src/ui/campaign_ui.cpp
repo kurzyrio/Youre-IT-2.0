@@ -102,15 +102,19 @@ sf::FloatRect BeginCampaignHearthModal(sf::RenderTarget& target, GameContext& ct
                                        const std::string& title, float maxW, float maxH, bool showClose) {
     const float sw = static_cast<float>(ctx.screenWidth);
     const float sh = static_cast<float>(ctx.screenHeight);
-    DrawFilledRect(target, {{0.0f, 0.0f}, {sw, sh}}, {12, 9, 18, 190});
+    const float tPop = EaseOutBack(ctx.ui.modalAnimTimer);
+    const uint8_t dimA = static_cast<uint8_t>(std::clamp(190.0f * EaseOutCubic(ctx.ui.modalAnimTimer), 0.0f, 190.0f));
+    DrawFilledRect(target, {{0.0f, 0.0f}, {sw, sh}}, {12, 9, 18, dimA});
 
     const float w = std::min(sw - 36.0f, maxW);
     const float h = std::min(sh - 36.0f, maxH);
-    const sf::FloatRect box{{std::round((sw - w) * 0.5f), std::round((sh - h) * 0.5f)}, {w, h}};
+    const float popOffY = (1.0f - tPop) * 26.0f;
+    const sf::FloatRect box{{std::round((sw - w) * 0.5f), std::round((sh - h) * 0.5f + popOffY)}, {w, h}};
     DrawNineSlice(target, assets.uiPanelFrame, box, 12.0f, 12.0f, 12.0f, 12.0f);
 
+    const float plateDrop = (1.0f - EaseOutCubic(std::clamp((ctx.ui.modalAnimTimer - 0.1f) * 1.4f, 0.0f, 1.0f))) * 8.0f;
     const float titleW = std::max(260.0f, MeasureUiTextW(assets, title, 17.5f) + 38.0f);
-    const sf::FloatRect plate{{box.position.x + 18.0f, box.position.y - 12.0f}, {titleW, 30.0f}};
+    const sf::FloatRect plate{{box.position.x + 18.0f, box.position.y - 12.0f - plateDrop}, {titleW, 30.0f}};
     DrawNineSlice(target, assets.uiNameplate, plate, 6.0f, 4.0f, 6.0f, 4.0f);
     DrawUiText(target, assets, title, plate.position.x + 14.0f, plate.position.y + 6.0f, 17.0f, sf::Color::White);
 
@@ -118,7 +122,7 @@ sf::FloatRect BeginCampaignHearthModal(sf::RenderTarget& target, GameContext& ct
         const sf::FloatRect closeBtn{{box.position.x + box.size.x - 88.0f, box.position.y + 12.0f}, {72.0f, 28.0f}};
         if (DrawHearthButton(target, ctx, assets, closeBtn, "Close", true, false)) {
             ctx.ui.activeModal = ActiveModal::NONE;
-            audio.PlayClick();
+            audio.PlayModalWhoosh(false);
         }
     }
     return box;
@@ -334,6 +338,7 @@ void RenderChapterRoadmapModal(sf::RenderTarget& target, GameContext& ctx, const
     for (int t = 0; t < 3; ++t) {
         const sf::FloatRect tb{{box.position.x + pad + static_cast<float>(t) * 238.0f, tabY}, {228.0f, 32.0f}};
         if (DrawTab(target, ctx, assets, tb, tabs[t], ctx.ui.roadmapTab == t)) {
+            TriggerTabTransition(ctx.ui, t, ctx.ui.roadmapTab);
             ctx.ui.roadmapTab = t;
             audio.PlayClick();
         }
@@ -343,6 +348,8 @@ void RenderChapterRoadmapModal(sf::RenderTarget& target, GameContext& ctx, const
     DrawUiText(target, assets, "REP:", box.position.x + box.size.x - 178.0f, tabY + 8.0f, 13.5f, TextureStyleSpec::UI_MAHOGANY);
     DrawStarRow(target, assets, box.position.x + box.size.x - 134.0f, tabY + 6.0f, ctx.campaign.reputationStars, 5, 19.0f);
 
+    const float tabSlideX = (1.0f - EaseOutCubic(ctx.ui.tabAnimTimer)) * 22.0f * static_cast<float>(ctx.ui.tabSlideDir);
+    const float bodyX = box.position.x + pad + tabSlideX;
     const float bodyY = tabY + 42.0f;
     const float bodyW = box.size.x - pad * 2.0f;
 
@@ -350,7 +357,7 @@ void RenderChapterRoadmapModal(sf::RenderTarget& target, GameContext& ctx, const
         // 5-Chapter Progression Stepper Bar
         const float stepW = (bodyW - 40.0f) / 5.0f;
         for (int c = 1; c <= 5; ++c) {
-            const sf::FloatRect sr{{box.position.x + pad + static_cast<float>(c - 1) * (stepW + 10.0f), bodyY}, {stepW, 50.0f}};
+            const sf::FloatRect sr{{bodyX + static_cast<float>(c - 1) * (stepW + 10.0f), bodyY}, {stepW, 50.0f}};
             const bool done = (ctx.campaign.chapter > c);
             const bool cur = (ctx.campaign.chapter == c);
             DrawFilledRect(target, sr, done ? sf::Color{24, 68, 44, 240} : (cur ? sf::Color{22, 42, 58, 245} : sf::Color{34, 28, 36, 210}));
@@ -365,7 +372,7 @@ void RenderChapterRoadmapModal(sf::RenderTarget& target, GameContext& ctx, const
 
         // Current Chapter Goals + Climax Launch Card
         const ChapterStatusView ch = EvaluateChapterStatus(ctx);
-        const sf::FloatRect chCard{{box.position.x + pad, bodyY + 62.0f}, {bodyW, 224.0f}};
+        const sf::FloatRect chCard{{bodyX, bodyY + 62.0f}, {bodyW, 224.0f}};
         DrawNineSlice(target, assets.uiSlotNormal, chCard, 6.0f, 6.0f, 6.0f, 6.0f);
         DrawUiText(target, assets, ch.title, chCard.position.x + 16.0f, chCard.position.y + 12.0f,
                    18.0f, TextureStyleSpec::SCHEM_AMBER);
@@ -409,7 +416,7 @@ void RenderChapterRoadmapModal(sf::RenderTarget& target, GameContext& ctx, const
         }
 
         // Bottom Card: Family Dream Home Progression (Tier 1 -> 4 Mortgage-Free!)
-        const sf::FloatRect homeCard{{box.position.x + pad, chCard.position.y + chCard.size.y + 14.0f}, {bodyW, 174.0f}};
+        const sf::FloatRect homeCard{{bodyX, chCard.position.y + chCard.size.y + 14.0f}, {bodyW, 174.0f}};
         DrawNineSlice(target, assets.uiDialogue, homeCard, 12.0f, 12.0f, 12.0f, 12.0f);
         DrawPortraitBust(target, assets, 11, ctx.profile.characterId, 1,
                          {{homeCard.position.x + 16.0f, homeCard.position.y + 18.0f}, {82.0f, 82.0f}}, true);
@@ -441,7 +448,7 @@ void RenderChapterRoadmapModal(sf::RenderTarget& target, GameContext& ctx, const
         DrawUiText(target, assets,
                    fmt::format("Active Build Synergies ({} / 4 Slots) - Draft 1 of 3 Mods after every Chapter Climax!",
                                ctx.campaign.equippedModCount),
-                   box.position.x + pad, bodyY + 2.0f, 14.5f, TextureStyleSpec::UI_INK);
+                   bodyX, bodyY + 2.0f, 14.5f, TextureStyleSpec::UI_INK);
 
         if (CanOpenModDraft(ctx)) {
             if (DrawHearthButton(target, ctx, assets,
@@ -459,7 +466,7 @@ void RenderChapterRoadmapModal(sf::RenderTarget& target, GameContext& ctx, const
             const int r = i / 2;
             const int c = i % 2;
             const sf::FloatRect cr{
-                {box.position.x + pad + static_cast<float>(c) * (cw + 18.0f),
+                {bodyX + static_cast<float>(c) * (cw + 18.0f),
                  bodyY + 42.0f + static_cast<float>(r) * (ch + 16.0f)},
                 {cw, ch}
             };
@@ -495,7 +502,7 @@ void RenderChapterRoadmapModal(sf::RenderTarget& target, GameContext& ctx, const
         for (int i = 0; i < static_cast<int>(NpcBondId::COUNT); ++i) {
             const auto& def = defs[static_cast<size_t>(i)];
             const auto& st = ctx.campaign.bonds[static_cast<size_t>(i)];
-            const sf::FloatRect row{{box.position.x + pad, y}, {bodyW, 88.0f}};
+            const sf::FloatRect row{{bodyX, y}, {bodyW, 88.0f}};
             DrawNineSlice(target, assets.uiSlotNormal, row, 6.0f, 6.0f, 6.0f, 6.0f);
 
             const sf::FloatRect av{{row.position.x + 12.0f, row.position.y + 11.0f}, {66.0f, 66.0f}};
@@ -533,11 +540,13 @@ void RenderModDraftModal(sf::RenderTarget& target, GameContext& ctx, const Asset
                          const AudioBank& audio) {
     const float sw = static_cast<float>(ctx.screenWidth);
     const float sh = static_cast<float>(ctx.screenHeight);
-    DrawFilledRect(target, {{0.0f, 0.0f}, {sw, sh}}, {6, 10, 16, 224});
+    const float tPop = EaseOutBack(ctx.ui.modalAnimTimer);
+    const uint8_t dimA = static_cast<uint8_t>(std::clamp(224.0f * EaseOutCubic(ctx.ui.modalAnimTimer), 0.0f, 224.0f));
+    DrawFilledRect(target, {{0.0f, 0.0f}, {sw, sh}}, {6, 10, 16, dimA});
 
     const float pw = std::min(sw - 40.0f, 960.0f);
     const float ph = std::min(sh - 40.0f, 520.0f);
-    const sf::FloatRect panel{{std::round((sw - pw) * 0.5f), std::round((sh - ph) * 0.5f)}, {pw, ph}};
+    const sf::FloatRect panel{{std::round((sw - pw) * 0.5f), std::round((sh - ph) * 0.5f + (1.0f - tPop) * 26.0f)}, {pw, ph}};
     DrawFilledRect(target, panel, TextureStyleSpec::SCHEM_BG);
     DrawRectOutline(target, panel, 2.5f, TextureStyleSpec::SCHEM_TAB_CYAN);
 

@@ -45,6 +45,108 @@ bool SameAxis(FacingDir a, FacingDir b) {
     return aHoriz == bHoriz;
 }
 
+uint32_t NextTrafficRand(uint32_t& seed) {
+    seed = seed * 1664525u + 1013904223u;
+    return seed;
+}
+
+FacingDir TurnRightDir(FacingDir d) {
+    switch (d) {
+        case FacingDir::EAST:  return FacingDir::SOUTH;
+        case FacingDir::SOUTH: return FacingDir::WEST;
+        case FacingDir::WEST:  return FacingDir::NORTH;
+        case FacingDir::NORTH: return FacingDir::EAST;
+    }
+    return FacingDir::SOUTH;
+}
+
+FacingDir TurnLeftDir(FacingDir d) {
+    switch (d) {
+        case FacingDir::EAST:  return FacingDir::NORTH;
+        case FacingDir::NORTH: return FacingDir::WEST;
+        case FacingDir::WEST:  return FacingDir::SOUTH;
+        case FacingDir::SOUTH: return FacingDir::EAST;
+    }
+    return FacingDir::NORTH;
+}
+
+const char* PickDriverShout(VehicleKind kind, uint32_t roll) {
+    switch (kind) {
+        case VehicleKind::TAXI: {
+            static constexpr const char* kLines[3] = {
+                "EY! CROSSWALK, NERD!", "I'M LATE FOR STANDUP!", "METER'S RUNNING, PAL!"
+            };
+            return kLines[roll % 3];
+        }
+        case VehicleKind::CITY_BUS: {
+            static constexpr const char* kLines[3] = {
+                "MIND THE 40-TON BUS!", "NEXT STOP: URGENT CARE!", "WE GOT A SCHEDULE HERE!"
+            };
+            return kLines[roll % 3];
+        }
+        case VehicleKind::DELIVERY_VAN: {
+            static constexpr const char* kLines[3] = {
+                "MY GPU CARGO!! WATCH IT!", "FRAGILE SILICON ON BOARD!", "MOVE IT, TECHIE!"
+            };
+            return kLines[roll % 3];
+        }
+        case VehicleKind::POLICE_CAR:
+        case VehicleKind::AMBULANCE: {
+            static constexpr const char* kLines[2] = {
+                "CLEAR THE LANE, CITIZEN!", "SAVE THE JAYWALKING FOR LATER!"
+            };
+            return kLines[roll % 2];
+        }
+        default: {
+            static constexpr const char* kLines[3] = {
+                "LOOK UP FROM YOUR TERMINAL!", "SIDEWALKS ARE FREE, BUDDY!", "MY INSURANCE HATES IT GUYS!"
+            };
+            return kLines[roll % 3];
+        }
+    }
+}
+
+std::string PickContextualPedBanter(const GameContext& ctx, const PedestrianEntity& ped) {
+    const uint32_t h = static_cast<uint32_t>(ped.id * 19 + static_cast<int>(ctx.simTime * 3.0));
+    if (ctx.tech.caffeineJitterTimer > 0.0f) {
+        static constexpr const char* kJit[4] = {
+            "Sir, your eyes are vibrating...",
+            "Bro is running on 5G and espresso!",
+            "Slow down, you're dropping frames!",
+            "That's too much coffee for one zip code."
+        };
+        return kJit[h % 4];
+    }
+    if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE) {
+        static constexpr const char* kCrate[4] = {
+            "Careful, that GPU costs more than my car!",
+            "Lift with your knees, chief tech!",
+            "Is that an AI blade? Can it do my taxes?",
+            "Don't drop that crate on the sidewalk!"
+        };
+        return kCrate[h % 4];
+    }
+    if (ctx.server.breakerTripped || ctx.server.currentTempC >= 79.0f) {
+        static constexpr const char* kHot[4] = {
+            "Why does Maplewood smell like hot silicon?",
+            "Did the AI just dim the streetlights?!",
+            "My smart toaster just joined a botnet...",
+            "Is the datacenter grilling burgers again?"
+        };
+        return kHot[h % 4];
+    }
+    if (ctx.world.weather == WorldState::WeatherKind::RAIN ||
+        ctx.world.weather == WorldState::WeatherKind::GRID_STORM) {
+        static constexpr const char* kRain[3] = {
+            "Cloud computing! Literally!",
+            "WiFi feels extra damp today.",
+            "My umbrella has better uptime than my router."
+        };
+        return kRain[h % 3];
+    }
+    return ped.flavorLine;
+}
+
 const std::array<std::array<sf::Vector2f, 4>, 8> kPedLoops = {{
     // Loop 0: NW Tech & Hardware Campus Perimeter
     {{ {9.0f, 8.6f}, {42.5f, 8.6f}, {42.5f, 28.5f}, {9.0f, 28.5f} }},
@@ -54,8 +156,8 @@ const std::array<std::array<sf::Vector2f, 4>, 8> kPedLoops = {{
     {{ {49.0f, 35.5f}, {86.8f, 35.5f}, {86.8f, 56.5f}, {49.0f, 56.5f} }},
     // Loop 3: SW ByteMart, Cafe & Transit Perimeter
     {{ {9.0f, 35.5f}, {42.5f, 35.5f}, {42.5f, 56.5f}, {9.0f, 56.5f} }},
-    // Loop 4: Central Avenue Crosswalk Plaza
-    {{ {42.5f, 28.5f}, {49.0f, 28.5f}, {49.0f, 35.5f}, {42.5f, 35.5f} }},
+    // Loop 4: Central Avenue Crosswalk Plaza (aligned dead-center across all 4 zebra crosswalks!)
+    {{ {42.8f, 29.4f}, {48.6f, 29.4f}, {48.6f, 34.4f}, {42.8f, 34.4f} }},
     // Loop 5: SE Grand Fountain & Koi Pond Promenade
     {{ {50.8f, 45.6f}, {64.2f, 45.6f}, {64.2f, 55.6f}, {50.8f, 55.6f} }},
     // Loop 6: SW Cafe Patio & Market Stroll
@@ -111,15 +213,40 @@ int FindCrosswalkNearBox(const WorldState& w, const sf::FloatRect& box) {
     return -1;
 }
 
-void UpdatePedestrians(WorldState& world, const AudioBank& /*audio*/, float dt) {
+void UpdatePedestrians(GameContext& ctx, const AudioBank& /*audio*/, float dt) {
+    WorldState& world = ctx.world;
     const float T = static_cast<float>(TextureStyleSpec::TILE_SIZE);
     const bool raining = (world.weather == WorldState::WeatherKind::RAIN ||
                           world.weather == WorldState::WeatherKind::GRID_STORM);
+    const bool playerOut = (ctx.appScreen == AppScreen::PLAYING &&
+                            world.activeScene == SceneId::EXTERIOR_CITY &&
+                            ctx.ui.activeModal == ActiveModal::NONE);
+
+    if (world.pedBanterCooldown > 0.0f) {
+        world.pedBanterCooldown = std::max(0.0f, world.pedBanterCooldown - dt);
+    }
 
     for (auto& ped : world.pedestrians) {
+        if (ped.banterCooldown > 0.0f) {
+            ped.banterCooldown = std::max(0.0f, ped.banterCooldown - dt);
+        }
         if (ped.emoteTimer > 0.0f) {
             ped.emoteTimer = std::max(0.0f, ped.emoteTimer - dt);
             if (ped.emoteTimer <= 0.0f) ped.emoteKind = 0;
+        }
+
+        // Context-reactive overheard neighborhood IT banter bubble when passing near player!
+        if (playerOut && world.pedBanterCooldown <= 0.0f && ped.banterCooldown <= 0.0f &&
+            math::Distance(ctx.tech.pos, ped.pos) < 118.0f) {
+            const std::string line = PickContextualPedBanter(ctx, ped);
+            if (!line.empty()) {
+                SpawnWorldSpeechBubble(world, SceneId::EXTERIOR_CITY,
+                                       {ped.pos.x, ped.pos.y - 46.0f}, line, 3.3f);
+                ped.emoteKind = 2;
+                ped.emoteTimer = 1.6f;
+                ped.banterCooldown = 26.0f;
+                world.pedBanterCooldown = 6.8f;
+            }
         }
         if (ped.pauseTimer > 0.0f) {
             ped.pauseTimer = std::max(0.0f, ped.pauseTimer - dt);
@@ -321,10 +448,12 @@ void InitTraffic(WorldState& world) {
         v.id = nextId++;
         v.kind = kind;
         v.dir = dir;
+        v.plannedTurnDir = dir;
         v.pos = {tileX * TextureStyleSpec::TILE_SIZE, tileY * TextureStyleSpec::TILE_SIZE};
         v.targetSpeed = speed;
         v.currentSpeed = speed;
         v.vel = DirUnit(dir) * speed;
+        v.rngSeed = static_cast<uint32_t>(v.id * 2654435761u ^ 0xA5A51337u);
         world.vehicles.push_back(v);
     };
 
@@ -378,6 +507,20 @@ void InitTraffic(WorldState& world) {
         {7, 0, 0.35f, 2, 44.0f},
         {7, 2, 0.60f, 1, 46.0f}
     };
+    static constexpr const char* kPedGossip[12] = {
+        "I told my AI to file taxes, now I own a boat.",
+        "Have you tried turning Maplewood off and on?",
+        "Waiting for my chatbot prompt since Tuesday...",
+        "Pivoting my sourdough bakery to blockchain!",
+        "That datacenter cat runs this whole company.",
+        "ByteBite ramen fixes 99% of production bugs.",
+        "My smart fridge locked me out of oat milk!",
+        "Is '404' a good credit score?",
+        "Free WiFi at the fountain is elite today!",
+        "My nephew says we can download more RAM.",
+        "Finally got 60 FPS on my morning jog!",
+        "Never deploy on Friday... or Monday..."
+    };
     const float T = static_cast<float>(TextureStyleSpec::TILE_SIZE);
     int pedId = 1;
     for (const auto& s : seeds) {
@@ -388,6 +531,8 @@ void InitTraffic(WorldState& world) {
         ped.variant = s.variant;
         ped.walkSpeed = s.speed;
         ped.umbrellaVariant = ped.id % 3;
+        ped.banterCooldown = static_cast<float>(ped.id % 5) * 1.4f;
+        ped.flavorLine = kPedGossip[static_cast<size_t>(ped.id % 12)];
         const sf::Vector2f p0 = kPedLoops[static_cast<size_t>(s.loop)][static_cast<size_t>(s.wp)];
         const sf::Vector2f p1 = kPedLoops[static_cast<size_t>(s.loop)][static_cast<size_t>(ped.wpIdx)];
         ped.pos = math::Lerp(p0, p1, s.frac) * T;
@@ -443,15 +588,24 @@ void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
     const int vRoads[] = {4, 44, 88};
     const int totalCrosswalks = GetCrosswalkCount(ctx.world);
 
-    auto checkCrosswalkNeedsYield = [&](int cwIdx) -> bool {
+    auto checkCrosswalkNeedsYield = [&](int cwIdx, bool& outPlayerOnCw) -> bool {
+        outPlayerOnCw = false;
         const sf::FloatRect cw = GetCrosswalkRect(ctx.world, cwIdx);
         if (cw.size.x <= 0.0f || cw.size.y <= 0.0f) return false;
-        const sf::FloatRect cwDetect{{cw.position.x - 12.0f, cw.position.y - 12.0f},
-                                     {cw.size.x + 24.0f, cw.size.y + 24.0f}};
-        if (playerOutdoors && math::RectIntersects(playerFoot, cwDetect)) return true;
+        const sf::FloatRect cwDetect{{cw.position.x - 14.0f, cw.position.y - 14.0f},
+                                     {cw.size.x + 28.0f, cw.size.y + 28.0f}};
+        if (playerOutdoors && math::RectIntersects(playerFoot, cwDetect)) {
+            outPlayerOnCw = true;
+            return true;
+        }
         for (const auto& ped : ctx.world.pedestrians) {
             if ((ped.isCrossing && ped.activeCrosswalkIdx == cwIdx) ||
                 math::RectIntersects(ped.GetFootCollider(), cwDetect)) {
+                return true;
+            }
+        }
+        for (const auto& npc : ctx.world.npcs) {
+            if (npc.scene == SceneId::EXTERIOR_CITY && math::RectIntersects(npc.GetFootCollider(), cwDetect)) {
                 return true;
             }
         }
@@ -462,13 +616,16 @@ void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
         VehicleEntity& v = ctx.world.vehicles[i];
         v.sirenTimer += dt;
         v.yieldCooldown = std::max(0.0f, v.yieldCooldown - dt);
+        v.hornCooldown = std::max(0.0f, v.hornCooldown - dt);
         v.braking = false;
         v.yieldingCrosswalk = false;
 
         const sf::FloatRect myBox = v.GetCollider();
         const sf::FloatRect lookAhead = MakeAheadSensor(v, 76.0f);
+        const sf::FloatRect bumperAhead = MakeAheadSensor(v, 68.0f);
         const sf::FloatRect closeLead = MakeAheadSensor(v, 58.0f);
         bool mustStop = false;
+        bool playerBlocking = false;
 
         // 1. Strict minGap following behind vehicles in the same lane
         for (size_t j = 0; j < ctx.world.vehicles.size(); ++j) {
@@ -484,81 +641,201 @@ void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
             }
         }
 
+        int curInterId = -1;
+        int curVc = 44;
+        int curHr = 30;
         bool insideAnyIntersection = false;
-        for (int vc : vRoads) {
-            for (int hr : hRoads) {
-                const sf::FloatRect ib{{static_cast<float>(vc * 32), static_cast<float>(hr * 32)},
+        for (int vi = 0; vi < 3; ++vi) {
+            for (int hi = 0; hi < 3; ++hi) {
+                const sf::FloatRect ib{{static_cast<float>(vRoads[vi] * 32), static_cast<float>(hRoads[hi] * 32)},
                                        {128.0f, 128.0f}};
                 if (math::RectIntersects(myBox, ib)) {
                     insideAnyIntersection = true;
+                    curInterId = hi * 3 + vi;
+                    curVc = vRoads[vi];
+                    curHr = hRoads[hi];
                     break;
                 }
             }
             if (insideAnyIntersection) break;
         }
 
-        // 2. Asymmetric Crosswalk Yielding with 4.0s Safety Timeout (zero deadlock)
-        if (!mustStop && !insideAnyIntersection && v.yieldCooldown <= 0.0f) {
+        // 2A. GUARANTEED BUMPER STOP for ANY standing/walking Player, Pedestrian, or Outdoor NPC directly ahead!
+        // (Only triggers ahead of the bumper so instant high-speed side impacts remain fair!)
+        if (!mustStop) {
+            if (playerOutdoors) {
+                const sf::FloatRect pExpanded{{playerFoot.position.x - 6.0f, playerFoot.position.y - 6.0f},
+                                              {playerFoot.size.x + 12.0f, playerFoot.size.y + 12.0f}};
+                if (math::RectIntersects(bumperAhead, pExpanded) && !math::RectIntersects(myBox, playerFoot)) {
+                    mustStop = true;
+                    v.yieldingCrosswalk = true;
+                    playerBlocking = true;
+                }
+            }
+            if (!mustStop) {
+                for (const auto& ped : ctx.world.pedestrians) {
+                    const sf::FloatRect pf = ped.GetFootCollider();
+                    const sf::FloatRect pedPad{{pf.position.x - 4.0f, pf.position.y - 4.0f},
+                                               {pf.size.x + 8.0f, pf.size.y + 8.0f}};
+                    if (math::RectIntersects(bumperAhead, pedPad)) {
+                        mustStop = true;
+                        v.yieldingCrosswalk = true;
+                        break;
+                    }
+                }
+            }
+            if (!mustStop) {
+                for (const auto& npc : ctx.world.npcs) {
+                    if (npc.scene == SceneId::EXTERIOR_CITY &&
+                        math::RectIntersects(bumperAhead, npc.GetFootCollider())) {
+                        mustStop = true;
+                        v.yieldingCrosswalk = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 2B. Guaranteed Crosswalk Yielding (ZERO timeout run-over while anyone stands on crosswalk!)
+        if (!mustStop && !insideAnyIntersection) {
             for (int c = 0; c < totalCrosswalks; ++c) {
                 const sf::FloatRect cw = GetCrosswalkRect(ctx.world, c);
                 if (!math::RectIntersects(lookAhead, cw)) continue;
-                if (math::RectIntersects(myBox, cw)) continue; // Already on crosswalk: finish clearing it
-                if (checkCrosswalkNeedsYield(c)) {
-                    if (v.yieldTimer < 4.0f) {
-                        mustStop = true;
-                        v.yieldingCrosswalk = true;
-                        v.yieldTimer += dt;
-                        SetCrosswalkYieldActive(ctx.world, c, true);
-                    } else {
-                        v.yieldTimer = 0.0f;
-                        v.yieldCooldown = 2.6f;
-                    }
+                if (math::RectIntersects(myBox, cw)) continue; // Already clearing crosswalk
+                bool playerOnCw = false;
+                if (checkCrosswalkNeedsYield(c, playerOnCw)) {
+                    mustStop = true;
+                    v.yieldingCrosswalk = true;
+                    if (playerOnCw) playerBlocking = true;
+                    SetCrosswalkYieldActive(ctx.world, c, true);
                     break;
                 }
             }
         }
-        if (!v.yieldingCrosswalk && v.yieldTimer > 0.0f) {
-            v.yieldTimer = 0.0f;
+
+        // Comedic car horn & angry driver speech bubble when the player blocks traffic!
+        if (playerBlocking && playerOutdoors) {
+            v.blockedWaitTimer += dt;
+            if (v.blockedWaitTimer >= 1.35f && v.hornCooldown <= 0.0f &&
+                ctx.ui.activeModal == ActiveModal::NONE) {
+                v.hornCooldown = 5.8f;
+                audio.PlayCarHorn(static_cast<int>(v.kind));
+                const uint32_t shoutRoll = NextTrafficRand(v.rngSeed);
+                SpawnWorldSpeechBubble(ctx.world, SceneId::EXTERIOR_CITY,
+                                       {v.pos.x, v.pos.y - 34.0f},
+                                       PickDriverShout(v.kind, shoutRoll),
+                                       2.9f, {255, 242, 206, 255}, TextureStyleSpec::UI_JAM_RED);
+            }
+        } else {
+            v.blockedWaitTimer = std::max(0.0f, v.blockedWaitTimer - dt * 2.0f);
         }
 
-        // 3. Right-of-way across all 9 street intersections
-        if (!mustStop && !insideAnyIntersection) {
-            for (int vc : vRoads) {
-                for (int hr : hRoads) {
-                    const sf::FloatRect ib{{static_cast<float>(vc * 32), static_cast<float>(hr * 32)},
+        // 3. Randomized 9-Intersection Turn Planning & Right-of-Way
+        bool approachingAnyInter = false;
+        if (!insideAnyIntersection) {
+            for (int vi = 0; vi < 3; ++vi) {
+                for (int hi = 0; hi < 3; ++hi) {
+                    const sf::FloatRect ib{{static_cast<float>(vRoads[vi] * 32), static_cast<float>(hRoads[hi] * 32)},
                                            {128.0f, 128.0f}};
                     if (!math::RectIntersects(lookAhead, ib)) continue;
-                    const sf::FloatRect expanded{{ib.position.x - 16.0f, ib.position.y - 16.0f},
-                                                 {ib.size.x + 32.0f, ib.size.y + 32.0f}};
-                    for (size_t j = 0; j < ctx.world.vehicles.size(); ++j) {
-                        if (i == j) continue;
-                        const VehicleEntity& other = ctx.world.vehicles[j];
-                        if (SameAxis(v.dir, other.dir)) continue;
-
-                        if (math::RectIntersects(other.GetCollider(), expanded) &&
-                            (other.currentSpeed > 12.0f || math::RectIntersects(other.GetCollider(), ib))) {
-                            mustStop = true;
-                            break;
+                    approachingAnyInter = true;
+                    const int interId = hi * 3 + vi;
+                    if (v.activeIntersectionId != interId) {
+                        v.activeIntersectionId = interId;
+                        const uint32_t roll = NextTrafficRand(v.rngSeed) % 100u;
+                        v.turnSignalLeft = false;
+                        v.turnSignalRight = false;
+                        if (roll < 52u) {
+                            v.plannedTurnDir = v.dir;
+                        } else if (roll < 78u) {
+                            v.plannedTurnDir = TurnRightDir(v.dir);
+                            v.turnSignalRight = true;
+                        } else {
+                            v.plannedTurnDir = TurnLeftDir(v.dir);
+                            v.turnSignalLeft = true;
                         }
-                        const sf::FloatRect otherAhead = MakeAheadSensor(other, 70.0f);
-                        if (math::RectIntersects(otherAhead, ib) && !other.braking) {
-                            const bool vEmerg = (v.kind == VehicleKind::AMBULANCE || v.kind == VehicleKind::POLICE_CAR);
-                            const bool oEmerg = (other.kind == VehicleKind::AMBULANCE || other.kind == VehicleKind::POLICE_CAR);
-                            if ((oEmerg && !vEmerg) || ((oEmerg == vEmerg) && other.id < v.id)) {
+                    }
+
+                    if (!mustStop) {
+                        const sf::FloatRect expanded{{ib.position.x - 16.0f, ib.position.y - 16.0f},
+                                                     {ib.size.x + 32.0f, ib.size.y + 32.0f}};
+                        for (size_t j = 0; j < ctx.world.vehicles.size(); ++j) {
+                            if (i == j) continue;
+                            const VehicleEntity& other = ctx.world.vehicles[j];
+                            if (SameAxis(v.dir, other.dir)) continue;
+
+                            if (math::RectIntersects(other.GetCollider(), expanded) &&
+                                (other.currentSpeed > 12.0f || math::RectIntersects(other.GetCollider(), ib))) {
                                 mustStop = true;
                                 break;
                             }
+                            const sf::FloatRect otherAhead = MakeAheadSensor(other, 70.0f);
+                            if (math::RectIntersects(otherAhead, ib) && !other.braking) {
+                                const bool vEmerg = (v.kind == VehicleKind::AMBULANCE || v.kind == VehicleKind::POLICE_CAR);
+                                const bool oEmerg = (other.kind == VehicleKind::AMBULANCE || other.kind == VehicleKind::POLICE_CAR);
+                                if ((oEmerg && !vEmerg) || ((oEmerg == vEmerg) && other.id < v.id)) {
+                                    mustStop = true;
+                                    break;
+                                }
+                            }
                         }
                     }
-                    if (mustStop) break;
+                    break;
                 }
-                if (mustStop) break;
+                if (approachingAnyInter) break;
+            }
+            if (!approachingAnyInter) {
+                v.activeIntersectionId = -1;
+                v.plannedTurnDir = v.dir;
+                v.turnSignalLeft = false;
+                v.turnSignalRight = false;
+            }
+        } else if (v.plannedTurnDir != v.dir && curInterId >= 0) {
+            // Execute smooth lane-aligned turn once centered with the chosen exit lane!
+            const float T = static_cast<float>(TextureStyleSpec::TILE_SIZE);
+            bool readyToTurn = false;
+            sf::Vector2f snappedPos = v.pos;
+            if (v.plannedTurnDir == FacingDir::WEST) {
+                const float ty = (static_cast<float>(curHr) + 0.85f) * T;
+                if (std::abs(v.pos.y - ty) <= 8.5f) { readyToTurn = true; snappedPos.y = ty; }
+            } else if (v.plannedTurnDir == FacingDir::EAST) {
+                const float ty = (static_cast<float>(curHr) + 2.85f) * T;
+                if (std::abs(v.pos.y - ty) <= 8.5f) { readyToTurn = true; snappedPos.y = ty; }
+            } else if (v.plannedTurnDir == FacingDir::SOUTH) {
+                const float tx = (static_cast<float>(curVc) + 0.85f) * T;
+                if (std::abs(v.pos.x - tx) <= 8.5f) { readyToTurn = true; snappedPos.x = tx; }
+            } else if (v.plannedTurnDir == FacingDir::NORTH) {
+                const float tx = (static_cast<float>(curVc) + 2.85f) * T;
+                if (std::abs(v.pos.x - tx) <= 8.5f) { readyToTurn = true; snappedPos.x = tx; }
+            }
+
+            if (readyToTurn) {
+                bool turnLaneClear = true;
+                for (size_t j = 0; j < ctx.world.vehicles.size(); ++j) {
+                    if (i == j) continue;
+                    const VehicleEntity& other = ctx.world.vehicles[j];
+                    if (other.dir == v.plannedTurnDir && math::Distance(snappedPos, other.pos) < 58.0f) {
+                        turnLaneClear = false;
+                        break;
+                    }
+                }
+                if (turnLaneClear) {
+                    v.pos = snappedPos;
+                    v.dir = v.plannedTurnDir;
+                    v.turnSignalLeft = false;
+                    v.turnSignalRight = false;
+                } else {
+                    // Abort turn and continue straight rather than gridlocking intersection
+                    v.plannedTurnDir = v.dir;
+                    v.turnSignalLeft = false;
+                    v.turnSignalRight = false;
+                }
             }
         }
 
         v.braking = mustStop;
         const float desired = mustStop ? 0.0f : v.targetSpeed;
-        const float accel = mustStop ? 440.0f : 210.0f;
+        const float accel = mustStop ? 520.0f : 215.0f;
         if (v.currentSpeed < desired) {
             v.currentSpeed = std::min(desired, v.currentSpeed + accel * dt);
         } else if (v.currentSpeed > desired) {
@@ -569,12 +846,28 @@ void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
         v.vel = u * v.currentSpeed;
         v.pos += v.vel * dt;
 
-        if (v.dir == FacingDir::EAST && v.pos.x > WORLD_W_PX + PORTAL_MARGIN) v.pos.x = -PORTAL_MARGIN;
-        if (v.dir == FacingDir::WEST && v.pos.x < -PORTAL_MARGIN)             v.pos.x = WORLD_W_PX + PORTAL_MARGIN;
-        if (v.dir == FacingDir::SOUTH && v.pos.y > WORLD_H_PX + PORTAL_MARGIN) v.pos.y = -PORTAL_MARGIN;
-        if (v.dir == FacingDir::NORTH && v.pos.y < -PORTAL_MARGIN)             v.pos.y = WORLD_H_PX + PORTAL_MARGIN;
+        bool wrapped = false;
+        if (v.dir == FacingDir::EAST && v.pos.x > WORLD_W_PX + PORTAL_MARGIN) { v.pos.x = -PORTAL_MARGIN; wrapped = true; }
+        if (v.dir == FacingDir::WEST && v.pos.x < -PORTAL_MARGIN)             { v.pos.x = WORLD_W_PX + PORTAL_MARGIN; wrapped = true; }
+        if (v.dir == FacingDir::SOUTH && v.pos.y > WORLD_H_PX + PORTAL_MARGIN){ v.pos.y = -PORTAL_MARGIN; wrapped = true; }
+        if (v.dir == FacingDir::NORTH && v.pos.y < -PORTAL_MARGIN)            { v.pos.y = WORLD_H_PX + PORTAL_MARGIN; wrapped = true; }
 
-        // Player vs Active Moving Vehicle collision event -> Emergency Clinic Exam Bed Warp ($35 PERS co-pay)
+        if (wrapped) {
+            v.activeIntersectionId = -1;
+            v.plannedTurnDir = v.dir;
+            v.turnSignalLeft = false;
+            v.turnSignalRight = false;
+            // Randomize speed & occasional non-emergency car kind for lively varied streets!
+            const uint32_t r = NextTrafficRand(v.rngSeed);
+            if (v.kind == VehicleKind::SEDAN || v.kind == VehicleKind::TAXI || v.kind == VehicleKind::DELIVERY_VAN) {
+                static constexpr VehicleKind kCiv[3] = {VehicleKind::SEDAN, VehicleKind::TAXI, VehicleKind::DELIVERY_VAN};
+                v.kind = kCiv[r % 3u];
+                v.targetSpeed = (v.kind == VehicleKind::DELIVERY_VAN) ? (122.0f + static_cast<float>(r % 18u))
+                                                                      : (136.0f + static_cast<float>(r % 26u));
+            }
+        }
+
+        // Player vs Active Moving Vehicle collision event -> Emergency Clinic Exam Bed Warp
         if (playerOutdoors &&
             ctx.transition.phase == TransitionPhase::NONE &&
             !ctx.transition.inputLocked &&
@@ -591,10 +884,13 @@ void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
                 v.currentSpeed = 0.0f;
                 v.braking = true;
                 audio.PlayImpact();
+                audio.PlayCarHorn(static_cast<int>(v.kind));
+                audio.PlaySadTrombone();
 
                 ctx.tech.health = std::max(15.0f, ctx.tech.health - 35.0f);
                 ctx.tech.mood = std::max(0.0f, ctx.tech.mood - 18.0f);
                 ctx.tech.energy = std::max(5.0f, ctx.tech.energy - 12.0f);
+                ctx.tech.chronicStrain = std::min(100.0f, ctx.tech.chronicStrain + 22.0f);
                 RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
 
                 const double baseCopay = GetDifficultySpec(ctx.profile.difficulty).erCopay;
@@ -604,6 +900,13 @@ void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
                 ctx.tech.isPerformingTask = false;
                 ctx.ui.activeModal = ActiveModal::NONE;
 
+                static constexpr const char* kErQuips[4] = {
+                    "ER Discharge: Acute Jaywalking + 400mg Caffeine Toxicity. Crosswalks exist!",
+                    "Diagnosis: Tried to outrun a sedan on 4% battery. Prescribing 1x Common Sense.",
+                    "Exam Bed #1 again! I'm putting your name on a brass plaque at this point.",
+                    "Bumper vs. SysAdmin: Bumper won. Watch traffic & clear your Strain before sprinting!"
+                };
+                const char* quip = kErQuips[static_cast<size_t>(static_cast<int>(ctx.simTime * 7.0) % 4)];
                 BeginSceneTransition(
                     ctx,
                     SceneId::INTERIOR_CLINIC,
@@ -612,15 +915,15 @@ void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
                     true,
                     static_cast<float>(clampedFee),
                     clampedFee > 0.5
-                        ? fmt::format("Traffic collision! Dr. Vance treated you on Exam Bed #1 (ER Co-Pay: -${:.0f} Pers).", clampedFee)
-                        : "Traffic collision! Dr. Vance treated you on Exam Bed #1 (Emergency Aid waived - $0 Personal)."
+                        ? fmt::format("{} (ER Co-Pay: -${:.0f} Pers)", quip, clampedFee)
+                        : fmt::format("{} (Emergency Aid waived - $0 Pers)", quip)
                 );
                 break;
             }
         }
     }
 
-    UpdatePedestrians(ctx.world, audio, dt);
+    UpdatePedestrians(ctx, audio, dt);
     UpdateAmbientCrittersAndFx(ctx, dt);
 }
 

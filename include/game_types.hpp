@@ -122,6 +122,7 @@ struct DoorEntity {
     DoorStyle style = DoorStyle::COMMERCIAL_STEEL;
     DoorOrientation orientation = DoorOrientation::HORIZONTAL;
     bool isOpen = false;
+    float openAnim01 = 0.0f; // Smooth 0 (closed) -> 1 (open) door animation
     bool isScenePortal = false;
     SceneId destScene = SceneId::EXTERIOR_CITY;
     sf::Vector2f destSpawnTile = {0.0f, 0.0f};
@@ -227,7 +228,8 @@ enum class InteractAction : int {
     PET_CAT,
     COOK_HOME_MEAL,
     SERVICE_HELPDESK_NODE,
-    QUICK_INSTALL_CRATE
+    QUICK_INSTALL_CRATE,
+    EXORCISE_PRINTER
 };
 
 struct PropEntity {
@@ -278,6 +280,14 @@ struct VehicleEntity {
     float yieldTimer = 0.0f;
     float yieldCooldown = 0.0f;
     float sirenTimer = 0.0f;
+    // v3.1 Randomized intersection turning, blinkers & guaranteed pedestrian stopping
+    FacingDir plannedTurnDir = FacingDir::EAST;
+    int activeIntersectionId = -1;
+    bool turnSignalLeft = false;
+    bool turnSignalRight = false;
+    float hornCooldown = 0.0f;
+    float blockedWaitTimer = 0.0f;
+    uint32_t rngSeed = 1u;
 
     sf::FloatRect GetCollider() const {
         const bool isBus = (kind == VehicleKind::CITY_BUS);
@@ -300,7 +310,8 @@ enum class NpcRole : int {
     CLERK = 1,
     FAMILY_PARTNER = 2,
     BOSS = 3,
-    SERVER_CAT = 4
+    SERVER_CAT = 4,
+    HARDWARE_SUPPLIER = 5
 };
 
 struct PedestrianEntity {
@@ -320,6 +331,7 @@ struct PedestrianEntity {
     int umbrellaVariant = 0; // 0..2 colored rain umbrella
     int emoteKind = 0;       // 0=none, 1=heart, 2=sparkle, 3=coffee/sweat
     float emoteTimer = 0.0f;
+    float banterCooldown = 0.0f;
     std::string flavorLine;
 
     sf::FloatRect GetFootCollider() const {
@@ -347,12 +359,18 @@ struct NpcEntity {
     NpcRole role = NpcRole::DOCTOR;
     sf::Vector2f pos = {0.0f, 0.0f}; // Center foot point
     sf::Vector2f homePos = {0.0f, 0.0f};
+    sf::Vector2f targetPos = {0.0f, 0.0f};
     sf::Vector2f wanderOffset = {0.0f, 0.0f};
     float phaseOffset = 0.0f;
     FacingDir facing = FacingDir::SOUTH;
     float animTimer = 0.0f;
     int animFrame = 0;
     bool isWorking = true;
+    bool isMoving = false;
+    float routineTimer = 2.0f;
+    int routineStep = 0;
+    int emoteKind = 0; // 0=none, 1=heart, 2=sparkle, 3=sweat/urgent
+    float emoteTimer = 0.0f;
     InteractAction action = InteractAction::TALK_DOCTOR;
     std::string name;
     std::string promptText;
@@ -440,6 +458,42 @@ struct WorldState {
         float maxLife = 1.6f;
     };
     std::vector<FloatingTextPopup> textPopups;
+
+    // v3.1 Comic World Speech Bubbles (pedestrian banter, car road-rage, Bit, haunted printer, caffeine thoughts)
+    struct WorldSpeechBubble {
+        SceneId scene = SceneId::EXTERIOR_CITY;
+        sf::Vector2f pos = {0.0f, 0.0f};
+        std::string text;
+        sf::Color bgColor = TextureStyleSpec::UI_PARCHMENT;
+        sf::Color borderColor = TextureStyleSpec::OUTLINE_PLUM;
+        sf::Color textColor = TextureStyleSpec::UI_INK;
+        float life = 3.2f;
+        float maxLife = 3.2f;
+    };
+    std::vector<WorldSpeechBubble> speechBubbles;
+    float pedBanterCooldown = 3.5f;
+
+    // v3.1 Bit the Server Cat Gremlin State Machine (INTERIOR_DATACENTER)
+    enum class BitMischiefMode : int {
+        LOUNGE = 0,
+        LOAFING_ON_RACK = 1,
+        TYPING_ON_KEYBOARD = 2
+    };
+    BitMischiefMode bitMode = BitMischiefMode::LOUNGE;
+    int bitTargetCluster = 0;
+    float bitMischiefTimer = 52.0f;
+    float bitQuipTimer = 3.5f;
+
+    // v3.1 Haunted NOC Office Printer ("PC LOAD LETTER")
+    bool printerJammed = false;
+    float printerJamTimer = 70.0f;
+    float printerMemoCooldown = 0.0f;
+    float printerQuipTimer = 3.0f;
+
+    // v3.1 Springy squash-and-stretch bounce feedback on props & NPCs
+    int bounceEntityId = -1;
+    bool bounceIsNpc = false;
+    float bounceTimer = 0.0f;
 
     // Lively park wildlife & pond critters (Sparrows, Butterflies, Koi)
     enum class CritterKind : int { SPARROW = 0, BUTTERFLY_MONARCH = 1, BUTTERFLY_BLUE = 2, KOI_FISH = 3 };
@@ -648,6 +702,7 @@ struct ServerRackState {
     float thermalPasteShieldTimer = 0.0f; // -22% heat generation for 90s after Thermal Repaste!
     float cableBoostTimer = 0.0f;         // +18% throughput & -35% drops for 75s after Patch Bay!
     float luckyClockTimer = 0.0f;         // +8% clock fortune boost from Park Wishing Fountain
+    float felineWeightBoostTimer = 0.0f;  // +10% $/TOK from Bit's accidental keyboard optimization!
 
     // Live On-Call City IT Helpdesk Tickets (Sprint Missions!)
     struct HelpdeskTicket {
@@ -769,6 +824,14 @@ struct TechnicianState {
 
     // Temporary buffs & feedback
     float coffeeBoostTimer = 0.0f;
+    int caffeineStacks = 0;          // 0=none, 1=normal coffee boost, 2+=TURBO JITTERS!
+    float caffeineJitterTimer = 0.0f;
+    float caffeineQuipTimer = 0.0f;
+    float caffeineCrashTimer = 0.0f;
+    float chronicStrain = 0.0f;      // 0..100% Acoustic/Ergonomic strain cleared by Dr. Vance / Clinic Kiosk!
+    float ergoClearanceTimer = 0.0f; // 180s Peak Ergonomics buff from Dr. Vance!
+    sf::Vector2f prevMoveDir = {0.0f, 0.0f};
+    float skidDustCooldown = 0.0f;
     float collapseWarningTimer = 0.0f; // 5s at 0% Energy/Hunger -> Exhaustion Collapse ER warp!
     float hitFlashTimer = 0.0f;
     sf::Vector2f knockbackVel = {0.0f, 0.0f};
@@ -821,6 +884,20 @@ struct EconomyState {
     int groceriesStock = 2;
     std::vector<FamilyMessage> messages;
     bool unreadPhoneAlert = false;
+
+    // v3.1 Essential NPC Gameplay Coupling (Maya, Mr. Hale, Marcus, Sam)
+    int daysSinceHomeVisit = 0;
+    float homeHarmonyTimer = 0.0f;      // Visiting/cooking at Home grants +15% personal tips & calm!
+    bool bossStandupPending = false;    // Mr. Hale daily Executive Standup (Day 2+)
+    float bossStandupBonusTimer = 0.0f; // +15% shift pay or rush bonus after briefing Hale
+    float bossRushBillingTimer = 0.0f;  // +25% $/TOK 45s client rush triggered via Hale briefing
+    int lastStandupDay = 0;
+    bool marcusShortageBypassUsedToday = false;
+    int marcusDailyDealKind = 0;        // 0=Core Crate -20%, 1=Fuse+Paste Bundle, 2=Air Can + Fiber Pack
+    bool marcusDailyDealUsedToday = false;
+    int samDailySpecialIdx = 0;         // Rotating daily ByteBite Chef's Special
+    bool samCouponClaimedToday = false;
+    bool samDiscountActive = false;     // -20% off next ByteMart / Diner / Espresso purchase!
 };
 
 // ============================================================================
@@ -993,49 +1070,60 @@ struct MinigameState {
     std::string resultHeadline;
     std::string resultRewardLine;
 
-    // 1. Fan Dust Blowout (12 textured dust clumps over dual rotors)
+    // 1. Fan Dust Blowout (12 textured dust clumps over dual rotors + wind physics & Golden Bunny!)
     struct DustSpot {
         float x = 0.0f; // 0..320 board space
         float y = 0.0f; // 0..224 board space
+        float vx = 0.0f;
+        float vy = 0.0f;
         float hp = 1.0f;
         int variant = 0;
+        bool isGolden = false;
     };
     std::array<DustSpot, 12> dustSpots{};
     int dustTotal = 10;
     int dustCleared = 0;
     float fanSpinDeg = 0.0f;
     float airSfxCooldown = 0.0f;
+    float fanTimeBonusSec = 0.0f;
 
-    // 2. PCB Circuit / Fiber Calibration (4x3 rotatable trace grid + lever)
+    // 2. PCB Circuit / Fiber Calibration (4x3 rotatable trace grid + smooth anim + Bonus Capacitor + lever)
     struct PcbCell {
         int shape = 0;    // 0=Straight(E-W), 1=Elbow(N-E), 2=Tee(N-E-S), 3=Cross
         int rot = 0;      // 0..3 clockwise 90deg steps
+        float visualAngleDeg = 0.0f;
         bool powered = false;
+        bool isBonusCap = false;
     };
     std::array<PcbCell, 12> pcbGrid{};
     int pcbEntryRow = 1;
     int pcbExitRow = 1;
     bool pcbPathSolved = false;
+    bool pcbBonusPowered = false;
     bool pcbLeverPulled = false;
     bool pcbIsFiber = false;
     int pcbRotations = 0;
     int pcbCursorIdx = 0;
 
-    // 3. Silicon Socket & Oscilloscope Clock Tuning
+    // 3. Silicon Socket & Oscilloscope Clock Tuning (+ Double-Tap Overclock Gamble!)
     PendingUpgradeKind pendingUpgrade = PendingUpgradeKind::NONE;
     int pendingClusterIdx = 0;
     float pendingUpgradeCost = 0.0f;
     std::string pendingUpgradeLabel;
-    int tuneStage = 0; // 0=Seat 4 Corner Latches, 1=Oscilloscope Clock Sweet-Spot
+    int tuneStage = 0; // 0=Seat 4 Corner Latches, 1=Oscilloscope Clock Sweet-Spot, 2=Optional Overclock Gamble
     std::array<bool, 4> latchesLocked{};
+    std::array<float, 4> latchAnim{};
     float oscPos = 0.0f; // 0..1 ping-pong needle
     float oscDir = 1.0f;
     float oscSpeed = 1.15f;
     bool oscLocked = false;
+    bool oscGambleWon = false;
+    float oscGambleTimer = 0.0f;
 
-    // 4. Counter-Hack Firewall Defense (4x3 Matrix, 3 Waves vs Zero-Day Vex)
+    // 4. Counter-Hack Firewall Defense (4x3 Matrix, 3 Waves, 3 Threat Types + EMP Nuke vs Zero-Day Vex)
     struct CyberCell {
-        int state = 0; // 0=Idle, 1=Legit Cyan, 2=Malware Red, 3=Shielded
+        int state = 0; // 0=Idle, 1=Legit Cyan, 2=Malware Red, 3=Shielded, 4=Fast Worm Amber, 5=Armored Rootkit Purple
+        int hp = 1;
         float fuse = 0.0f;
         float maxFuse = 3.2f;
     };
@@ -1048,24 +1136,29 @@ struct MinigameState {
     float cyberSpawnTimer = 0.0f;
     int cyberCursorIdx = 0;
     int hackerExpr = 0; // 0=smug, 1=intense, 2=shocked
+    int cyberEmpCharge = 0; // 0..5 -> 5 unlocks [Q] FIREWALL EMP NUKE!
+    float cyberEmpFlash = 0.0f;
 
-    // 5. GPU / Tensor Thermal Paste & Copper Coldplate Repaste (v2.4)
+    // 5. GPU / Tensor Thermal Paste & Copper Coldplate Repaste (v2.4 + spread/spin juice)
     std::array<float, 5> pasteSpots{}; // 0.0..1.0 fill across center + 4 die corners
     int pasteStage = 0;                // 0=Apply 5 compound dots, 1=Cross-torque 4 corner screws
     int pasteClusterIdx = 0;
     std::array<bool, 4> heatsinkScrews{};
+    std::array<float, 4> screwSpinAnim{};
     int nextScrewStep = 0; // Diagonal order: 0(TL) -> 3(BR) -> 1(TR) -> 2(BL)
     int pasteSpills = 0;
 
-    // 6. 1U Switch Patch Bay Cable Detangler (v2.4)
+    // 6. 1U Switch Patch Bay Cable Detangler (v2.4 + drag + spring physics!)
     int cablePairCount = 5;            // 4..6 color-coded shielded Cat8/SFP+ links
     std::array<int, 6> cableBottomOrder{}; // Permutation mapping bottom jack idx -> logical color id
     std::array<bool, 6> cableLinked{};
+    std::array<float, 6> cableBounce{}; // Spring sag wobble after snapping in!
     int cableSelectedTop = -1;
+    bool cableDragging = false;
     int cableMistakes = 0;
     bool cableForTicket = false;
 
-    // 7. Home Stove Stir-Fry & Barista Espresso Pull (v2.4)
+    // 7. Home Stove Stir-Fry & Barista Espresso Pull (v2.4 + interactive Wok Toss / Crema Tamp!)
     bool cookIsEspresso = false;
     float cookGauge = 0.22f;     // 0.0 (cold) .. 1.0 (scorch); sweet spot 0.42..0.72
     float cookVel = 0.0f;
@@ -1073,6 +1166,29 @@ struct MinigameState {
     float cookSweetTime = 0.0f;
     float cookTotalTime = 0.0f;
     float cookSfxCooldown = 0.0f;
+    bool cookFlipPromptActive = false;
+    float cookFlipPromptTimer = 0.0f;
+    int cookFlipsTriggered = 0;
+    int cookFlipsHit = 0;
+    float cookDishBounce = 0.0f;
+
+    // v3.1 Shared Minigame Arcade Juice (open spring, shake, combos, live quips, floating popups, rank stamp!)
+    float openAnimTimer = 0.0f;
+    float boardShake = 0.0f;
+    int comboCount = 0;
+    float comboTimer = 0.0f;
+    float rankStampAnim = 0.0f;
+    std::string liveQuipText;
+    float liveQuipTimer = 0.0f;
+    struct BoardPopup {
+        float x = 0.0f;
+        float y = 0.0f;
+        float life = 0.0f;
+        float maxLife = 0.75f;
+        std::string text;
+        sf::Color color = TextureStyleSpec::SCHEM_AMBER;
+    };
+    std::array<BoardPopup, 12> boardPopups{};
 
     // Textured FX burst pool (board space 320x224)
     struct MgFx {
@@ -1182,6 +1298,28 @@ struct UiState {
     int activeTextField = -1; // -1=none, 0=playerName, 1=datacenterName
     float uiAnimTime = 0.0f;
     float modalAnimTimer = 0.0f; // Smooth reveal / stamp animation timer for modals
+    ActiveModal prevRenderedModal = ActiveModal::NONE;
+    float tabAnimTimer = 1.0f;   // Directional slide transition when switching tabs/pages
+    int tabSlideDir = 1;
+    float screenFadeAlpha = 0.0f; // Smooth AppScreen transition wipe (Title <-> CharSelect <-> Intro <-> Play)
+    int screenFadeDir = 0;        // 0=idle, 1=fading out, -1=fading in
+    AppScreen pendingAppScreen = AppScreen::TITLE_MENU;
+    bool pendingSkipIntro = false;
+    bool pendingStartFresh = false;
+    float missionTrackerAnim01 = 1.0f; // Smooth horizontal slide for [Tab] Mission Tracker
+    std::array<float, kMaxInventorySlots> invSlotBounce{};
+    double displayCorpMoney = 420.0;
+    double displayPersMoney = 180.0;
+    float toastAnimTimer = 0.0f;
+    std::string locationBannerText;
+    float locationBannerTimer = 0.0f;
+
+    // Stuck Vending Machine Snack Toy State
+    int vendingPurchaseCount = 0;
+    bool vendingItemStuck = false;
+    InventoryItemKind vendingStuckKind = InventoryItemKind::NONE;
+    std::string vendingStuckName;
+    float vendingShakeAnimTimer = 0.0f;
     std::string vendingLastDispensed;
     bool vendingLastFailed = false;
     std::string dialogueSpeaker;

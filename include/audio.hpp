@@ -55,6 +55,14 @@ struct AudioBank {
     sf::SoundBuffer bufModalOpen;
     sf::SoundBuffer bufModalClose;
 
+    // v3.1 Procedural Comedy & Living-World SFX Suite
+    sf::SoundBuffer bufCarHorn;
+    sf::SoundBuffer bufBoing;
+    sf::SoundBuffer bufBonk;
+    sf::SoundBuffer bufPrinterJam;
+    sf::SoundBuffer bufSadTrombone;
+    sf::SoundBuffer bufCatMrrp;
+
     // Polyphonic voice pool (deque avoids moving active sf::Sound handles on push_back)
     mutable std::deque<sf::Sound> activeVoices;
     mutable std::mt19937 pitchRng{0x51A7F00Du};
@@ -114,6 +122,12 @@ struct AudioBank {
     void PlayErrorBuzz() const;
     void PlayModalWhoosh(bool open) const;
     void PlayVoiceBlip(int portraitId) const;
+    void PlayCarHorn(int vehicleKind) const;
+    void PlayBoing() const;
+    void PlayPercussiveBonk() const;
+    void PlayPrinterJam() const;
+    void PlaySadTrombone() const;
+    void PlayCatMrrp() const;
     void UpdateDatacenterHum(bool inDatacenter, bool breakerTripped, float fanRpmRatio, float dt);
     void UpdateMusic(AppScreen screen, float bgmVolume01, float sfxVolume01, float dt,
                      bool breachActive = false, bool inHome = false, bool isRaining = false);

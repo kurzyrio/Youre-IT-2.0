@@ -806,6 +806,143 @@ sf::SoundBuffer BuildModalWhoosh(bool opening) {
     return UploadMonoSamples(buf, 0.30f, 0.42f);
 }
 
+// v3.1 Procedural Comedy SFX: Dual-detuned brassy car horn double-toot
+sf::SoundBuffer BuildCarHorn() {
+    const float twoPi = math::TwoPi();
+    const float dur = 0.34f;
+    const size_t n = static_cast<size_t>(static_cast<float>(kSampleRate) * dur);
+    std::vector<float> buf(n, 0.0f);
+    float p1 = 0.0f, p2 = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+        float env = 0.0f;
+        if (t < 0.12f) env = AdsrEnv(t, 0.12f, 0.01f, 0.02f, 0.85f, 0.03f);
+        else if (t >= 0.15f && t < 0.33f) env = AdsrEnv(t - 0.15f, 0.18f, 0.01f, 0.03f, 0.82f, 0.05f);
+        p1 += twoPi * 349.23f / static_cast<float>(kSampleRate);
+        p2 += twoPi * 440.00f / static_cast<float>(kSampleRate);
+        const float tone = 0.46f * TriangleWave(p1) + 0.42f * TriangleWave(p2) + 0.18f * std::sin(p1 * 2.0f);
+        buf[i] = tone * env;
+    }
+    return UploadMonoSamples(buf, 0.34f, 0.48f);
+}
+
+// v3.1 Cartoon elastic spring boing (burnout fumbles & vending tilt)
+sf::SoundBuffer BuildBoing() {
+    const float twoPi = math::TwoPi();
+    const float dur = 0.36f;
+    const size_t n = static_cast<size_t>(static_cast<float>(kSampleRate) * dur);
+    std::vector<float> buf(n, 0.0f);
+    float p = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+        const float u = t / dur;
+        const float baseF = 160.0f + 260.0f * std::sin(std::min(1.0f, u * 1.45f) * 2.15f);
+        const float wob = 28.0f * std::sin(twoPi * 20.0f * t) * (1.0f - u * 0.65f);
+        p += twoPi * std::max(95.0f, baseF + wob) / static_cast<float>(kSampleRate);
+        const float env = AdsrEnv(t, dur, 0.006f, 0.07f, 0.55f, 0.14f);
+        buf[i] = (0.76f * std::sin(p) + 0.24f * TriangleWave(p * 1.5f)) * env;
+    }
+    return UploadMonoSamples(buf, 0.38f, 0.54f);
+}
+
+// v3.1 Hollow woody/metallic Fonzie-smack bonk (printer exorcism & vending shake)
+sf::SoundBuffer BuildPercussiveBonk() {
+    const float twoPi = math::TwoPi();
+    const float dur = 0.16f;
+    const size_t n = static_cast<size_t>(static_cast<float>(kSampleRate) * dur);
+    std::vector<float> buf(n, 0.0f);
+    std::mt19937 rng(0xB04C1337u);
+    std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
+    float p1 = 0.0f, p2 = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+        const float u = t / dur;
+        const float f = 275.0f * std::exp(-5.5f * u) + 88.0f;
+        p1 += twoPi * f / static_cast<float>(kSampleRate);
+        p2 += twoPi * (f * 2.3f) / static_cast<float>(kSampleRate);
+        const float env = AdsrEnv(t, dur, 0.003f, 0.05f, 0.25f, 0.08f);
+        const float slap = dist(rng) * std::exp(-28.0f * u) * 0.45f;
+        buf[i] = (0.68f * std::sin(p1) + 0.22f * TriangleWave(p2) + slap) * env;
+    }
+    return UploadMonoSamples(buf, 0.36f, 0.58f);
+}
+
+// v3.1 Haunted NOC Printer stuttering stepper grind + error double-beep
+sf::SoundBuffer BuildPrinterJam() {
+    const float twoPi = math::TwoPi();
+    const float dur = 0.52f;
+    const size_t n = static_cast<size_t>(static_cast<float>(kSampleRate) * dur);
+    std::vector<float> buf(n, 0.0f);
+    std::mt19937 rng(0x704E5211u);
+    std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
+    float pMotor = 0.0f, pBeep = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+        if (t < 0.28f) {
+            const float stutter = (std::fmod(t, 0.085f) < 0.055f) ? 1.0f : 0.15f;
+            pMotor += twoPi * (108.0f + 22.0f * std::sin(twoPi * 19.0f * t)) / static_cast<float>(kSampleRate);
+            const float env = AdsrEnv(t, 0.28f, 0.01f, 0.04f, 0.72f, 0.05f);
+            buf[i] = (0.55f * TriangleWave(pMotor) + 0.30f * dist(rng)) * env * stutter;
+        } else {
+            const float bt = t - 0.28f;
+            const float bf = (bt < 0.11f) ? 880.0f : 659.25f;
+            const float localT = (bt < 0.11f) ? bt : (bt - 0.11f);
+            const float bEnv = AdsrEnv(localT, 0.105f, 0.005f, 0.02f, 0.75f, 0.03f);
+            pBeep += twoPi * bf / static_cast<float>(kSampleRate);
+            buf[i] = (0.75f * std::sin(pBeep) + 0.20f * TriangleWave(pBeep)) * bEnv * 0.75f;
+        }
+    }
+    return UploadMonoSamples(buf, 0.36f, 0.50f);
+}
+
+// v3.1 Gentle warm retro 3-note descending wah-wah-waaah sad trombone
+sf::SoundBuffer BuildSadTrombone() {
+    const float twoPi = math::TwoPi();
+    const float dur = 0.92f;
+    const size_t n = static_cast<size_t>(static_cast<float>(kSampleRate) * dur);
+    std::vector<float> buf(n, 0.0f);
+    float p = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+        float f = 233.08f; // Bb3
+        float env = 0.0f;
+        if (t < 0.24f) {
+            f = 233.08f;
+            env = AdsrEnv(t, 0.23f, 0.015f, 0.05f, 0.75f, 0.05f);
+        } else if (t < 0.49f) {
+            f = 220.00f; // A3
+            env = AdsrEnv(t - 0.24f, 0.23f, 0.015f, 0.05f, 0.75f, 0.05f);
+        } else {
+            const float u = std::clamp((t - 0.49f) / 0.43f, 0.0f, 1.0f);
+            f = math::Lerp(207.65f, 192.0f, u) + 4.5f * std::sin(twoPi * 6.5f * t); // Ab3 droop + vibrato
+            env = AdsrEnv(t - 0.49f, 0.43f, 0.02f, 0.08f, 0.72f, 0.16f);
+        }
+        p += twoPi * f / static_cast<float>(kSampleRate);
+        const float brass = 0.58f * TriangleWave(p) + 0.30f * std::sin(p) + 0.14f * std::sin(p * 2.0f);
+        buf[i] = brass * env;
+    }
+    return UploadMonoSamples(buf, 0.28f, 0.48f);
+}
+
+// v3.1 Chirpy feline trill "Mrrp?!" when Bit hops on/off a rack or keyboard
+sf::SoundBuffer BuildCatMrrp() {
+    const float twoPi = math::TwoPi();
+    const float dur = 0.24f;
+    const size_t n = static_cast<size_t>(static_cast<float>(kSampleRate) * dur);
+    std::vector<float> buf(n, 0.0f);
+    float p = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSampleRate);
+        const float u = t / dur;
+        const float f = 370.0f + 360.0f * (u * u * (3.0f - 2.0f * u));
+        p += twoPi * f / static_cast<float>(kSampleRate);
+        const float trill = 0.74f + 0.26f * std::sin(twoPi * 28.0f * t);
+        const float env = AdsrEnv(t, dur, 0.015f, 0.05f, 0.65f, 0.07f);
+        buf[i] = (0.72f * std::sin(p) + 0.25f * TriangleWave(p * 2.0f)) * trill * env;
+    }
+    return UploadMonoSamples(buf, 0.42f, 0.52f);
+}
+
 } // namespace
 
 void AudioBank::Init() {
@@ -852,6 +989,12 @@ void AudioBank::Init() {
     bufErrorBuzz       = BuildErrorBuzz();
     bufModalOpen       = BuildModalWhoosh(true);
     bufModalClose      = BuildModalWhoosh(false);
+    bufCarHorn         = BuildCarHorn();
+    bufBoing           = BuildBoing();
+    bufBonk            = BuildPercussiveBonk();
+    bufPrinterJam      = BuildPrinterJam();
+    bufSadTrombone     = BuildSadTrombone();
+    bufCatMrrp         = BuildCatMrrp();
 
     if (bufFanHum.getSampleCount() > 0u) {
         fanHumVoice.emplace(bufFanHum);
@@ -1099,6 +1242,34 @@ void AudioBank::PlayVoiceBlip(int portraitId) const {
     else if (portraitId == 14) basePitch = 1.38f; // Zero-Day Vex (sharp glitch)
     else if (portraitId < 0)   basePitch = 1.54f; // Bit the Server Cat (chirp!)
     PlayBuffer(bufTypeBlip, basePitch * NextPitchJitter(0.94f, 1.08f), 0.64f);
+}
+
+void AudioBank::PlayCarHorn(int vehicleKind) const {
+    float basePitch = 1.00f;
+    if (vehicleKind == 3 || vehicleKind == 2) basePitch = 0.68f;      // City Bus / Delivery Van air-horn
+    else if (vehicleKind == 1) basePitch = 1.10f;                     // Taxi perky toot
+    else if (vehicleKind == 4 || vehicleKind == 5) basePitch = 1.26f; // Police / Ambulance chirp
+    PlayBuffer(bufCarHorn, basePitch * NextPitchJitter(0.96f, 1.05f), 0.72f);
+}
+
+void AudioBank::PlayBoing() const {
+    PlayBuffer(bufBoing, NextPitchJitter(0.94f, 1.08f), 0.80f);
+}
+
+void AudioBank::PlayPercussiveBonk() const {
+    PlayBuffer(bufBonk, NextPitchJitter(0.94f, 1.06f), 0.86f);
+}
+
+void AudioBank::PlayPrinterJam() const {
+    PlayBuffer(bufPrinterJam, NextPitchJitter(0.96f, 1.04f), 0.78f);
+}
+
+void AudioBank::PlaySadTrombone() const {
+    PlayBuffer(bufSadTrombone, 1.0f, 0.76f);
+}
+
+void AudioBank::PlayCatMrrp() const {
+    PlayBuffer(bufCatMrrp, NextPitchJitter(0.95f, 1.08f), 0.82f);
 }
 
 void AudioBank::UpdateDatacenterHum(bool inDatacenter, bool breakerTripped, float fanRpmRatio, float dt) {

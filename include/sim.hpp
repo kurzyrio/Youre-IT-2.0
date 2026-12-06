@@ -127,6 +127,26 @@ void SpawnFloatingParticles(WorldState& world, SceneId scene, sf::Vector2f world
                             WorldState::ParticleKind kind, int count);
 void SpawnFloatingTextPopup(WorldState& world, SceneId scene, sf::Vector2f worldPos,
                             const std::string& text, sf::Color color = TextureStyleSpec::SCHEM_GREEN);
+void SpawnWorldSpeechBubble(WorldState& world, SceneId scene, sf::Vector2f worldPos,
+                            const std::string& text, float durationSec = 3.2f,
+                            sf::Color bg = TextureStyleSpec::UI_PARCHMENT,
+                            sf::Color border = TextureStyleSpec::OUTLINE_PLUM);
+void TriggerEntityBounce(WorldState& world, int entityId, bool isNpc, float durationSec = 0.34f);
+
+// v3.1 Comedy Toys, Caffeine Jitters & Essential NPC Mechanics
+void RegisterCaffeineIntake(GameContext& ctx, float boostSec, const AudioBank& audio);
+bool ShakeStuckVendingMachine(GameContext& ctx, const AudioBank& audio);
+void FlushStuckVendingItemSafe(GameContext& ctx, const AudioBank& audio);
+bool InteractOfficePrinter(GameContext& ctx, const AudioBank& audio);
+void TriggerBitMischief(GameContext& ctx, WorldState::BitMischiefMode forceMode, const AudioBank& audio);
+bool ResolveBitKeyboardMischief(GameContext& ctx, const AudioBank& audio);
+void RecordHomeVisitHarmony(GameContext& ctx, const AudioBank& audio, bool silent = false);
+bool ResolveBossStandup(GameContext& ctx, bool choseSynergyPitch, const AudioBank& audio);
+bool ReceiveDoctorErgoClearance(GameContext& ctx, const AudioBank& audio);
+bool BuyMarcusDailyDeal(GameContext& ctx, const AudioBank& audio);
+bool UseMarcusShortageBypass(GameContext& ctx, const AudioBank& audio);
+bool ClaimSamTownIntelCoupon(GameContext& ctx, const AudioBank& audio);
+bool BuySamChefSpecial(GameContext& ctx, const AudioBank& audio);
 
 // Living city atmosphere, On-Call Helpdesk Tickets, Ops Flow Streaks & Interactive Fun (v2.4)
 void UpdateAtmosphereAndWeather(GameContext& ctx, const AudioBank& audio, float dt);

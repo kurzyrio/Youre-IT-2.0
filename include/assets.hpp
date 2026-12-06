@@ -48,8 +48,13 @@ struct AssetPack {
     sf::Texture npcFamilyIdle;
     sf::Texture npcFamilyWalk;
     sf::Texture npcDoctor;
+    sf::Texture npcDoctorWalk;
     sf::Texture npcClerk;
+    sf::Texture npcClerkWalk;
     sf::Texture npcBoss;
+    sf::Texture npcBossWalk;
+    sf::Texture npcMarcusIdle;
+    sf::Texture npcMarcusWalk;
     std::array<sf::Texture, 5> npcPedestrians;
 
     // Expressive 64x64 Pixel Bust Portraits (192x64 sheets: Neutral / Happy / Surprised)

@@ -48,6 +48,8 @@ bool SaveGameToDisk(const GameContext& ctx, const std::string& path) {
             {"totalSprintDistPx", ctx.tech.totalSprintDistPx},
             {"opsStreakCount", ctx.tech.opsStreakCount},
             {"catPetsCount", ctx.tech.catPetsCount},
+            {"chronicStrain", ctx.tech.chronicStrain},
+            {"ergoClearanceTimer", ctx.tech.ergoClearanceTimer},
             {"heldItem", static_cast<int>(ctx.tech.heldItem)},
             {"selectedInvSlot", ctx.tech.selectedInvSlot},
             {"inventory", invArr},
@@ -90,6 +92,17 @@ bool SaveGameToDisk(const GameContext& ctx, const std::string& path) {
             {"rentOverdue", ctx.economy.rentOverdue},
             {"homeUpgradeTier", ctx.economy.homeUpgradeTier},
             {"groceriesStock", ctx.economy.groceriesStock},
+            {"daysSinceHomeVisit", ctx.economy.daysSinceHomeVisit},
+            {"homeHarmonyTimer", ctx.economy.homeHarmonyTimer},
+            {"bossStandupPending", ctx.economy.bossStandupPending},
+            {"bossStandupBonusTimer", ctx.economy.bossStandupBonusTimer},
+            {"lastStandupDay", ctx.economy.lastStandupDay},
+            {"marcusShortageBypassUsedToday", ctx.economy.marcusShortageBypassUsedToday},
+            {"marcusDailyDealKind", ctx.economy.marcusDailyDealKind},
+            {"marcusDailyDealUsedToday", ctx.economy.marcusDailyDealUsedToday},
+            {"samDailySpecialIdx", ctx.economy.samDailySpecialIdx},
+            {"samCouponClaimedToday", ctx.economy.samCouponClaimedToday},
+            {"samDiscountActive", ctx.economy.samDiscountActive},
             {"messages", msgs}
         };
 
@@ -264,6 +277,8 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
             ctx.tech.totalSprintDistPx = std::max(0.0f, t.value("totalSprintDistPx", 0.0f));
             ctx.tech.opsStreakCount = std::max(0, t.value("opsStreakCount", 0));
             ctx.tech.catPetsCount = std::max(0, t.value("catPetsCount", 0));
+            ctx.tech.chronicStrain = std::clamp(t.value("chronicStrain", 0.0f), 0.0f, 100.0f);
+            ctx.tech.ergoClearanceTimer = std::max(0.0f, t.value("ergoClearanceTimer", 0.0f));
             ctx.tech.heldItem = static_cast<HeldItemKind>(std::clamp(t.value("heldItem", 0), 0, 3));
             ctx.tech.selectedInvSlot = std::clamp(t.value("selectedInvSlot", 0), 0, kMaxInventorySlots - 1);
             if (t.contains("inventory") && t["inventory"].is_array()) {
@@ -317,6 +332,19 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
             ctx.economy.rentOverdue = e.value("rentOverdue", false);
             ctx.economy.homeUpgradeTier = std::clamp(e.value("homeUpgradeTier", 1), 1, 4);
             ctx.economy.groceriesStock = std::max(0, e.value("groceriesStock", 2));
+            ctx.economy.daysSinceHomeVisit = std::max(0, e.value("daysSinceHomeVisit", 0));
+            ctx.economy.homeHarmonyTimer = std::max(0.0f, e.value("homeHarmonyTimer", 0.0f));
+            ctx.economy.bossStandupPending = e.value("bossStandupPending", false);
+            ctx.economy.bossStandupBonusTimer = std::max(0.0f, e.value("bossStandupBonusTimer", 0.0f));
+            ctx.economy.lastStandupDay = std::max(0, e.value("lastStandupDay", 0));
+            ctx.economy.marcusShortageBypassUsedToday = e.value("marcusShortageBypassUsedToday", false);
+            ctx.economy.marcusDailyDealKind = std::clamp(e.value("marcusDailyDealKind", 0), 0, 2);
+            ctx.economy.marcusDailyDealUsedToday = e.value("marcusDailyDealUsedToday", false);
+            ctx.economy.samDailySpecialIdx = std::clamp(e.value("samDailySpecialIdx", 0), 0, 3);
+            ctx.economy.samCouponClaimedToday = e.value("samCouponClaimedToday", false);
+            ctx.economy.samDiscountActive = e.value("samDiscountActive", false);
+            ctx.ui.displayCorpMoney = ctx.economy.companyMoney;
+            ctx.ui.displayPersMoney = ctx.economy.personalMoney;
             if (e.contains("messages") && e["messages"].is_array()) {
                 ctx.economy.messages.clear();
                 for (const auto& m : e["messages"]) {

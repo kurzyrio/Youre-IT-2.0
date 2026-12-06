@@ -59,6 +59,8 @@ bool CheckSolidCollision(const WorldState& world, SceneId scene, const sf::Float
 
     for (const auto& n : world.npcs) {
         if (n.scene != scene) continue;
+        // Skip foot-collision when Bit the Cat is perched atop a Server Rack or NOC Keyboard!
+        if (n.role == NpcRole::SERVER_CAT && world.bitMode != WorldState::BitMischiefMode::LOUNGE) continue;
         if (math::RectIntersects(footBox, n.GetFootCollider())) {
             return true;
         }
@@ -85,6 +87,9 @@ void MoveTechnicianWithSlidingAABB(GameContext& ctx, sf::Vector2f moveDir, float
     if (ctx.tech.sprintExhaustTimer > 0.0f) {
         ctx.tech.sprintExhaustTimer = std::max(0.0f, ctx.tech.sprintExhaustTimer - dt);
     }
+    if (ctx.tech.skidDustCooldown > 0.0f) {
+        ctx.tech.skidDustCooldown = std::max(0.0f, ctx.tech.skidDustCooldown - dt);
+    }
 
     sf::Vector2f wish{0.0f, 0.0f};
     const bool canVoluntaryMove = !ctx.transition.inputLocked &&
@@ -100,6 +105,18 @@ void MoveTechnicianWithSlidingAABB(GameContext& ctx, sf::Vector2f moveDir, float
         if (len > 0.05f) {
             const float clampedLen = std::min(1.0f, len);
             const sf::Vector2f norm = moveDir / len;
+
+            // Expressive skid-turn dust puff when reversing direction abruptly while running!
+            if (ctx.tech.skidDustCooldown <= 0.0f && math::Length(ctx.tech.prevMoveDir) > 0.5f) {
+                const float dot = ctx.tech.prevMoveDir.x * norm.x + ctx.tech.prevMoveDir.y * norm.y;
+                if (dot < -0.55f) {
+                    ctx.tech.skidDustCooldown = 0.35f;
+                    SpawnFloatingParticles(ctx.world, ctx.world.activeScene,
+                                           {ctx.tech.pos.x, ctx.tech.pos.y - 2.0f},
+                                           WorldState::ParticleKind::DUST_B, 2);
+                }
+            }
+            ctx.tech.prevMoveDir = norm;
 
             const bool canSprintNow = sprintHeld &&
                                       ctx.tech.sprintExhaustTimer <= 0.0f &&
@@ -272,11 +289,15 @@ void UpdateTransition(GameContext& ctx, float dt) {
         ctx.tech.knockbackVel = {0.0f, 0.0f};
         ctx.tech.isMoving = false;
         ctx.smoothCamTarget = {tr.targetSpawnPos.x, tr.targetSpawnPos.y - 14.0f};
+        ctx.ui.locationBannerText = ctx.world.scenes[static_cast<size_t>(tr.targetScene)].displayName;
+        ctx.ui.locationBannerTimer = 2.6f;
 
         if (!tr.arrivalDialogue.empty()) {
             ctx.ui.dialogueSpeaker = tr.medicalWarp ? "Dr. Elena Vance" : "Location";
             ctx.ui.dialogueText = tr.arrivalDialogue;
-            ctx.ui.dialogueTimer = tr.medicalWarp ? 6.0f : 3.0f;
+            ctx.ui.dialoguePortraitId = tr.medicalWarp ? 12 : -1;
+            ctx.ui.dialoguePortraitExpr = tr.medicalWarp ? 2 : 0;
+            ctx.ui.dialogueTimer = tr.medicalWarp ? 6.5f : 3.0f;
         }
         tr.phase = TransitionPhase::FADE_IN;
     }
@@ -327,6 +348,17 @@ InteractionCandidate FindNearestInteraction(const GameContext& ctx, float maxDis
             best.action = n.action;
             best.worldPos = {n.pos.x, n.pos.y - 42.0f};
             best.label = n.promptText;
+            if (n.role == NpcRole::SERVER_CAT) {
+                if (ctx.world.bitMode == WorldState::BitMischiefMode::LOAFING_ON_RACK) {
+                    best.label = "Shoo Bit Off Hot Rack [E] (Or Treats [1-5])";
+                } else if (ctx.world.bitMode == WorldState::BitMischiefMode::TYPING_ON_KEYBOARD) {
+                    best.label = "Scoop Bit Off Keyboard [E]";
+                }
+            } else if (n.role == NpcRole::BOSS && ctx.economy.bossStandupPending) {
+                best.label = "URGENT: Brief Mr. Hale (Standup!) [E]";
+            } else if (n.role == NpcRole::DOCTOR && ctx.tech.chronicStrain >= 45.0f) {
+                best.label = fmt::format("Dr. Vance: Clear {:.0f}% Tech Strain [E]", ctx.tech.chronicStrain);
+            }
         }
     }
 
@@ -358,6 +390,10 @@ InteractionCandidate FindNearestInteraction(const GameContext& ctx, float maxDis
                        ctx.tech.carriedOrder.kind != PendingUpgradeKind::NONE &&
                        IsStationValidForOrder(p.action, ctx.tech.carriedOrder.kind)) {
                 best.label = fmt::format("Tune: {} [E] | Quick Bolt [Q]", ctx.tech.carriedOrder.label);
+            } else if (p.kind == PropKind::OFFICE_PRINTER) {
+                best.label = ctx.world.printerJammed
+                             ? "SMACK Haunted Printer! (PC LOAD LETTER) [E]"
+                             : "Check Office Printer [E]";
             }
         }
     }
@@ -437,9 +473,16 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
 
         case InteractAction::OPEN_SERVER_UI:
         case InteractAction::OPEN_ADMIN_DESK:
+            if (ctx.world.bitMode == WorldState::BitMischiefMode::TYPING_ON_KEYBOARD) {
+                ResolveBitKeyboardMischief(ctx, audio);
+            }
             ctx.ui.activeModal = ActiveModal::ADMIN_DESK;
             audio.PlayClick();
             NotifyModalOpened(ctx, ctx.ui.activeModal, audio);
+            break;
+
+        case InteractAction::EXORCISE_PRINTER:
+            InteractOfficePrinter(ctx, audio);
             break;
 
         case InteractAction::INSTALL_CRATE:
@@ -525,9 +568,12 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
             if (ctx.world.activeScene == SceneId::INTERIOR_HOME) {
                 ctx.tech.energy = std::min(100.0f, ctx.tech.energy + 20.0f);
                 ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 8.0f);
-                ctx.tech.coffeeBoostTimer = 30.0f;
-                RecomputeMoodAndModifiers(ctx.tech, ctx.economy);
-                ctx.ui.toastText = "Home brewed espresso! +20 Energy & Work Speed Boost.";
+                RegisterCaffeineIntake(ctx, 30.0f, audio);
+                RecordHomeVisitHarmony(ctx, audio, true);
+                RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
+                ctx.ui.toastText = (ctx.tech.caffeineStacks >= 2)
+                    ? "HOME DOUBLE ESPRESSO! TURBO JITTERS ACTIVATED (+20% Speed)!"
+                    : "Home brewed espresso! +20 Energy & Work Speed Boost.";
                 ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
                 ctx.ui.toastTimer = 2.8f;
                 SpawnFloatingParticles(ctx.world, ctx.world.activeScene,
@@ -591,6 +637,7 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
             break;
 
         case InteractAction::TALK_FAMILY:
+            RecordHomeVisitHarmony(ctx, audio, false);
             ctx.ui.activeModal = ActiveModal::FAMILY_PHONE;
             ctx.economy.unreadPhoneAlert = false;
             SpawnFloatingParticles(ctx.world, ctx.world.activeScene,

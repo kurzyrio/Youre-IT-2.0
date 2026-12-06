@@ -35,7 +35,6 @@ void PushFamilyMsg(EconomyState& econ, const std::string& sender, const std::str
 } // namespace
 
 void RecomputeMoodAndModifiers(TechnicianState& tech, const EconomyState& econ, int characterId) {
-    (void)econ;
     if (tech.mood >= 70.0f) {
         tech.moodBracket = MoodBracket::HAPPY;
         tech.walkSpeedMult = 1.20f;
@@ -67,6 +66,25 @@ void RecomputeMoodAndModifiers(TechnicianState& tech, const EconomyState& econ, 
     if (tech.coffeeBoostTimer > 0.0f) {
         tech.walkSpeedMult *= 1.15f;
         tech.workSpeedMult *= 1.15f;
+    }
+
+    // v3.1 Caffeine Turbo Jitters / Crash + Essential NPC Home Harmony & Dr. Vance Ergonomics
+    if (tech.caffeineJitterTimer > 0.0f) {
+        tech.walkSpeedMult *= 1.20f;
+        tech.workSpeedMult *= 1.20f;
+    } else if (tech.caffeineCrashTimer > 0.0f) {
+        tech.walkSpeedMult *= 0.90f;
+    }
+    if (econ.daysSinceHomeVisit >= 2 && econ.homeHarmonyTimer <= 0.0f) {
+        tech.workSpeedMult *= 0.88f;
+        tech.repairFumbleChance = std::min(0.45f, tech.repairFumbleChance + 0.10f);
+    }
+    if (tech.chronicStrain >= 60.0f && tech.ergoClearanceTimer <= 0.0f) {
+        tech.repairFumbleChance = std::min(0.45f, tech.repairFumbleChance + 0.12f);
+    }
+    if (tech.ergoClearanceTimer > 0.0f) {
+        tech.walkSpeedMult *= 1.15f;
+        tech.repairFumbleChance = 0.0f;
     }
 }
 
@@ -207,6 +225,52 @@ void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt) {
     if (tech.coffeeBoostTimer > 0.0f) {
         tech.coffeeBoostTimer = std::max(0.0f, tech.coffeeBoostTimer - dt);
     }
+    if (tech.caffeineJitterTimer > 0.0f) {
+        const float prevJit = tech.caffeineJitterTimer;
+        tech.caffeineJitterTimer = std::max(0.0f, tech.caffeineJitterTimer - dt);
+        tech.stressNoise = std::min(100.0f, tech.stressNoise + 0.30f * dt);
+        tech.caffeineQuipTimer -= dt;
+        if (tech.caffeineQuipTimer <= 0.0f) {
+            tech.caffeineQuipTimer = 6.2f;
+            static constexpr const char* kJitQuips[5] = {
+                "I CAN HEAR THE WIFI!",
+                "TIME IS A FLAT CIRCLE!",
+                "MY PULSE IS 144Hz!",
+                "THE RACKS ARE WHISPERING!",
+                "10X ENGINEER MODE ENGAGED!"
+            };
+            const int qi = static_cast<int>(ctx.simTime * 7.0) % 5;
+            SpawnWorldSpeechBubble(ctx.world, ctx.world.activeScene, {tech.pos.x, tech.pos.y - 44.0f},
+                                   kJitQuips[qi], 2.5f, {254, 243, 199, 255}, TextureStyleSpec::SCHEM_AMBER);
+            SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {tech.pos.x, tech.pos.y - 26.0f},
+                                   WorldState::ParticleKind::SPARKLE, 2);
+        }
+        if (prevJit > 0.0f && tech.caffeineJitterTimer <= 0.0f) {
+            tech.caffeineCrashTimer = 4.0f;
+            tech.caffeineStacks = 0;
+            tech.energy = std::max(12.0f, tech.energy - 4.0f); // Safe comedy crash, never collapses player!
+            SpawnWorldSpeechBubble(ctx.world, ctx.world.activeScene, {tech.pos.x, tech.pos.y - 44.0f},
+                                   "CAFFEINE CRASH... zzz", 2.8f, {226, 232, 240, 255}, TextureStyleSpec::OUTLINE_PLUM);
+        }
+    } else {
+        if (tech.coffeeBoostTimer <= 0.0f) tech.caffeineStacks = 0;
+        if (tech.caffeineCrashTimer > 0.0f) {
+            tech.caffeineCrashTimer = std::max(0.0f, tech.caffeineCrashTimer - dt);
+        }
+    }
+
+    if (tech.ergoClearanceTimer > 0.0f) {
+        tech.ergoClearanceTimer = std::max(0.0f, tech.ergoClearanceTimer - dt);
+    }
+    if (econ.homeHarmonyTimer > 0.0f) {
+        econ.homeHarmonyTimer = std::max(0.0f, econ.homeHarmonyTimer - dt);
+    }
+    if (econ.bossStandupBonusTimer > 0.0f) {
+        econ.bossStandupBonusTimer = std::max(0.0f, econ.bossStandupBonusTimer - dt);
+    }
+    if (econ.bossRushBillingTimer > 0.0f) {
+        econ.bossRushBillingTimer = std::max(0.0f, econ.bossRushBillingTimer - dt);
+    }
     if (tech.opsStreakTimer > 0.0f) {
         tech.opsStreakTimer = std::max(0.0f, tech.opsStreakTimer - dt);
         if (tech.opsStreakTimer <= 0.0f) tech.opsStreakCount = 0;
@@ -214,6 +278,20 @@ void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt) {
     ctx.world.catHappyTimer = std::max(0.0f, ctx.world.catHappyTimer - dt);
     ctx.world.catPetCooldown = std::max(0.0f, ctx.world.catPetCooldown - dt);
     ctx.world.fountainCooldown = std::max(0.0f, ctx.world.fountainCooldown - dt);
+    ctx.world.bounceTimer = std::max(0.0f, ctx.world.bounceTimer - dt);
+    ctx.world.printerMemoCooldown = std::max(0.0f, ctx.world.printerMemoCooldown - dt);
+    ctx.ui.vendingShakeAnimTimer = std::max(0.0f, ctx.ui.vendingShakeAnimTimer - dt);
+    ctx.ui.locationBannerTimer = std::max(0.0f, ctx.ui.locationBannerTimer - dt);
+
+    // Smoothly animate every door slide/swing state (0 = closed -> 1 = open)
+    for (auto& d : ctx.world.doors) {
+        const float targetOpen = d.isOpen ? 1.0f : 0.0f;
+        if (d.openAnim01 < targetOpen) {
+            d.openAnim01 = std::min(1.0f, d.openAnim01 + dt * 5.8f);
+        } else if (d.openAnim01 > targetOpen) {
+            d.openAnim01 = std::max(0.0f, d.openAnim01 - dt * 5.8f);
+        }
+    }
 
     UpdateAtmosphereAndWeather(ctx, audio, dt);
 
@@ -228,32 +306,206 @@ void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt) {
         ctx.world.cameraShake = std::max(0.0f, ctx.world.cameraShake - dt * 28.0f);
     }
 
-    // Animate indoor NPCs gently (including cozy home family breathing / living-room stroll)
+    // Update comic world speech bubbles
+    for (size_t bi = 0; bi < ctx.world.speechBubbles.size();) {
+        auto& b = ctx.world.speechBubbles[bi];
+        b.life -= dt;
+        if (b.life <= 0.0f) {
+            ctx.world.speechBubbles.erase(ctx.world.speechBubbles.begin() + static_cast<ptrdiff_t>(bi));
+        } else {
+            ++bi;
+        }
+    }
+
+    // v3.1 Bit the Server Cat Gremlin State Machine (INTERIOR_DATACENTER)
+    if (ctx.appScreen == AppScreen::PLAYING && ctx.world.activeScene == SceneId::INTERIOR_DATACENTER) {
+        if (ctx.world.bitMode == WorldState::BitMischiefMode::LOUNGE) {
+            const float warmAccel = (ctx.server.currentTempC >= 70.0f) ? 1.8f : 1.0f;
+            ctx.world.bitMischiefTimer -= dt * warmAccel;
+            if (ctx.world.bitMischiefTimer <= 0.0f) {
+                const bool preferRack = (ctx.server.currentTempC >= 62.0f) ||
+                                        ((static_cast<int>(ctx.simTime * 3.0) + ctx.economy.dayNumber) % 3 != 0);
+                TriggerBitMischief(ctx, preferRack ? WorldState::BitMischiefMode::LOAFING_ON_RACK
+                                                   : WorldState::BitMischiefMode::TYPING_ON_KEYBOARD, audio);
+            }
+        } else {
+            ctx.world.bitQuipTimer -= dt;
+            if (ctx.world.bitQuipTimer <= 0.0f) {
+                ctx.world.bitQuipTimer = (ctx.world.bitMode == WorldState::BitMischiefMode::TYPING_ON_KEYBOARD) ? 5.8f : 7.8f;
+                for (const auto& npc : ctx.world.npcs) {
+                    if (npc.scene == SceneId::INTERIOR_DATACENTER && npc.role == NpcRole::SERVER_CAT) {
+                        if (ctx.world.bitMode == WorldState::BitMischiefMode::LOAFING_ON_RACK) {
+                            static constexpr const char* kLoafLines[3] = {
+                                "*TOASTY LOAF*", "PURR... WARM VENT", "DO NOT DISTURB (+5C)"
+                            };
+                            SpawnWorldSpeechBubble(ctx.world, SceneId::INTERIOR_DATACENTER, {npc.pos.x, npc.pos.y - 44.0f},
+                                                   kLoafLines[static_cast<int>(ctx.simTime) % 3], 2.8f,
+                                                   {255, 241, 214, 255}, TextureStyleSpec::SCHEM_HEAT);
+                            SpawnFloatingParticles(ctx.world, SceneId::INTERIOR_DATACENTER, {npc.pos.x, npc.pos.y - 26.0f},
+                                                   WorldState::ParticleKind::HEART, 1);
+                        } else {
+                            static constexpr const char* kTypeLines[4] = {
+                                "jjjjjjjjjjj", "rm -rf /catnip", "git push -f meow", "sudo give-salmon"
+                            };
+                            SpawnWorldSpeechBubble(ctx.world, SceneId::INTERIOR_DATACENTER, {npc.pos.x, npc.pos.y - 44.0f},
+                                                   kTypeLines[static_cast<int>(ctx.simTime) % 4], 2.8f,
+                                                   {224, 242, 254, 255}, TextureStyleSpec::SCHEM_BLUE);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        // v3.1 Haunted NOC Office Printer ("PC LOAD LETTER")
+        if (!ctx.world.printerJammed) {
+            ctx.world.printerJamTimer -= dt;
+            if (ctx.world.printerJamTimer <= 0.0f) {
+                ctx.world.printerJammed = true;
+                ctx.world.printerJamTimer = 115.0f;
+                ctx.world.printerQuipTimer = 5.5f;
+                audio.PlayPrinterJam();
+                for (const auto& pr : ctx.world.props) {
+                    if (pr.scene == SceneId::INTERIOR_DATACENTER && pr.kind == PropKind::OFFICE_PRINTER) {
+                        const sf::Vector2f pCenter = {pr.visualRect.position.x + pr.visualRect.size.x * 0.5f,
+                                                      pr.visualRect.position.y + 8.0f};
+                        SpawnFloatingParticles(ctx.world, SceneId::INTERIOR_DATACENTER, pCenter,
+                                               WorldState::ParticleKind::SMOKE_A, 3);
+                        SpawnWorldSpeechBubble(ctx.world, SceneId::INTERIOR_DATACENTER, {pCenter.x, pCenter.y - 16.0f},
+                                               "PC LOAD LETTER!!", 3.4f, {254, 226, 226, 255}, TextureStyleSpec::SCHEM_RED);
+                        break;
+                    }
+                }
+                ctx.ui.toastText = "NOC PRINTER JAMMED ('PC LOAD LETTER')! Give it a percussive smack [E]!";
+                ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
+                ctx.ui.toastTimer = 3.6f;
+            }
+        } else {
+            tech.stressNoise = std::min(100.0f, tech.stressNoise + 0.25f * dt);
+            ctx.world.printerQuipTimer -= dt;
+            if (ctx.world.printerQuipTimer <= 0.0f) {
+                ctx.world.printerQuipTimer = 7.0f;
+                static constexpr const char* kJamQuips[4] = {
+                    "PC LOAD LETTER!!", "OUT OF CYAN (B&W JOB)!", "PAPER JAM TRAY 9!", "*ANGRY GRINDING*"
+                };
+                for (const auto& pr : ctx.world.props) {
+                    if (pr.scene == SceneId::INTERIOR_DATACENTER && pr.kind == PropKind::OFFICE_PRINTER) {
+                        const sf::Vector2f pCenter = {pr.visualRect.position.x + pr.visualRect.size.x * 0.5f,
+                                                      pr.visualRect.position.y + 8.0f};
+                        SpawnFloatingParticles(ctx.world, SceneId::INTERIOR_DATACENTER, pCenter,
+                                               WorldState::ParticleKind::SMOKE_A, 1);
+                        SpawnWorldSpeechBubble(ctx.world, SceneId::INTERIOR_DATACENTER, {pCenter.x, pCenter.y - 16.0f},
+                                               kJamQuips[static_cast<int>(ctx.simTime) % 4], 2.8f,
+                                               {254, 226, 226, 255}, TextureStyleSpec::SCHEM_RED);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Lively multi-waypoint indoor NPC room routines, 4-frame idle blinking & reactive facing
+    auto runNpcRoutine = [&](NpcEntity& npc, const sf::Vector2f* wps, int wpCount, float speed, float pauseSec) {
+        if (wpCount <= 0) return;
+        npc.emoteTimer = std::max(0.0f, npc.emoteTimer - dt);
+        const bool playerNear = (npc.scene == ctx.world.activeScene &&
+                                 math::Distance(npc.pos, tech.pos) < 82.0f);
+        if (playerNear && npc.role != NpcRole::SERVER_CAT) {
+            npc.isMoving = false;
+            const sf::Vector2f toP = tech.pos - npc.pos;
+            if (std::abs(toP.x) > std::abs(toP.y)) {
+                npc.facing = (toP.x >= 0.0f) ? FacingDir::EAST : FacingDir::WEST;
+            } else {
+                npc.facing = (toP.y >= 0.0f) ? FacingDir::SOUTH : FacingDir::NORTH;
+            }
+            npc.animTimer += dt * 2.2f;
+            npc.animFrame = static_cast<int>(npc.animTimer) % 4;
+            return;
+        }
+        const sf::Vector2f target = wps[npc.routineStep % wpCount] * static_cast<float>(TextureStyleSpec::TILE_SIZE);
+        const sf::Vector2f diff = target - npc.pos;
+        const float dist = math::Length(diff);
+        if (dist > 3.0f && npc.routineTimer <= 0.0f) {
+            npc.isMoving = true;
+            const sf::Vector2f dir = diff / dist;
+            const float step = std::min(dist, speed * dt);
+            npc.pos += dir * step;
+            if (std::abs(dir.x) > std::abs(dir.y)) {
+                npc.facing = (dir.x >= 0.0f) ? FacingDir::EAST : FacingDir::WEST;
+            } else {
+                npc.facing = (dir.y >= 0.0f) ? FacingDir::SOUTH : FacingDir::NORTH;
+            }
+            npc.animTimer += dt * 6.2f;
+            npc.animFrame = static_cast<int>(npc.animTimer) % 4;
+            if (dist - step <= 3.0f) {
+                npc.routineStep = (npc.routineStep + 1) % wpCount;
+                npc.routineTimer = pauseSec;
+                npc.isMoving = false;
+                if (npc.role == NpcRole::FAMILY_PARTNER) npc.emoteKind = 1;
+                else if (npc.role == NpcRole::BOSS && econ.bossStandupPending) npc.emoteKind = 3;
+                else if (npc.role == NpcRole::DOCTOR && tech.chronicStrain >= 60.0f) npc.emoteKind = 3;
+                else npc.emoteKind = 2;
+                npc.emoteTimer = 1.6f;
+            }
+        } else {
+            npc.isMoving = false;
+            npc.routineTimer = std::max(0.0f, npc.routineTimer - dt);
+            if (npc.routineTimer <= 0.0f && dist <= 3.0f) {
+                npc.routineStep = (npc.routineStep + 1) % wpCount;
+            }
+            npc.animTimer += dt * 2.0f;
+            npc.animFrame = static_cast<int>(npc.animTimer) % 4;
+        }
+    };
+
+    static constexpr sf::Vector2f kMayaWps[5]   = {{6.2f, 8.2f}, {6.0f, 5.2f}, {3.4f, 4.4f}, {6.0f, 5.2f}, {4.8f, 8.4f}};
+    static constexpr sf::Vector2f kHaleWps[5]   = {{29.0f, 4.6f}, {27.2f, 4.6f}, {27.0f, 7.6f}, {28.2f, 7.6f}, {27.2f, 4.6f}};
+    static constexpr sf::Vector2f kVanceWps[3]  = {{4.0f, 2.5f}, {2.6f, 2.5f}, {5.2f, 2.5f}};
+    static constexpr sf::Vector2f kSamWps[4]    = {{2.0f, 6.4f}, {3.1f, 6.2f}, {3.1f, 4.8f}, {1.8f, 5.2f}};
+    static constexpr sf::Vector2f kMarcusWps[4] = {{10.0f, 6.4f}, {11.4f, 5.6f}, {10.0f, 4.3f}, {8.6f, 5.4f}};
+    static constexpr sf::Vector2f kBitWps[4]    = {{25.5f, 16.0f}, {21.5f, 15.2f}, {22.5f, 13.4f}, {27.2f, 14.5f}};
+
     for (auto& npc : ctx.world.npcs) {
-        if (npc.role == NpcRole::FAMILY_PARTNER && npc.homePos.x > 1.0f) {
-            const float cycle = static_cast<float>(ctx.simTime) * 0.72f + npc.phaseOffset;
-            const float s = std::sin(cycle);
-            const float ds = std::cos(cycle);
-            npc.pos = {
-                npc.homePos.x + 14.0f * s,
-                npc.homePos.y + 1.5f * std::sin(cycle * 2.0f)
-            };
-            if (std::abs(ds) > 0.28f) {
-                npc.facing = (ds >= 0.0f) ? FacingDir::EAST : FacingDir::WEST;
-                npc.animTimer += dt * 5.2f;
+        if (npc.role == NpcRole::FAMILY_PARTNER) {
+            runNpcRoutine(npc, kMayaWps, 5, 34.0f, 3.4f);
+        } else if (npc.role == NpcRole::BOSS) {
+            const float haleSpd = econ.bossStandupPending ? 46.0f : 30.0f;
+            const float halePause = econ.bossStandupPending ? 1.8f : 4.2f;
+            runNpcRoutine(npc, kHaleWps, 5, haleSpd, halePause);
+            if (econ.bossStandupPending) {
+                npc.emoteKind = 3;
+                npc.emoteTimer = 1.0f;
+            }
+        } else if (npc.role == NpcRole::DOCTOR) {
+            runNpcRoutine(npc, kVanceWps, 3, 28.0f, 3.8f);
+            if (tech.chronicStrain >= 60.0f) {
+                npc.emoteKind = 3;
+                npc.emoteTimer = 1.0f;
+            }
+        } else if (npc.role == NpcRole::CLERK) {
+            runNpcRoutine(npc, kSamWps, 4, 30.0f, 3.6f);
+        } else if (npc.role == NpcRole::HARDWARE_SUPPLIER) {
+            runNpcRoutine(npc, kMarcusWps, 4, 32.0f, 3.4f);
+        } else if (npc.role == NpcRole::SERVER_CAT) {
+            if (ctx.world.bitMode == WorldState::BitMischiefMode::LOUNGE) {
+                runNpcRoutine(npc, kBitWps, 4, 28.0f, 4.0f);
+                const float catRate = (ctx.world.catHappyTimer > 0.0f) ? 8.0f : 3.2f;
+                npc.animTimer += dt * catRate;
+                npc.animFrame = static_cast<int>(npc.animTimer) % 4;
+            } else if (ctx.world.bitMode == WorldState::BitMischiefMode::TYPING_ON_KEYBOARD) {
+                npc.isMoving = false;
+                npc.facing = FacingDir::NORTH;
+                npc.animTimer += dt * 11.0f;
                 npc.animFrame = static_cast<int>(npc.animTimer) % 4;
             } else {
+                npc.isMoving = false;
                 npc.facing = FacingDir::SOUTH;
-                npc.animTimer += dt * 1.8f;
-                npc.animFrame = static_cast<int>(npc.animTimer) % 2;
+                npc.animTimer += dt * 2.4f;
+                npc.animFrame = static_cast<int>(npc.animTimer) % 4;
             }
-        } else if (npc.role == NpcRole::SERVER_CAT) {
-            const float catRate = (ctx.world.catHappyTimer > 0.0f) ? 8.0f : 3.2f;
-            npc.animTimer += dt * catRate;
-            npc.animFrame = static_cast<int>(npc.animTimer) % 4;
         } else {
             npc.animTimer += dt * 2.2f;
-            npc.animFrame = static_cast<int>(npc.animTimer) % 2;
+            npc.animFrame = static_cast<int>(npc.animTimer) % 4;
         }
     }
 
@@ -323,9 +575,11 @@ void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt) {
             tech.mood = std::max(15.0f, tech.mood - 22.0f);
             econ.shiftPerformanceScore *= 0.5f;
             audio.PlayImpact();
+            audio.PlaySadTrombone();
+            tech.chronicStrain = std::min(100.0f, tech.chronicStrain + 18.0f);
             BeginSceneTransition(ctx, SceneId::INTERIOR_CLINIC, {8.0f, 6.5f}, FacingDir::SOUTH, true,
                                  static_cast<float>(erFee),
-                                 fmt::format("You collapsed from exhaustion! Emergency IV stabilization cost ${:.0f} Pers. Watch your Energy & Hunger!", erFee));
+                                 fmt::format("Dr. Vance: 'You passed out next to Rack C1 hugging a lukewarm coffee!' ER IV drip cost ${:.0f} Pers.", erFee));
         }
     } else {
         tech.collapseWarningTimer = 0.0f;
@@ -344,6 +598,20 @@ void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt) {
         const float recoverRate = (ctx.world.activeScene == SceneId::INTERIOR_HOME) ? (2.6f * homeMult) : 1.1f;
         tech.stressNoise = std::max(0.0f, tech.stressNoise - recoverRate * dt);
     }
+
+    // v3.1 Chronic Acoustic & Ergonomic Strain (cleared by Dr. Elena Vance / Clinic Kiosk!)
+    if (ctx.world.activeScene == SceneId::INTERIOR_DATACENTER && !ctx.server.breakerTripped &&
+        tech.ergoClearanceTimer <= 0.0f && (tech.stressNoise > 65.0f || ctx.server.currentTempC > 75.0f)) {
+        const float gearMit = (tech.gear.ancHeadphones || tech.gear.ergonomicChair) ? 0.35f : 1.0f;
+        tech.chronicStrain = std::min(100.0f, tech.chronicStrain + 0.35f * gearMit * dt);
+    } else if (ctx.world.activeScene == SceneId::INTERIOR_HOME || ctx.world.activeScene == SceneId::INTERIOR_CLINIC) {
+        tech.chronicStrain = std::max(0.0f, tech.chronicStrain - 0.18f * dt);
+    }
+    const float baseMaxStam = (GetNpcHeartLevel(ctx, NpcBondId::DR_VANCE) >= 4) ? 120.0f : 100.0f;
+    tech.maxStamina = (tech.chronicStrain >= 60.0f && tech.ergoClearanceTimer <= 0.0f)
+                      ? std::min(baseMaxStam, 75.0f)
+                      : baseMaxStam;
+    tech.stamina = std::min(tech.stamina, tech.maxStamina);
 
     // Ergonomic chair restores slight energy & mood while inside Datacenter NOC or resting
     if (ctx.tech.gear.ergonomicChair && ctx.world.activeScene == SceneId::INTERIOR_DATACENTER) {
@@ -381,24 +649,29 @@ void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt) {
             ChargeCompanyPenaltyOrBill(ctx, powerBill, true);
         }
 
-        const char grade = ComputeShiftGrade(econ.shiftActionCount, econ.shiftPerformanceScore);
+        char grade = ComputeShiftGrade(econ.shiftActionCount, econ.shiftPerformanceScore);
+        const bool missedStandup = (econ.bossStandupPending && econ.dayNumber >= 2 && (grade == 'S' || grade == 'A'));
+        if (missedStandup) {
+            grade = 'B'; // Soft grade cap until Mr. Hale's daily standup is briefed
+        }
         econ.lastShiftGrade = grade;
         if (econ.shiftActionCount <= 0) {
             econ.lastShiftPayout = 0.0;
             econ.shiftRevenueAccum = 0.0;
             econ.shiftPerformanceScore = 0.0f;
-            ctx.ui.toastText = fmt::format("IDLE SHIFT (Grade F -> $0 Pers) | Power Bill: -${:.0f} Corp!", powerBill);
+            ctx.ui.toastText = fmt::format("IDLE SHIFT (Grade F -> $0 Pers): HR noticed the 1000-yard stare! | Power: -${:.0f}C", powerBill);
             ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
             ctx.ui.toastTimer = 4.2f;
-            audio.PlayAlert();
+            audio.PlaySadTrombone();
         } else {
             const double gradeMult = GetShiftGradeMultiplier(grade);
             const double careerBonus = 1.0 + static_cast<double>(std::max(0, ctx.campaign.chapter - 1)) * 0.10;
+            const double standupMult = (econ.bossStandupBonusTimer > 0.0f) ? 1.15 : 1.0;
             const double retainer = diff.shiftRetainerPersonal * careerBonus;
             const double rawShare = std::round(econ.shiftRevenueAccum * static_cast<double>(econ.salaryRateFraction));
             const double corpShare = std::min(std::max(0.0, ctx.economy.companyMoney - 60.0), rawShare);
             ctx.economy.companyMoney = std::max(0.0, ctx.economy.companyMoney - corpShare);
-            const double totalPay = std::round((retainer + corpShare) * gradeMult);
+            const double totalPay = std::round((retainer + corpShare) * gradeMult * standupMult);
             ctx.economy.personalMoney += totalPay;
             econ.lastShiftPayout = totalPay;
             econ.shiftRevenueAccum = 0.0;
@@ -407,8 +680,8 @@ void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt) {
             if (grade == 'S') {
                 AddNpcBondXp(ctx, NpcBondId::MR_HALE, 15, audio, true);
             }
-            ctx.ui.toastText = fmt::format("Shift Pay [Grade {}]: +${:.0f} Pers  |  Utility Bill: -${:.0f} Corp",
-                                           grade, totalPay, powerBill);
+            ctx.ui.toastText = fmt::format("Shift Pay [Grade {}{}]: +${:.0f} Pers  |  Utility Bill: -${:.0f} Corp",
+                                           grade, missedStandup ? " - Brief Hale!" : "", totalPay, powerBill);
             ctx.ui.toastColor = (grade == 'S' || grade == 'A')
                                 ? TextureStyleSpec::SCHEM_GREEN
                                 : TextureStyleSpec::UI_AMBER_BTN;
@@ -568,25 +841,55 @@ bool UseInventorySlot(GameContext& ctx, int slotIdx, const AudioBank& audio) {
     } else if (k == InventoryItemKind::CAT_TREATS) {
         if (ctx.world.activeScene != SceneId::INTERIOR_DATACENTER) {
             audio.PlayErrorBuzz();
-            ctx.ui.toastText = "Bring Salmon Cat Treats into the Datacenter Breakroom to feed Bit!";
+            ctx.ui.toastText = "Bring Salmon Cat Treats into the Datacenter to feed Bit!";
             ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
             ctx.ui.toastTimer = 2.8f;
             return false;
         }
-        ctx.world.catHappyTimer = 8.0f;
-        ctx.tech.catPetsCount += 1;
-        ctx.tech.mood = std::min(100.0f, ctx.tech.mood + sp.mood);
-        ctx.tech.stressNoise = std::max(0.0f, ctx.tech.stressNoise - sp.stressRelief);
-        AddNpcBondXp(ctx, NpcBondId::BIT_CAT, 35, audio);
-        NotifyCatPetted(ctx, audio);
-        audio.PlayCatPurr();
-        SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 26.0f},
-                               WorldState::ParticleKind::HEART, 5);
-        SpawnFloatingTextPopup(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 44.0f},
-                               "BIT LOVED IT! +35 BOND", {255, 168, 206, 255});
-        ctx.ui.toastText = "Fed Salmon Cat Treats to Bit! +35 Bit Bond, +15 Mood!";
-        ctx.ui.toastColor = {255, 168, 206, 255};
-        ctx.ui.toastTimer = 3.2f;
+        if (ctx.world.bitMode == WorldState::BitMischiefMode::LOAFING_ON_RACK) {
+            ctx.world.bitMode = WorldState::BitMischiefMode::LOUNGE;
+            ctx.world.bitMischiefTimer = 85.0f;
+            for (auto& npc : ctx.world.npcs) {
+                if (npc.scene == SceneId::INTERIOR_DATACENTER && npc.role == NpcRole::SERVER_CAT) {
+                    TriggerEntityBounce(ctx.world, npc.id, true, 0.38f);
+                    npc.pos = npc.homePos;
+                    break;
+                }
+            }
+            ctx.world.catHappyTimer = 9.0f;
+            ctx.tech.catPetsCount += 1;
+            ctx.server.currentTempC = std::max(ctx.server.ambientTempC + 4.0f, ctx.server.currentTempC - 10.0f);
+            ctx.economy.personalMoney += 20.0;
+            ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 20.0f);
+            ctx.tech.stressNoise = std::max(0.0f, ctx.tech.stressNoise - 10.0f);
+            AddNpcBondXp(ctx, NpcBondId::BIT_CAT, 45, audio);
+            RecordPlayerAction(ctx, 18.0f);
+            NotifyCatPetted(ctx, audio);
+            audio.PlayCatMrrp();
+            audio.PlayCoin();
+            SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 26.0f},
+                                   WorldState::ParticleKind::HEART, 6);
+            SpawnWorldSpeechBubble(ctx.world, SceneId::INTERIOR_DATACENTER, {ctx.tech.pos.x, ctx.tech.pos.y - 46.0f},
+                                   "SALMON BRIBE ACCEPTED!", 3.0f, {255, 228, 230, 255}, TextureStyleSpec::SCHEM_GREEN);
+            ctx.ui.toastText = "Salmon Bribe coaxed Bit off the Rack! +$20 Pers, +20 Mood, +45 Bit Bond & -10C!";
+            ctx.ui.toastColor = {255, 168, 206, 255};
+            ctx.ui.toastTimer = 3.6f;
+        } else {
+            ctx.world.catHappyTimer = 8.0f;
+            ctx.tech.catPetsCount += 1;
+            ctx.tech.mood = std::min(100.0f, ctx.tech.mood + sp.mood);
+            ctx.tech.stressNoise = std::max(0.0f, ctx.tech.stressNoise - sp.stressRelief);
+            AddNpcBondXp(ctx, NpcBondId::BIT_CAT, 35, audio);
+            NotifyCatPetted(ctx, audio);
+            audio.PlayCatPurr();
+            SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 26.0f},
+                                   WorldState::ParticleKind::HEART, 5);
+            SpawnFloatingTextPopup(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 44.0f},
+                                   "BIT LOVED IT! +35 BOND", {255, 168, 206, 255});
+            ctx.ui.toastText = "Fed Salmon Cat Treats to Bit! +35 Bit Bond, +15 Mood!";
+            ctx.ui.toastColor = {255, 168, 206, 255};
+            ctx.ui.toastTimer = 3.2f;
+        }
     } else if (k == InventoryItemKind::TAKEOUT_RAMEN) {
         ctx.tech.hunger = std::min(100.0f, ctx.tech.hunger + sp.hunger);
         ctx.tech.energy = std::min(100.0f, ctx.tech.energy + sp.energy);
@@ -598,10 +901,11 @@ bool UseInventorySlot(GameContext& ctx, int slotIdx, const AudioBank& audio) {
         AddNpcBondXp(ctx, NpcBondId::MAYA, mayaXp, audio);
         audio.PlayEatCrunch();
         if (atHome) {
+            RecordHomeVisitHarmony(ctx, audio, true);
             PushFamilyMsg(ctx.economy, "Maya", "Warm takeout ramen right at home?! You're the best!", true);
             SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 28.0f},
                                    WorldState::ParticleKind::HEART, 5);
-            ctx.ui.toastText = "Shared Takeout Ramen with Maya at Home! +24 Maya Bond & +16 Family!";
+            ctx.ui.toastText = "Shared Takeout Ramen with Maya at Home! +24 Maya Bond, +16 Family & Home Harmony!";
         } else {
             ctx.ui.toastText = "Ate Takeout Ramen on shift (+35 Food, +15 Energy). Tip: Share at Home for 2x Maya Bond!";
         }
@@ -615,18 +919,20 @@ bool UseInventorySlot(GameContext& ctx, int slotIdx, const AudioBank& audio) {
         if (sp.stressRelief > 0.0f) {
             ctx.tech.stressNoise = std::max(0.0f, ctx.tech.stressNoise - sp.stressRelief);
         }
-        if (sp.speedBoostSec > 0.0f) {
-            ctx.tech.coffeeBoostTimer = std::max(ctx.tech.coffeeBoostTimer, sp.speedBoostSec);
-        }
         if (sp.isDrink) audio.PlayDrinkSip();
         else audio.PlayEatCrunch();
+        if (sp.speedBoostSec > 0.0f) {
+            RegisterCaffeineIntake(ctx, sp.speedBoostSec, audio);
+        }
         SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 28.0f},
                                WorldState::ParticleKind::SPARKLE, 3);
         SpawnFloatingTextPopup(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 44.0f},
                                fmt::format("USED {}!", sp.shortTag), TextureStyleSpec::SCHEM_GREEN);
-        ctx.ui.toastText = fmt::format("Enjoyed {}: {}!", sp.name, sp.effectDesc);
-        ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
-        ctx.ui.toastTimer = 2.6f;
+        if (ctx.tech.caffeineJitterTimer <= 21.5f) {
+            ctx.ui.toastText = fmt::format("Enjoyed {}: {}!", sp.name, sp.effectDesc);
+            ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+            ctx.ui.toastTimer = 2.6f;
+        }
     }
 
     sl.kind = InventoryItemKind::NONE;
@@ -688,22 +994,31 @@ bool BuyPortableAirCan(GameContext& ctx, const AudioBank& audio) {
 }
 
 bool BuyFoodOrDrink(GameContext& ctx, int itemId, const AudioBank& audio) {
+    auto applySamCoupon = [&](double basePrice) -> double {
+        return ctx.economy.samDiscountActive ? std::round(basePrice * 0.80) : basePrice;
+    };
     if (itemId == 0) {
-        if (!SpendPersonal(ctx, 8.0, audio)) return false;
+        const double price = applySamCoupon(8.0);
+        if (!SpendPersonal(ctx, price, audio)) return false;
+        ctx.economy.samDiscountActive = false;
         audio.PlayCashRegister();
         if (AddItemToInventory(ctx, InventoryItemKind::ICED_ESPRESSO, audio, false)) return true;
         ctx.tech.energy = std::min(100.0f, ctx.tech.energy + 24.0f);
         ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 9.0f);
-        ctx.tech.coffeeBoostTimer = 35.0f;
         audio.PlayDrinkSip();
+        RegisterCaffeineIntake(ctx, 35.0f, audio);
         RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
-        ctx.ui.toastText = "Bag Full (5/5) -> Drank Iced Espresso now (+24 Energy, 35s Boost)!";
-        ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
-        ctx.ui.toastTimer = 2.6f;
+        if (ctx.tech.caffeineJitterTimer <= 21.5f) {
+            ctx.ui.toastText = "Bag Full (5/5) -> Drank Iced Espresso now (+24 Energy, 35s Boost)!";
+            ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+            ctx.ui.toastTimer = 2.6f;
+        }
         return true;
     }
     if (itemId == 1) {
-        if (!SpendPersonal(ctx, 14.0, audio)) return false;
+        const double price = applySamCoupon(14.0);
+        if (!SpendPersonal(ctx, price, audio)) return false;
+        ctx.economy.samDiscountActive = false;
         audio.PlayCashRegister();
         if (AddItemToInventory(ctx, InventoryItemKind::BENTO_BOX, audio, false)) return true;
         ctx.tech.hunger = std::min(100.0f, ctx.tech.hunger + 50.0f);
@@ -717,7 +1032,9 @@ bool BuyFoodOrDrink(GameContext& ctx, int itemId, const AudioBank& audio) {
         return true;
     }
     if (itemId == 2) {
-        if (!SpendPersonal(ctx, 22.0, audio)) return false;
+        const double price = applySamCoupon(22.0);
+        if (!SpendPersonal(ctx, price, audio)) return false;
+        ctx.economy.samDiscountActive = false;
         audio.PlayCashRegister();
         ctx.economy.groceriesStock += 2;
         ctx.economy.familyHappiness = std::min(100.0f, ctx.economy.familyHappiness + 10.0f);
@@ -726,13 +1043,15 @@ bool BuyFoodOrDrink(GameContext& ctx, int itemId, const AudioBank& audio) {
         AddNpcBondXp(ctx, NpcBondId::MAYA, 12, audio);
         AddNpcBondXp(ctx, NpcBondId::MERCHANTS, 8, audio, true);
         RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
-        ctx.ui.toastText = "Family Groceries ($22 Pers): +2 Pantry Stock & +10 Family Happiness!";
+        ctx.ui.toastText = fmt::format("Family Groceries (${:.0f} Pers): +2 Pantry Stock & +10 Family Happiness!", price);
         ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
         ctx.ui.toastTimer = 3.0f;
         return true;
     }
     if (itemId == 3) {
-        if (!SpendPersonal(ctx, 10.0, audio)) return false;
+        const double price = applySamCoupon(10.0);
+        if (!SpendPersonal(ctx, price, audio)) return false;
+        ctx.economy.samDiscountActive = false;
         audio.PlayCashRegister();
         if (AddItemToInventory(ctx, InventoryItemKind::TRAIL_MIX, audio, false)) return true;
         ctx.tech.hunger = std::min(100.0f, ctx.tech.hunger + 32.0f);
@@ -746,14 +1065,16 @@ bool BuyFoodOrDrink(GameContext& ctx, int itemId, const AudioBank& audio) {
         return true;
     }
     if (itemId == 4) {
-        if (!SpendPersonal(ctx, 16.0, audio)) return false;
+        const double price = applySamCoupon(16.0);
+        if (!SpendPersonal(ctx, price, audio)) return false;
+        ctx.economy.samDiscountActive = false;
         audio.PlayCashRegister();
         ctx.economy.groceriesStock += 1;
         ctx.economy.familyHappiness = std::min(100.0f, ctx.economy.familyHappiness + 8.0f);
         ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 10.0f);
         PushFamilyMsg(ctx.economy, "Maya", "This artisan coffee roast smells amazing at home!", true);
         RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
-        ctx.ui.toastText = "Fresh Roast Coffee Tin ($16 Pers): +1 Pantry, +8 Family, +10 Mood!";
+        ctx.ui.toastText = fmt::format("Fresh Roast Coffee Tin (${:.0f} Pers): +1 Pantry, +8 Family, +10 Mood!", price);
         ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
         ctx.ui.toastTimer = 2.8f;
         return true;
@@ -771,7 +1092,9 @@ bool BuyDinerMeal(GameContext& ctx, int itemId, const AudioBank& audio) {
     };
     if (itemId < 0 || itemId >= 4) return false;
     const DinerSpec& m = kMeals[itemId];
-    if (!SpendPersonal(ctx, m.price, audio)) return false;
+    const double effPrice = ctx.economy.samDiscountActive ? std::round(m.price * 0.80) : m.price;
+    if (!SpendPersonal(ctx, effPrice, audio)) return false;
+    ctx.economy.samDiscountActive = false;
     audio.PlayCashRegister();
     AddNpcBondXp(ctx, NpcBondId::MERCHANTS, 8, audio, true);
     if (AddItemToInventory(ctx, m.bagKind, audio, false)) {
@@ -805,9 +1128,11 @@ bool BuyEspressoItem(GameContext& ctx, int itemId, const AudioBank& audio) {
     if (itemId < 0 || itemId >= 4) return false;
     const CafeSpec& c = kCafe[itemId];
     const bool freeComp = (GetNpcHeartLevel(ctx, NpcBondId::MERCHANTS) >= 4 && !ctx.campaign.freeEspressoUsedToday);
-    const double effPrice = freeComp ? 0.0 : c.price;
+    const double discPrice = ctx.economy.samDiscountActive ? std::round(c.price * 0.80) : c.price;
+    const double effPrice = freeComp ? 0.0 : discPrice;
     if (effPrice > 0.0) {
         if (!SpendPersonal(ctx, effPrice, audio)) return false;
+        ctx.economy.samDiscountActive = false;
     } else {
         ctx.campaign.freeEspressoUsedToday = true;
     }
@@ -820,12 +1145,14 @@ bool BuyEspressoItem(GameContext& ctx, int itemId, const AudioBank& audio) {
     ctx.tech.energy = std::min(100.0f, ctx.tech.energy + c.energy);
     ctx.tech.mood   = std::min(100.0f, ctx.tech.mood + c.mood);
     if (c.stress > 0.0f) ctx.tech.stressNoise = std::max(0.0f, ctx.tech.stressNoise - c.stress);
-    if (c.boost > 0.0f) ctx.tech.coffeeBoostTimer = std::max(ctx.tech.coffeeBoostTimer, c.boost);
     audio.PlayDrinkSip();
+    if (c.boost > 0.0f) RegisterCaffeineIntake(ctx, c.boost, audio);
     RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
-    ctx.ui.toastText = fmt::format("Bag Full -> Enjoyed {} at patio (+{:.0f} Energy)!", c.name, c.energy);
-    ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
-    ctx.ui.toastTimer = 2.8f;
+    if (ctx.tech.caffeineJitterTimer <= 21.5f) {
+        ctx.ui.toastText = fmt::format("Bag Full -> Enjoyed {} at patio (+{:.0f} Energy)!", c.name, c.energy);
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+        ctx.ui.toastTimer = 2.8f;
+    }
     return true;
 }
 
@@ -838,6 +1165,9 @@ bool BuyVendingItem(GameContext& ctx, int itemId, const AudioBank& audio) {
         {9.0, 40.0f, 16.0f, 10.0f,  0.0f, "Chilled Bento Pack", InventoryItemKind::BENTO_BOX}
     };
     if (itemId < 0 || itemId >= 4) return false;
+    // Never lose a previously stuck item if player buys another item first
+    FlushStuckVendingItemSafe(ctx, audio);
+
     const VendSpec& sp = kSpecs[itemId];
     if (ctx.economy.personalMoney + 0.001 < sp.price) {
         audio.PlayErrorBuzz();
@@ -850,8 +1180,25 @@ bool BuyVendingItem(GameContext& ctx, int itemId, const AudioBank& audio) {
         return false;
     }
     ctx.economy.personalMoney -= sp.price;
-    audio.PlayVending();
+    ctx.ui.vendingPurchaseCount += 1;
     ctx.ui.vendingLastFailed = false;
+
+    // v3.1 Comedic Stuck Vending Coil! (Starts on purchase #2+ so 1st purchase always drops cleanly!)
+    if (ctx.ui.vendingPurchaseCount >= 2 && (ctx.ui.vendingPurchaseCount % 3 == 2)) {
+        ctx.ui.vendingItemStuck = true;
+        ctx.ui.vendingStuckKind = sp.bagKind;
+        ctx.ui.vendingStuckName = sp.name;
+        ctx.ui.vendingShakeAnimTimer = 0.25f;
+        audio.PlayBoing();
+        ctx.ui.vendingLastDispensed = fmt::format("STUCK ON COIL B4! {} is dangling (-${:.0f} Pers) - SHAKE MACHINE!",
+                                                  sp.name, sp.price);
+        ctx.ui.toastText = fmt::format("{} jammed on the vending spiral! Hit SHAKE MACHINE! [SPACE]!", sp.name);
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
+        ctx.ui.toastTimer = 3.2f;
+        return true;
+    }
+
+    audio.PlayVending();
     if (AddItemToInventory(ctx, sp.bagKind, audio, true)) {
         ctx.ui.vendingLastDispensed = fmt::format("Dispensed & Pocketed {} in Backpack (-${:.0f} Pers)", sp.name, sp.price);
         ctx.ui.toastText = fmt::format("Pocketed {} (${:.0f} Pers) - Press [1]-[5] to use anytime!", sp.name, sp.price);
@@ -862,15 +1209,17 @@ bool BuyVendingItem(GameContext& ctx, int itemId, const AudioBank& audio) {
     ctx.tech.hunger = std::min(100.0f, ctx.tech.hunger + sp.hunger);
     ctx.tech.energy = std::min(100.0f, ctx.tech.energy + sp.energy);
     ctx.tech.mood   = std::min(100.0f, ctx.tech.mood + sp.mood);
-    if (sp.boost > 0.0f) ctx.tech.coffeeBoostTimer = std::max(ctx.tech.coffeeBoostTimer, sp.boost);
     if (sp.hunger > 0.0f) audio.PlayEatCrunch();
     else audio.PlayDrinkSip();
+    if (sp.boost > 0.0f) RegisterCaffeineIntake(ctx, sp.boost, audio);
     RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
     ctx.ui.vendingLastDispensed = fmt::format("Bag Full -> Consumed {} immediately (-${:.0f} Pers)", sp.name, sp.price);
-    ctx.ui.toastText = fmt::format("{} (${:.0f} Pers): +{:.0f} Food, +{:.0f} Energy, +{:.0f} Mood!",
-                                   sp.name, sp.price, sp.hunger, sp.energy, sp.mood);
-    ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
-    ctx.ui.toastTimer = 2.8f;
+    if (ctx.tech.caffeineJitterTimer <= 21.5f) {
+        ctx.ui.toastText = fmt::format("{} (${:.0f} Pers): +{:.0f} Food, +{:.0f} Energy, +{:.0f} Mood!",
+                                       sp.name, sp.price, sp.hunger, sp.energy, sp.mood);
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+        ctx.ui.toastTimer = 2.8f;
+    }
     return true;
 }
 
@@ -1084,6 +1433,514 @@ void SpawnFloatingTextPopup(WorldState& world, SceneId scene, sf::Vector2f world
     world.textPopups.push_back(pop);
 }
 
+void SpawnWorldSpeechBubble(WorldState& world, SceneId scene, sf::Vector2f worldPos,
+                            const std::string& text, float durationSec,
+                            sf::Color bg, sf::Color border) {
+    if (text.empty()) return;
+    if (world.speechBubbles.size() >= 4) {
+        world.speechBubbles.erase(world.speechBubbles.begin());
+    }
+    WorldState::WorldSpeechBubble b;
+    b.scene = scene;
+    b.pos = worldPos;
+    b.text = text;
+    b.bgColor = bg;
+    b.borderColor = border;
+    b.textColor = TextureStyleSpec::UI_INK;
+    b.maxLife = std::max(1.2f, durationSec);
+    b.life = b.maxLife;
+    world.speechBubbles.push_back(b);
+}
+
+void TriggerEntityBounce(WorldState& world, int entityId, bool isNpc, float durationSec) {
+    world.bounceEntityId = entityId;
+    world.bounceIsNpc = isNpc;
+    world.bounceTimer = std::max(0.12f, durationSec);
+}
+
+void RegisterCaffeineIntake(GameContext& ctx, float boostSec, const AudioBank& audio) {
+    ctx.tech.caffeineStacks = std::min(4, ctx.tech.caffeineStacks + 1);
+    ctx.tech.coffeeBoostTimer = std::max(ctx.tech.coffeeBoostTimer, boostSec);
+    ctx.tech.caffeineCrashTimer = 0.0f;
+    if (ctx.tech.caffeineStacks >= 2) {
+        ctx.tech.caffeineJitterTimer = 22.0f;
+        ctx.tech.caffeineQuipTimer = 1.6f;
+        ctx.tech.stamina = ctx.tech.maxStamina;
+        audio.PlayFlowChime(4);
+        SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 28.0f},
+                               WorldState::ParticleKind::SPARKLE, 6);
+        SpawnWorldSpeechBubble(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 46.0f},
+                               "TURBO JITTERS!! +20% SPD!", 3.0f,
+                               {254, 243, 199, 255}, TextureStyleSpec::SCHEM_AMBER);
+        ctx.ui.toastText = "OVER-CAFFEINATED TURBO JITTERS! +20% Walk & Work Speed + Full Stamina (22s)!";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
+        ctx.ui.toastTimer = 3.6f;
+    }
+    RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
+}
+
+void FlushStuckVendingItemSafe(GameContext& ctx, const AudioBank& audio) {
+    if (!ctx.ui.vendingItemStuck || ctx.ui.vendingStuckKind == InventoryItemKind::NONE) return;
+    const InventoryItemKind kind = ctx.ui.vendingStuckKind;
+    const std::string name = ctx.ui.vendingStuckName;
+    ctx.ui.vendingItemStuck = false;
+    ctx.ui.vendingStuckKind = InventoryItemKind::NONE;
+    ctx.ui.vendingStuckName.clear();
+    if (!AddItemToInventory(ctx, kind, audio, true)) {
+        const auto& sp = GetInventoryItemSpec(kind);
+        ctx.tech.hunger = std::min(100.0f, ctx.tech.hunger + sp.hunger);
+        ctx.tech.energy = std::min(100.0f, ctx.tech.energy + sp.energy);
+        ctx.tech.mood = std::min(100.0f, ctx.tech.mood + sp.mood);
+    }
+    ctx.ui.vendingLastDispensed = fmt::format("{} finally dropped loose into your hands!", name);
+}
+
+bool ShakeStuckVendingMachine(GameContext& ctx, const AudioBank& audio) {
+    if (!ctx.ui.vendingItemStuck || ctx.ui.vendingStuckKind == InventoryItemKind::NONE) return false;
+    const InventoryItemKind stuckKind = ctx.ui.vendingStuckKind;
+    const std::string stuckName = ctx.ui.vendingStuckName;
+    ctx.ui.vendingItemStuck = false;
+    ctx.ui.vendingStuckKind = InventoryItemKind::NONE;
+    ctx.ui.vendingStuckName.clear();
+    ctx.ui.vendingShakeAnimTimer = 0.48f;
+    ctx.world.cameraShake = std::max(ctx.world.cameraShake, 4.5f);
+    audio.PlayPercussiveBonk();
+
+    // Always deliver the item the player paid for!
+    const bool pocketedPaid = AddItemToInventory(ctx, stuckKind, audio, true);
+    if (!pocketedPaid) {
+        const auto& sp = GetInventoryItemSpec(stuckKind);
+        ctx.tech.hunger = std::min(100.0f, ctx.tech.hunger + sp.hunger);
+        ctx.tech.energy = std::min(100.0f, ctx.tech.energy + sp.energy);
+        ctx.tech.mood = std::min(100.0f, ctx.tech.mood + sp.mood);
+    }
+
+    // 75% Bonus Snack Jackpot vs 25% goofy tilt alarm!
+    const bool jackpot = ((ctx.ui.vendingPurchaseCount + ctx.economy.dayNumber) % 4 != 0);
+    if (jackpot) {
+        const InventoryItemKind bonusKind = (ctx.ui.vendingPurchaseCount % 2 == 0)
+                                          ? InventoryItemKind::CHIPS_BAG
+                                          : InventoryItemKind::WATER_BOTTLE;
+        const auto& bSpec = GetInventoryItemSpec(bonusKind);
+        AddItemToInventory(ctx, bonusKind, audio, true);
+        ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 10.0f);
+        audio.PlayFanfare();
+        SpawnWorldSpeechBubble(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 44.0f},
+                               "JACKPOT! FREE BONUS SNACK!", 3.0f,
+                               {220, 252, 231, 255}, TextureStyleSpec::SCHEM_GREEN);
+        ctx.ui.vendingLastDispensed = fmt::format("JACKPOT! Shook loose {} + FREE {}!", stuckName, bSpec.name);
+        ctx.ui.toastText = fmt::format("VENDING JACKPOT! Got {} + FREE {} (+10 Mood)!", stuckName, bSpec.name);
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+    } else {
+        ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 5.0f);
+        audio.PlayBoing();
+        SpawnWorldSpeechBubble(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 44.0f},
+                               "BEEP! DO NOT TILT!", 2.8f,
+                               {254, 243, 199, 255}, TextureStyleSpec::SCHEM_AMBER);
+        ctx.ui.vendingLastDispensed = fmt::format("TILT ALARM! Got {}, machine indignantly beeped at you (+5 Mood).", stuckName);
+        ctx.ui.toastText = fmt::format("Machine yelled 'TILT!' - still got your {} (+5 Mood)!", stuckName);
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
+    }
+    ctx.ui.toastTimer = 3.2f;
+    RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
+    return true;
+}
+
+bool InteractOfficePrinter(GameContext& ctx, const AudioBank& audio) {
+    sf::Vector2f printerPos = {ctx.tech.pos.x, ctx.tech.pos.y - 28.0f};
+    int printerPropId = -1;
+    for (const auto& pr : ctx.world.props) {
+        if (pr.scene == SceneId::INTERIOR_DATACENTER && pr.kind == PropKind::OFFICE_PRINTER) {
+            printerPropId = pr.id;
+            printerPos = {pr.visualRect.position.x + pr.visualRect.size.x * 0.5f, pr.visualRect.position.y + 6.0f};
+            break;
+        }
+    }
+    if (printerPropId >= 0) TriggerEntityBounce(ctx.world, printerPropId, false, 0.36f);
+
+    if (ctx.world.printerJammed) {
+        ctx.world.printerJammed = false;
+        ctx.world.printerJamTimer = 115.0f;
+        ctx.world.cameraShake = std::max(ctx.world.cameraShake, 4.0f);
+        const double tip = (ctx.economy.homeHarmonyTimer > 0.0f) ? 18.0 : 16.0;
+        ctx.economy.personalMoney += tip;
+        ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 12.0f);
+        ctx.tech.stressNoise = std::max(0.0f, ctx.tech.stressNoise - 10.0f);
+        RecordPlayerAction(ctx, 10.0f);
+        AddNpcBondXp(ctx, NpcBondId::MR_HALE, 8, audio, true);
+        audio.PlayPercussiveBonk();
+        audio.PlayCoin();
+        SpawnFloatingParticles(ctx.world, SceneId::INTERIOR_DATACENTER, printerPos, WorldState::ParticleKind::SPARKLE, 5);
+        SpawnWorldSpeechBubble(ctx.world, SceneId::INTERIOR_DATACENTER, {printerPos.x, printerPos.y - 18.0f},
+                               "*WHACK* FIXED IT!", 2.8f, {220, 252, 231, 255}, TextureStyleSpec::SCHEM_GREEN);
+        ctx.ui.toastText = fmt::format("Percussive Maintenance cured 'PC LOAD LETTER'! +${:.0f} Pers, +12 Mood, -10 Stress!", tip);
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+        ctx.ui.toastTimer = 3.4f;
+        RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
+        return true;
+    }
+
+    if (ctx.world.printerMemoCooldown > 0.0f) {
+        audio.PlayClick();
+        ctx.ui.toastText = fmt::format("Office Printer is humming peacefully (next IT memo in {:.0f}s).", ctx.world.printerMemoCooldown);
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_BLUE;
+        ctx.ui.toastTimer = 2.0f;
+        return false;
+    }
+    ctx.world.printerMemoCooldown = 10.0f;
+    static constexpr const char* kMemos[5] = {
+        "HR MEMO: Please stop naming GPU clusters after snacks.",
+        "IT POLICY #42: 'Have you tried turning it off and on again?'",
+        "HALE MEMO: Synergy KPIs up 400%. Still nobody knows what synergy is.",
+        "FACILITIES: Whoever fed Bit espresso, he is vibrating through drywall.",
+        "SECURITY ALERT: 'Password123' is no longer compliant. Try 'Password124'."
+    };
+    const int mi = (static_cast<int>(ctx.simTime * 5.0) + ctx.economy.dayNumber) % 5;
+    audio.PlayTicketPing();
+    ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 3.0f);
+    SpawnWorldSpeechBubble(ctx.world, SceneId::INTERIOR_DATACENTER, {printerPos.x, printerPos.y - 18.0f},
+                           "*BZZZT* MEMO PRINTED!", 2.4f, TextureStyleSpec::UI_PARCHMENT, TextureStyleSpec::OUTLINE_PLUM);
+    ctx.ui.toastText = kMemos[mi];
+    ctx.ui.toastColor = TextureStyleSpec::SCHEM_TAB_CYAN;
+    ctx.ui.toastTimer = 3.8f;
+    return true;
+}
+
+void TriggerBitMischief(GameContext& ctx, WorldState::BitMischiefMode forceMode, const AudioBank& audio) {
+    WorldState::BitMischiefMode mode = forceMode;
+    if (mode == WorldState::BitMischiefMode::LOUNGE) {
+        mode = WorldState::BitMischiefMode::LOAFING_ON_RACK;
+    }
+    ctx.world.bitMode = mode;
+    ctx.world.bitMischiefTimer = 80.0f;
+    ctx.world.bitQuipTimer = 5.0f;
+
+    sf::Vector2f targetPos = {4.5f * 32.0f, 6.0f * 32.0f};
+    if (mode == WorldState::BitMischiefMode::LOAFING_ON_RACK) {
+        ctx.world.bitTargetCluster = 0;
+        for (const auto& pr : ctx.world.props) {
+            if (pr.scene == SceneId::INTERIOR_DATACENTER && pr.kind == PropKind::SERVER_RACK) {
+                targetPos = {pr.visualRect.position.x + pr.visualRect.size.x * 0.5f,
+                             pr.visualRect.position.y + pr.visualRect.size.y * 0.65f};
+                ctx.world.bitTargetCluster = std::max(0, pr.clusterRef);
+                break;
+            }
+        }
+    } else {
+        for (const auto& pr : ctx.world.props) {
+            if (pr.scene == SceneId::INTERIOR_DATACENTER && pr.kind == PropKind::NOC_DESK) {
+                targetPos = {pr.visualRect.position.x + pr.visualRect.size.x * 0.5f,
+                             pr.visualRect.position.y + pr.visualRect.size.y * 0.55f};
+                break;
+            }
+        }
+    }
+
+    for (auto& npc : ctx.world.npcs) {
+        if (npc.scene == SceneId::INTERIOR_DATACENTER && npc.role == NpcRole::SERVER_CAT) {
+            npc.pos = targetPos;
+            npc.isMoving = false;
+            TriggerEntityBounce(ctx.world, npc.id, true, 0.36f);
+            break;
+        }
+    }
+    audio.PlayCatMrrp();
+    if (mode == WorldState::BitMischiefMode::LOAFING_ON_RACK) {
+        SpawnWorldSpeechBubble(ctx.world, SceneId::INTERIOR_DATACENTER, {targetPos.x, targetPos.y - 44.0f},
+                               "*TOASTY LOAF* (+5.5C!)", 3.2f, {255, 241, 214, 255}, TextureStyleSpec::SCHEM_HEAT);
+        ctx.ui.toastText = "BIT GREMLIN ALERT: Bit is loafing on the warm Server Rack (+5.5C)! Pet [E] or bribe with Cat Treats!";
+    } else {
+        SpawnWorldSpeechBubble(ctx.world, SceneId::INTERIOR_DATACENTER, {targetPos.x, targetPos.y - 44.0f},
+                               "jjjjjjjjjjj *TYPE*", 3.2f, {224, 242, 254, 255}, TextureStyleSpec::SCHEM_BLUE);
+        ctx.ui.toastText = "BIT GREMLIN ALERT: Bit is typing on your NOC Keyboard! Scoop him up [E] at Admin Desk!";
+    }
+    ctx.ui.toastColor = {255, 168, 206, 255};
+    ctx.ui.toastTimer = 4.0f;
+}
+
+bool ResolveBitKeyboardMischief(GameContext& ctx, const AudioBank& audio) {
+    if (ctx.world.bitMode != WorldState::BitMischiefMode::TYPING_ON_KEYBOARD) return false;
+    ctx.world.bitMode = WorldState::BitMischiefMode::LOUNGE;
+    ctx.world.bitMischiefTimer = 85.0f;
+    sf::Vector2f deskPos = {ctx.tech.pos.x, ctx.tech.pos.y - 26.0f};
+    for (auto& npc : ctx.world.npcs) {
+        if (npc.scene == SceneId::INTERIOR_DATACENTER && npc.role == NpcRole::SERVER_CAT) {
+            deskPos = {npc.pos.x, npc.pos.y - 28.0f};
+            TriggerEntityBounce(ctx.world, npc.id, true, 0.36f);
+            npc.pos = npc.homePos;
+            break;
+        }
+    }
+    ctx.world.catHappyTimer = 5.0f;
+    ctx.tech.catPetsCount += 1;
+    audio.PlayCatMrrp();
+    RecordPlayerAction(ctx, 12.0f);
+
+    const bool neuralWeight = (ctx.tech.catPetsCount % 2 == 1);
+    if (neuralWeight) {
+        ctx.server.felineWeightBoostTimer = 30.0f;
+        ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 10.0f);
+        AddNpcBondXp(ctx, NpcBondId::BIT_CAT, 18, audio);
+        audio.PlayFanfare();
+        SpawnFloatingParticles(ctx.world, SceneId::INTERIOR_DATACENTER, deskPos, WorldState::ParticleKind::SPARKLE, 5);
+        SpawnWorldSpeechBubble(ctx.world, SceneId::INTERIOR_DATACENTER, {deskPos.x, deskPos.y - 16.0f},
+                               "PAW OPTIMIZED! +10% $/TOK!", 3.2f, {220, 252, 231, 255}, TextureStyleSpec::SCHEM_GREEN);
+        ctx.ui.toastText = "BIT ACCIDENTALLY OPTIMIZED NEURAL WEIGHTS! +10% Server $/TOK for 30s!";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+    } else {
+        ctx.economy.personalMoney += 10.0;
+        ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 12.0f);
+        AddNpcBondXp(ctx, NpcBondId::BIT_CAT, 16, audio);
+        audio.PlayCoin();
+        SpawnFloatingParticles(ctx.world, SceneId::INTERIOR_DATACENTER, deskPos, WorldState::ParticleKind::HEART, 5);
+        SpawnWorldSpeechBubble(ctx.world, SceneId::INTERIOR_DATACENTER, {deskPos.x, deskPos.y - 16.0f},
+                               "EMAILED HALE: 'MEOW'!", 3.2f, {255, 228, 230, 255}, TextureStyleSpec::SCHEM_AMBER);
+        ctx.ui.toastText = "Bit emailed 'meow' to Mr. Hale - Hale replied 'Bold Q3 vision!' (+$10 Pers, +12 Mood)!";
+        ctx.ui.toastColor = {255, 168, 206, 255};
+    }
+    ctx.ui.toastTimer = 4.0f;
+    RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
+    return true;
+}
+
+void RecordHomeVisitHarmony(GameContext& ctx, const AudioBank& audio, bool silent) {
+    const bool curedHomesick = (ctx.economy.daysSinceHomeVisit >= 2);
+    ctx.economy.daysSinceHomeVisit = 0;
+    ctx.economy.homeHarmonyTimer = 180.0f;
+    RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
+    if (!silent) {
+        SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 28.0f},
+                               WorldState::ParticleKind::HEART, 4);
+        SpawnWorldSpeechBubble(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 46.0f},
+                               curedHomesick ? "HOMESICK CURED! +15% TIPS!" : "HOME HARMONY! +15% TIPS!",
+                               3.0f, {255, 228, 230, 255}, TextureStyleSpec::SCHEM_GREEN);
+        if (curedHomesick) {
+            audio.PlayHeal();
+            ctx.ui.toastText = "Visited Maya at Home! Homesick Distraction cleared + 180s Home Harmony (+15% Tips)!";
+            ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+            ctx.ui.toastTimer = 3.4f;
+        }
+    }
+}
+
+bool ResolveBossStandup(GameContext& ctx, bool choseSynergyPitch, const AudioBank& audio) {
+    if (!ctx.economy.bossStandupPending && ctx.economy.lastStandupDay >= ctx.economy.dayNumber) {
+        audio.PlayClick();
+        ctx.ui.toastText = "Today's Executive CTO Standup is already logged with Mr. Hale!";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
+        ctx.ui.toastTimer = 2.4f;
+        return false;
+    }
+    ctx.economy.bossStandupPending = false;
+    ctx.economy.lastStandupDay = ctx.economy.dayNumber;
+    ctx.economy.personalMoney += 15.0;
+    RecordPlayerAction(ctx, 14.0f);
+    AddNpcBondXp(ctx, NpcBondId::MR_HALE, 15, audio);
+    audio.PlayCoin();
+
+    sf::Vector2f halePos = {ctx.tech.pos.x, ctx.tech.pos.y - 36.0f};
+    for (const auto& npc : ctx.world.npcs) {
+        if (npc.scene == SceneId::INTERIOR_DATACENTER && npc.role == NpcRole::BOSS) {
+            halePos = {npc.pos.x, npc.pos.y - 40.0f};
+            TriggerEntityBounce(ctx.world, npc.id, true, 0.34f);
+            break;
+        }
+    }
+
+    if (choseSynergyPitch) {
+        ctx.economy.bossStandupBonusTimer = 180.0f;
+        SpawnWorldSpeechBubble(ctx.world, SceneId::INTERIOR_DATACENTER, halePos,
+                               "LOVE THE SYNERGY! +15% PAY!", 3.2f,
+                               {254, 243, 199, 255}, TextureStyleSpec::SCHEM_AMBER);
+        ctx.ui.toastText = "CTO Standup Cleared: Buzzword Synergy approved! +$15 Pers & +15% Shift Pay (180s)!";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+    } else {
+        ctx.economy.bossRushBillingTimer = 45.0f;
+        audio.PlayFlowChime(3);
+        SpawnWorldSpeechBubble(ctx.world, SceneId::INTERIOR_DATACENTER, halePos,
+                               "SHIP THE DEMO! +25% $/TOK!", 3.2f,
+                               {224, 242, 254, 255}, TextureStyleSpec::SCHEM_TAB_CYAN);
+        ctx.ui.toastText = "CTO Standup Cleared: Client Rush Demo live! +$15 Pers & +25% Server $/TOK (45s)!";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_TAB_CYAN;
+    }
+    ctx.ui.toastTimer = 3.8f;
+    return true;
+}
+
+bool ReceiveDoctorErgoClearance(GameContext& ctx, const AudioBank& audio) {
+    const double disc = (GetNpcHeartLevel(ctx, NpcBondId::DR_VANCE) >= 2) ? 0.70 : 1.0;
+    const double price = std::round(15.0 * disc);
+    if (!SpendPersonal(ctx, price, audio)) return false;
+    ctx.tech.chronicStrain = 0.0f;
+    ctx.tech.ergoClearanceTimer = 180.0f;
+    ctx.tech.stressNoise = std::max(0.0f, ctx.tech.stressNoise - 25.0f);
+    ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 12.0f);
+    const float baseMaxStam = (GetNpcHeartLevel(ctx, NpcBondId::DR_VANCE) >= 4) ? 120.0f : 100.0f;
+    ctx.tech.maxStamina = baseMaxStam;
+    ctx.tech.stamina = ctx.tech.maxStamina;
+    AddNpcBondXp(ctx, NpcBondId::DR_VANCE, 18, audio);
+    RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
+    audio.PlayHeal();
+    SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 30.0f},
+                           WorldState::ParticleKind::SPARKLE, 5);
+    SpawnWorldSpeechBubble(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 46.0f},
+                           "CLEARED! PEAK ERGONOMICS!", 3.2f,
+                           {220, 252, 231, 255}, TextureStyleSpec::SCHEM_GREEN);
+    ctx.ui.toastText = fmt::format("Dr. Vance Ergonomic Clearance (${:.0f} Pers): 0% Strain, +15% Walk Speed & 0% Fumble (180s)!", price);
+    ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+    ctx.ui.toastTimer = 3.8f;
+    NotifySelfCareUsed(ctx, audio);
+    return true;
+}
+
+bool BuyMarcusDailyDeal(GameContext& ctx, const AudioBank& audio) {
+    if (ctx.economy.marcusDailyDealUsedToday) {
+        audio.PlayClick();
+        ctx.ui.toastText = "Marcus's Daily Binned Deal already claimed today (new drop tomorrow)!";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
+        ctx.ui.toastTimer = 2.6f;
+        return false;
+    }
+    const int kind = std::clamp(ctx.economy.marcusDailyDealKind % 3, 0, 2);
+    const double cost = (kind == 0) ? 95.0 : ((kind == 1) ? 32.0 : 18.0);
+    if (ctx.economy.companyMoney + 0.001 < cost) {
+        audio.PlayErrorBuzz();
+        ctx.ui.toastText = fmt::format("Need ${:.0f} Company Money for Marcus's Daily Binned Deal!", cost);
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
+        ctx.ui.toastTimer = 2.6f;
+        return false;
+    }
+    ctx.economy.companyMoney -= cost;
+    ctx.economy.marcusDailyDealUsedToday = true;
+    audio.PlayCashRegister();
+    AddNpcBondXp(ctx, NpcBondId::MERCHANTS, 14, audio);
+    RecordPlayerAction(ctx, 10.0f);
+
+    if (kind == 0) {
+        ctx.server.inTransitOrders.push_back({
+            PendingUpgradeKind::INSTALL_CRATE,
+            std::clamp(ctx.server.selectedClusterIdx, 0, 2),
+            "Marcus Binned Core Crate",
+            1.5f
+        });
+        ctx.ui.toastText = "Marcus Daily Deal ($95 Corp): Binned Core Crate arriving in 1.5s!";
+    } else if (kind == 1) {
+        ctx.server.spareFuses += 2;
+        ctx.server.thermalPasteTubes += 2;
+        ctx.server.fiberPatchKits += 1;
+        ctx.ui.toastText = "Marcus Daily Deal ($32 Corp): +2 Fuses, +2 Paste Tubes & +1 Fiber Kit!";
+    } else {
+        ctx.server.fiberPatchKits += 2;
+        AddItemToInventory(ctx, InventoryItemKind::PORTABLE_AIR_CAN, audio, true);
+        ctx.ui.toastText = "Marcus Daily Deal ($18 Corp): +1 Portable Air Can & +2 Fiber Patch Kits!";
+    }
+    SpawnWorldSpeechBubble(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 44.0f},
+                           "GOLDEN SILICON DEAL!", 2.8f, {224, 242, 254, 255}, TextureStyleSpec::SCHEM_TAB_CYAN);
+    ctx.ui.toastColor = TextureStyleSpec::SCHEM_TAB_CYAN;
+    ctx.ui.toastTimer = 3.6f;
+    return true;
+}
+
+bool UseMarcusShortageBypass(GameContext& ctx, const AudioBank& audio) {
+    if (ctx.server.activeShortage == SupplyShortageKind::NONE) {
+        audio.PlayClick();
+        ctx.ui.toastText = "No active chip shortage today - all suppliers are fully stocked!";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+        ctx.ui.toastTimer = 2.4f;
+        return false;
+    }
+    if (ctx.economy.marcusShortageBypassUsedToday) {
+        audio.PlayAlert();
+        ctx.ui.toastText = "Marcus already emptied his backroom stash today!";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
+        ctx.ui.toastTimer = 2.6f;
+        return false;
+    }
+    const double cost = 25.0;
+    if (ctx.economy.companyMoney + 0.001 < cost) {
+        audio.PlayErrorBuzz();
+        ctx.ui.toastText = "Need $25 Company Money for Marcus's Backroom Shortage Bypass!";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
+        ctx.ui.toastTimer = 2.6f;
+        return false;
+    }
+    ctx.economy.companyMoney -= cost;
+    ctx.economy.marcusShortageBypassUsedToday = true;
+    const std::string clearedLabel = GetSupplyShortageLabel(ctx.server.activeShortage);
+    ctx.server.activeShortage = SupplyShortageKind::NONE;
+    AddNpcBondXp(ctx, NpcBondId::MERCHANTS, 18, audio);
+    RecordPlayerAction(ctx, 12.0f);
+    audio.PlayFanfare();
+    SpawnWorldSpeechBubble(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 44.0f},
+                           "FELL OFF THE TRUCK!", 3.0f, {254, 243, 199, 255}, TextureStyleSpec::SCHEM_AMBER);
+    ctx.ui.toastText = fmt::format("MARCUS SHORTAGE BYPASS ($25 Corp): Cleared '{}' - Admin PC restocked!", clearedLabel);
+    ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+    ctx.ui.toastTimer = 4.0f;
+    return true;
+}
+
+bool ClaimSamTownIntelCoupon(GameContext& ctx, const AudioBank& audio) {
+    if (ctx.economy.samCouponClaimedToday) {
+        audio.PlayClick();
+        const auto& tFc = GetForecastSpec(ctx.campaign.tomorrowForecast);
+        ctx.ui.toastText = fmt::format("Sam's Intel: Tomorrow = {} | Supply = {}",
+                                       tFc.shortBadge, GetSupplyShortageLabel(ctx.server.tomorrowShortage));
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_TAB_CYAN;
+        ctx.ui.toastTimer = 3.6f;
+        return false;
+    }
+    ctx.economy.samCouponClaimedToday = true;
+    ctx.economy.samDiscountActive = true;
+    AddNpcBondXp(ctx, NpcBondId::MERCHANTS, 10, audio);
+    audio.PlayTicketPing();
+    const auto& tFc = GetForecastSpec(ctx.campaign.tomorrowForecast);
+    SpawnWorldSpeechBubble(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 44.0f},
+                           "HOT GOSSIP + 20% COUPON!", 3.0f, {220, 252, 231, 255}, TextureStyleSpec::SCHEM_GREEN);
+    ctx.ui.toastText = fmt::format("Sam's Intel (-20% Next Buy!): Tomorrow -> {} | {}",
+                                   tFc.shortBadge, GetSupplyShortageLabel(ctx.server.tomorrowShortage));
+    ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+    ctx.ui.toastTimer = 4.4f;
+    return true;
+}
+
+bool BuySamChefSpecial(GameContext& ctx, const AudioBank& audio) {
+    const double basePrice = 12.0;
+    const double effPrice = ctx.economy.samDiscountActive ? std::round(basePrice * 0.80) : basePrice;
+    if (!SpendPersonal(ctx, effPrice, audio)) return false;
+    ctx.economy.samDiscountActive = false;
+    audio.PlayCashRegister();
+    AddNpcBondXp(ctx, NpcBondId::MERCHANTS, 12, audio);
+
+    const int idx = std::clamp(ctx.economy.samDailySpecialIdx % 3, 0, 2);
+    if (idx == 0) {
+        ctx.tech.hunger = std::min(100.0f, ctx.tech.hunger + 65.0f);
+        ctx.tech.energy = std::min(100.0f, ctx.tech.energy + 22.0f);
+        ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 18.0f);
+        audio.PlayEatCrunch();
+        ctx.ui.toastText = fmt::format("Sam's Chef Special (${:.0f}): Truffle Byte Ramen (+65 Food, +22 Energy, +18 Mood)!", effPrice);
+    } else if (idx == 1) {
+        ctx.tech.energy = std::min(100.0f, ctx.tech.energy + 38.0f);
+        ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 16.0f);
+        audio.PlayDrinkSip();
+        RegisterCaffeineIntake(ctx, 40.0f, audio);
+        if (ctx.tech.caffeineJitterTimer <= 21.5f) {
+            ctx.ui.toastText = fmt::format("Sam's Chef Special (${:.0f}): Turbo Cold-Brew Float (+38 Energy, 40s Boost)!", effPrice);
+        }
+    } else {
+        ctx.tech.hunger = std::min(100.0f, ctx.tech.hunger + 45.0f);
+        ctx.economy.familyHappiness = std::min(100.0f, ctx.economy.familyHappiness + 20.0f);
+        AddNpcBondXp(ctx, NpcBondId::MAYA, 18, audio);
+        audio.PlayEatCrunch();
+        ctx.ui.toastText = fmt::format("Sam's Chef Special (${:.0f}): Maya's Favorite Bento (+45 Food, +20 Family, +18 Maya Bond)!", effPrice);
+    }
+    SpawnWorldSpeechBubble(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 44.0f},
+                           "CHEF'S SPECIAL! *YUM*", 2.6f, {254, 243, 199, 255}, TextureStyleSpec::SCHEM_AMBER);
+    ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
+    ctx.ui.toastTimer = 3.4f;
+    RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
+    return true;
+}
+
 void RegisterOpsStreak(GameContext& ctx, sf::Vector2f popupPos, const AudioBank& audio, double* outTipBonus) {
     const bool hasResonator = HasArchitectureMod(ctx, ArchitectureModId::FLOW_RESONATOR);
     const int overdriveThreshold = hasResonator ? 4 : 5;
@@ -1182,13 +2039,45 @@ bool RideMetroBus(GameContext& ctx, int stopIdx, const AudioBank& audio) {
 }
 
 bool PetServerCat(GameContext& ctx, const AudioBank& audio) {
+    if (ctx.world.bitMode == WorldState::BitMischiefMode::TYPING_ON_KEYBOARD) {
+        return ResolveBitKeyboardMischief(ctx, audio);
+    }
     sf::Vector2f catPos = {ctx.tech.pos.x, ctx.tech.pos.y - 24.0f};
-    for (const auto& npc : ctx.world.npcs) {
+    NpcEntity* bitPtr = nullptr;
+    for (auto& npc : ctx.world.npcs) {
         if (npc.scene == ctx.world.activeScene && npc.role == NpcRole::SERVER_CAT) {
             catPos = {npc.pos.x, npc.pos.y - 26.0f};
+            bitPtr = &npc;
             break;
         }
     }
+    if (bitPtr) TriggerEntityBounce(ctx.world, bitPtr->id, true, 0.36f);
+
+    if (ctx.world.bitMode == WorldState::BitMischiefMode::LOAFING_ON_RACK) {
+        ctx.world.bitMode = WorldState::BitMischiefMode::LOUNGE;
+        ctx.world.bitMischiefTimer = 85.0f;
+        if (bitPtr) bitPtr->pos = bitPtr->homePos;
+        ctx.world.catHappyTimer = 5.0f;
+        ctx.tech.catPetsCount += 1;
+        const double tip = (ctx.economy.homeHarmonyTimer > 0.0f) ? 14.0 : 12.0;
+        ctx.economy.personalMoney += tip;
+        ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 12.0f);
+        ctx.server.currentTempC = std::max(ctx.server.ambientTempC + 4.0f, ctx.server.currentTempC - 4.0f);
+        AddNpcBondXp(ctx, NpcBondId::BIT_CAT, 14, audio);
+        RecordPlayerAction(ctx, 12.0f);
+        audio.PlayCatMrrp();
+        audio.PlayCoin();
+        SpawnFloatingParticles(ctx.world, ctx.world.activeScene, catPos, WorldState::ParticleKind::HEART, 5);
+        SpawnWorldSpeechBubble(ctx.world, ctx.world.activeScene, {catPos.x, catPos.y - 16.0f},
+                               "MRRP! FINE, GOING BACK!", 2.8f, {255, 228, 230, 255}, TextureStyleSpec::SCHEM_GREEN);
+        ctx.ui.toastText = fmt::format("Scooped Bit off the warm Server Rack! +${:.0f} Pers, +12 Mood, +14 Bit Bond & -4C!", tip);
+        ctx.ui.toastColor = {255, 168, 206, 255};
+        ctx.ui.toastTimer = 3.6f;
+        RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
+        NotifyCatPetted(ctx, audio);
+        return true;
+    }
+
     ctx.world.catHappyTimer = 3.6f;
     ctx.tech.catPetsCount += 1;
     audio.PlayCatPurr();
@@ -1281,9 +2170,10 @@ bool ReceiveClinicTreatment(GameContext& ctx, int optionId, const AudioBank& aud
         audio.PlayHeal();
         ctx.tech.health = std::min(100.0f, ctx.tech.health + 45.0f);
         ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 12.0f);
+        ctx.tech.chronicStrain = std::max(0.0f, ctx.tech.chronicStrain - 45.0f);
         AddNpcBondXp(ctx, NpcBondId::DR_VANCE, 14, audio);
         RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
-        ctx.ui.toastText = fmt::format("Quick First Aid & Triage (${:.0f} Pers): +45 Health, +12 Mood!", price);
+        ctx.ui.toastText = fmt::format("Quick First Aid & Triage (${:.0f} Pers): +45 Health, -45 Strain, +12 Mood!", price);
         ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
         ctx.ui.toastTimer = 3.0f;
         return true;
@@ -1293,11 +2183,12 @@ bool ReceiveClinicTreatment(GameContext& ctx, int optionId, const AudioBank& aud
         if (!SpendPersonal(ctx, price, audio)) return false;
         audio.PlayHeal();
         ctx.tech.stressNoise = std::max(0.0f, ctx.tech.stressNoise - 65.0f);
+        ctx.tech.chronicStrain = std::max(0.0f, ctx.tech.chronicStrain - 70.0f);
         ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 30.0f);
         ctx.tech.energy = std::min(100.0f, ctx.tech.energy + 25.0f);
         AddNpcBondXp(ctx, NpcBondId::DR_VANCE, 18, audio);
         RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
-        ctx.ui.toastText = fmt::format("Stress & Burnout Therapy (${:.0f} Pers): -65 Burnout Stress, +30 Mood!", price);
+        ctx.ui.toastText = fmt::format("Stress & Burnout Therapy (${:.0f} Pers): -65 Stress, -70 Strain, +30 Mood!", price);
         ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
         ctx.ui.toastTimer = 3.2f;
         return true;
@@ -1311,12 +2202,13 @@ bool ReceiveClinicTreatment(GameContext& ctx, int optionId, const AudioBank& aud
         ctx.tech.health = 100.0f;
         ctx.tech.energy = 100.0f;
         ctx.tech.stressNoise = 0.0f;
+        ctx.tech.chronicStrain = 0.0f;
         ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 38.0f);
         AddNpcBondXp(ctx, NpcBondId::DR_VANCE, 24, audio);
         RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
         ctx.ui.toastText = freePreventive
-            ? "Preventive Executive Recovery (FREE - Vance Lv5 Perk!): Vitals 100%!"
-            : fmt::format("Full Hospital Recovery & IV Drip (${:.0f} Pers): Vitals Restored!", price);
+            ? "Preventive Executive Recovery (FREE - Vance Lv5 Perk!): Vitals 100% & 0% Strain!"
+            : fmt::format("Full Hospital Recovery & IV Drip (${:.0f} Pers): Vitals 100% & 0% Strain!", price);
         ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
         ctx.ui.toastTimer = 3.2f;
         return true;
@@ -1336,10 +2228,11 @@ bool InteractClinicKiosk(GameContext& ctx, const AudioBank& audio) {
     ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 8.0f);
     ctx.tech.energy = std::min(100.0f, ctx.tech.energy + 6.0f);
     ctx.tech.stressNoise = std::max(0.0f, ctx.tech.stressNoise - 12.0f);
+    ctx.tech.chronicStrain = std::max(0.0f, ctx.tech.chronicStrain - 35.0f);
     AddNpcBondXp(ctx, NpcBondId::DR_VANCE, 12, audio);
     RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
     audio.PlayHeal();
-    ctx.ui.toastText = "Vitals Kiosk Calibration Complete: +8 Mood, +6 Energy, -12 Noise Stress!";
+    ctx.ui.toastText = "Vitals Kiosk Calibration: +8 Mood, +6 Energy, -12 Stress & -35% Tech Strain!";
     ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
     ctx.ui.toastTimer = 3.0f;
     NotifySelfCareUsed(ctx, audio);
@@ -1369,26 +2262,40 @@ void UpdatePhysicalTask(GameContext& ctx, const AudioBank& audio, float dt) {
     ctx.tech.taskProgress = 0.0f;
     ctx.tech.activeTaskAction = InteractAction::NONE;
 
-    // Burnout fumble chance check (Mood mechanical effect)
+    // Burnout / Strain / Homesick fumble chance check with comedic IT quips!
     if (ctx.tech.repairFumbleChance > 0.0f) {
         const int roll = static_cast<int>(ctx.simTime * 1000.0) % 100;
         if (roll < static_cast<int>(ctx.tech.repairFumbleChance * 100.0f)) {
-            audio.PlayAlert();
-            ctx.ui.toastText = "Burnout Fumble! Tool slipped - press [E] to retry.";
+            static constexpr const char* kFumbles[5] = {
+                "Burnout Fumble! Dropped the 10mm socket into the abyss - press [E] to retry!",
+                "Oops! Plugged USB-A in upside down... THREE times! Press [E] to retry!",
+                "Fumble! Zapped yourself with static electricity - press [E] to retry!",
+                "Wait... why are there 3 leftover screws?! Press [E] to retry!",
+                "Tool slipped! Bit judged you silently from the corner - press [E] to retry!"
+            };
+            const int fi = (static_cast<int>(ctx.simTime * 17.0) + ctx.economy.dayNumber) % 5;
+            audio.PlayBoing();
+            ctx.world.cameraShake = std::max(ctx.world.cameraShake, 3.0f);
+            SpawnWorldSpeechBubble(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 44.0f},
+                                   "*BOING* FUMBLED!", 2.4f, {254, 243, 199, 255}, TextureStyleSpec::SCHEM_AMBER);
+            ctx.ui.toastText = kFumbles[fi];
             ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
-            ctx.ui.toastTimer = 2.8f;
+            ctx.ui.toastTimer = 3.2f;
             return;
         }
     }
 
+    const double harmonyMult = (ctx.economy.homeHarmonyTimer > 0.0f) ? 1.15 : 1.0;
+
     if (act == InteractAction::CLEAN_RADIATOR) {
         ctx.server.dustLevel = 0.0f;
         ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 4.0f);
-        ctx.economy.personalMoney += 18.0;
+        const double bonus = std::round(18.0 * harmonyMult);
+        ctx.economy.personalMoney += bonus;
         RecordPlayerAction(ctx, 20.0f);
         audio.PlayRepair();
         audio.PlayCoin();
-        ctx.ui.toastText = "Cleaned Radiator Mesh (+$18 Pers Service Bonus) - 100% Cooling Restored!";
+        ctx.ui.toastText = fmt::format("Cleaned Radiator Mesh (+${:.0f} Pers Service Bonus) - 100% Cooling Restored!", bonus);
         ctx.ui.toastColor = TextureStyleSpec::SCHEM_BLUE;
         ctx.ui.toastTimer = 2.8f;
         NotifyMaintenanceDone(ctx, audio);
@@ -1410,11 +2317,12 @@ void UpdatePhysicalTask(GameContext& ctx, const AudioBank& audio, float dt) {
         }
     } else if (act == InteractAction::CRIMP_FIBER) {
         ctx.server.fiberLoose = false;
-        ctx.economy.personalMoney += 16.0;
+        const double bonus = std::round(16.0 * harmonyMult);
+        ctx.economy.personalMoney += bonus;
         RecordPlayerAction(ctx, 18.0f);
         audio.PlayRepair();
         audio.PlayCoin();
-        ctx.ui.toastText = "Fiber Patch Terminated Cleanly (+$16 Pers Bonus) - 100% Uplink!";
+        ctx.ui.toastText = fmt::format("Fiber Patch Terminated Cleanly (+${:.0f} Pers Bonus) - 100% Uplink!", bonus);
         ctx.ui.toastColor = TextureStyleSpec::SCHEM_BLUE;
         ctx.ui.toastTimer = 2.8f;
         NotifyMaintenanceDone(ctx, audio);
@@ -1438,11 +2346,12 @@ void UpdatePhysicalTask(GameContext& ctx, const AudioBank& audio, float dt) {
         if (rackTopologyChanged) {
             RebuildDatacenterTier(ctx.world, ctx.world.datacenterRoomTier, &ctx.server);
         }
-        ctx.economy.personalMoney += 25.0;
+        const double bonus = std::round(25.0 * harmonyMult);
+        ctx.economy.personalMoney += bonus;
         RecordPlayerAction(ctx, 24.0f);
         audio.PlayRepair();
         audio.PlayCoin();
-        ctx.ui.toastText = fmt::format("Installed Server Hardware Crate into Cluster {} (+$25 Pers Bonus)!", cl.id);
+        ctx.ui.toastText = fmt::format("Installed Server Hardware Crate into Cluster {} (+${:.0f} Pers Bonus)!", cl.id, bonus);
         ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
         ctx.ui.toastTimer = 3.0f;
         NotifyCrateInstalled(ctx, audio);

@@ -640,6 +640,29 @@ void StartNextDayFromSummary(GameContext& ctx, const AudioBank& audio) {
     camp.dinnerPingSentToday = false;
     if (camp.freeClinicCooldownDays > 0) camp.freeClinicCooldownDays -= 1;
 
+    // v3.1 Essential NPC daily cycles (Maya Home Harmony, Mr. Hale Standup, Marcus Deals/Bypass, Sam Specials/Coupons)
+    if (ctx.world.activeScene == SceneId::INTERIOR_HOME && !sum.cameHomeLate) {
+        ctx.economy.daysSinceHomeVisit = 0;
+        ctx.economy.homeHarmonyTimer = 180.0f;
+    } else if (ctx.economy.homeHarmonyTimer > 0.0f) {
+        ctx.economy.daysSinceHomeVisit = 0;
+    } else {
+        ctx.economy.daysSinceHomeVisit += 1;
+        if (ctx.economy.daysSinceHomeVisit >= 2) {
+            ctx.economy.messages.push_back({"Maya", "Haven't seen you at home in a couple days... drop by when you can!", false});
+            if (ctx.economy.messages.size() > 8) ctx.economy.messages.erase(ctx.economy.messages.begin());
+            ctx.economy.unreadPhoneAlert = true;
+        }
+    }
+    if (ctx.economy.dayNumber >= 2) {
+        ctx.economy.bossStandupPending = true;
+    }
+    ctx.economy.marcusShortageBypassUsedToday = false;
+    ctx.economy.marcusDailyDealUsedToday = false;
+    ctx.economy.marcusDailyDealKind = (ctx.economy.dayNumber + camp.chapter) % 3;
+    ctx.economy.samCouponClaimedToday = false;
+    ctx.economy.samDailySpecialIdx = (ctx.economy.dayNumber * 2 + camp.chapter) % 3;
+
     if (camp.todayForecast == DailyForecastKind::HEATWAVE_WARNING) {
         ctx.world.weather = WorldState::WeatherKind::HEATWAVE;
         ctx.world.weatherTimer = 140.0f;

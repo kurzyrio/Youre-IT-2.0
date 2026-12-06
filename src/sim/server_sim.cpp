@@ -143,6 +143,9 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
     if (srv.luckyClockTimer > 0.0f) {
         srv.luckyClockTimer = std::max(0.0f, srv.luckyClockTimer - dt);
     }
+    if (srv.felineWeightBoostTimer > 0.0f) {
+        srv.felineWeightBoostTimer = std::max(0.0f, srv.felineWeightBoostTimer - dt);
+    }
 
     // Hardware Courier Delivery Pipeline (Admin PC & Volt & Fin orders arrive at Datacenter Drop Mat!)
     for (auto it = srv.inTransitOrders.begin(); it != srv.inTransitOrders.end();) {
@@ -395,7 +398,8 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
     const float dustEfficiency = std::max(0.42f, 1.0f - srv.dustLevel * 0.58f);
     const float coolingPower = (static_cast<float>(activeFans) * 3.7f
                                 + static_cast<float>(srv.radiatorLevel) * 6.5f) * dustEfficiency;
-    const float targetTemp = srv.ambientTempC + (heatInput / std::max(2.0f, coolingPower)) * 22.0f;
+    const float bitLoafHeat = (ctx.world.bitMode == WorldState::BitMischiefMode::LOAFING_ON_RACK) ? 5.5f : 0.0f;
+    const float targetTemp = srv.ambientTempC + (heatInput / std::max(2.0f, coolingPower)) * 22.0f + bitLoafHeat;
     srv.currentTempC = math::Lerp(srv.currentTempC, targetTemp, std::min(1.0f, dt * 0.55f));
 
     if (srv.currentTempC > srv.throttleLimitTempC) {
@@ -515,12 +519,15 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
                                     ctx.tech.coffeeBoostTimer > 0.0f) ? 1.20f : 1.0f;
     const float haleRefMult = (GetNpcHeartLevel(ctx, NpcBondId::MR_HALE) >= 3) ? 1.10f : 1.0f;
     const float bitFameMult = (GetNpcHeartLevel(ctx, NpcBondId::BIT_CAT) >= 5) ? 1.06f : 1.0f;
+    const float felineWeightMult = (srv.felineWeightBoostTimer > 0.0f) ? 1.10f : 1.0f;
+    const float bossRushMult = (ctx.economy.bossRushBillingTimer > 0.0f) ? 1.25f : 1.0f;
     const float endlessPayMult = 1.0f + static_cast<float>(ctx.campaign.endlessContractCycle) * 0.25f;
 
     srv.outputTokPerSec = totalOutTok;
     srv.incomePerSec = srv.outputTokPerSec * srv.billingRatePerTok * arch.billingMult * diff.billingMult *
                        breachMult * fc.billingMult * surgeBillMult * overdriveBillMult *
-                       thermalSurfMult * caffeineBillMult * haleRefMult * bitFameMult * endlessPayMult;
+                       thermalSurfMult * caffeineBillMult * haleRefMult * bitFameMult *
+                       felineWeightMult * bossRushMult * endlessPayMult;
     srv.incomePerMin = srv.incomePerSec * 60.0f;
 
     // Credit server revenue strictly to COMPANY MONEY & track gross shift revenue for balanced payroll
@@ -1748,7 +1755,8 @@ bool CompleteCarriedHardwareInstall(GameContext& ctx, int rank, const AudioBank&
         double streakBonus = 0.0;
         RegisterOpsStreak(ctx, {ctx.tech.pos.x, ctx.tech.pos.y - 44.0f}, audio, &streakBonus);
         const double baseTip = (rank >= 3) ? 18.0 : ((rank == 2) ? 10.0 : 5.0);
-        tip = std::round(baseTip * (1.0 + streakBonus));
+        const double homeHarmMult = (ctx.economy.homeHarmonyTimer > 0.0f) ? 1.15 : 1.0;
+        tip = std::round(baseTip * (1.0 + streakBonus) * homeHarmMult);
         ctx.economy.personalMoney += tip;
         if (rank >= 3) {
             ctx.server.manualOverclockTimer = std::max(ctx.server.manualOverclockTimer, 15.0f);

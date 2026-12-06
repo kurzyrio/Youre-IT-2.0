@@ -132,11 +132,14 @@ void RenderServerSchematicOverlay(sf::RenderTarget& target, GameContext& ctx,
                                   const AssetPack& assets, const AudioBank& audio) {
     const float sw = static_cast<float>(ctx.screenWidth);
     const float sh = static_cast<float>(ctx.screenHeight);
-    DrawFilledRect(target, {{0.0f, 0.0f}, {sw, sh}}, {4, 7, 10, 218});
+    const float tEase = EaseOutCubic(ctx.ui.modalAnimTimer);
+    const uint8_t dimA = static_cast<uint8_t>(std::clamp(218.0f * tEase, 0.0f, 218.0f));
+    DrawFilledRect(target, {{0.0f, 0.0f}, {sw, sh}}, {4, 7, 10, dimA});
 
     const float pw = std::clamp(sw * 0.94f, 1080.0f, 1340.0f);
     const float ph = std::clamp(sh * 0.88f, 620.0f, 720.0f);
-    const sf::FloatRect panel{{std::round((sw - pw) * 0.5f), std::round((sh - ph) * 0.5f)}, {pw, ph}};
+    const float slideOffY = (1.0f - tEase) * 24.0f;
+    const sf::FloatRect panel{{std::round((sw - pw) * 0.5f), std::round((sh - ph) * 0.5f + slideOffY)}, {pw, ph}};
 
     DrawFilledRect(target, panel, TextureStyleSpec::SCHEM_BG);
 
@@ -183,7 +186,7 @@ void RenderServerSchematicOverlay(sf::RenderTarget& target, GameContext& ctx,
     const sf::FloatRect closeBtn{{topBar.position.x + topBar.size.x - 122.0f, topBar.position.y + 6.0f}, {112.0f, 32.0f}};
     if (DrawSchemBtn(target, ctx, assets, closeBtn, "CLOSE [ESC]", "", true, TextureStyleSpec::SCHEM_RED)) {
         ctx.ui.activeModal = ActiveModal::NONE;
-        audio.PlayClick();
+        audio.PlayModalWhoosh(false);
         return;
     }
 

@@ -14,6 +14,13 @@ void DrawFilledRect(sf::RenderTarget& target, const sf::FloatRect& rect, sf::Col
 void DrawRectOutline(sf::RenderTarget& target, const sf::FloatRect& rect, float thickness, sf::Color col);
 void DrawThickLine(sf::RenderTarget& target, sf::Vector2f a, sf::Vector2f b, float thickness, sf::Color col);
 
+// v3.1 Motion & Transition Easing Helpers (modals, tabs, pages, screen wipes)
+float EaseOutCubic(float t01);
+float EaseOutBack(float t01);
+void TriggerTabTransition(UiState& ui, int newTab, int oldTab);
+void RequestAppScreenTransition(GameContext& ctx, AppScreen nextScreen, bool startFresh = false, bool skipIntro = false);
+void UpdateAndRenderScreenFade(sf::RenderTarget& target, GameContext& ctx, const AudioBank& audio, float dt);
+
 // 9-slice Hearth UI primitives matching GUI-Sample + Mallowbun font
 void DrawNineSlice(sf::RenderTarget& target, const sf::Texture& tex, const sf::FloatRect& dst,
                    float borderL, float borderT, float borderR, float borderB,

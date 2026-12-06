@@ -165,11 +165,14 @@ void RenderSettingsModal(sf::RenderTarget& target, sf::RenderWindow& window, Gam
                          const AssetPack& assets, const AudioBank& audio) {
     const float sw = static_cast<float>(ctx.screenWidth);
     const float sh = static_cast<float>(ctx.screenHeight);
-    DrawFilledRect(target, {{0.0f, 0.0f}, {sw, sh}}, {14, 10, 18, 178});
+    const float tPop = EaseOutBack(ctx.ui.modalAnimTimer);
+    const uint8_t dimA = static_cast<uint8_t>(std::clamp(178.0f * EaseOutCubic(ctx.ui.modalAnimTimer), 0.0f, 178.0f));
+    DrawFilledRect(target, {{0.0f, 0.0f}, {sw, sh}}, {14, 10, 18, dimA});
 
     const float w = std::min(sw - 36.0f, 540.0f);
     const float h = std::min(sh - 36.0f, 446.0f);
-    const sf::FloatRect box{{std::round((sw - w) * 0.5f), std::round((sh - h) * 0.5f)}, {w, h}};
+    const float popOffY = (1.0f - tPop) * 24.0f;
+    const sf::FloatRect box{{std::round((sw - w) * 0.5f), std::round((sh - h) * 0.5f + popOffY)}, {w, h}};
     DrawNineSlice(target, assets.uiPanelFrame, box, 12.0f, 12.0f, 12.0f, 12.0f);
 
     const sf::FloatRect plate{{box.position.x + 18.0f, box.position.y - 12.0f}, {180.0f, 30.0f}};
@@ -244,6 +247,11 @@ void UpdateAndRenderTitleMenu(sf::RenderTarget& target, sf::RenderWindow& window
                               const AssetPack& assets, const AudioBank& audio, float dt) {
     ctx.ui.uiAnimTime += dt;
     ctx.titleCamPhase += dt;
+    if (ctx.ui.activeModal != ctx.ui.prevRenderedModal) {
+        ctx.ui.prevRenderedModal = ctx.ui.activeModal;
+        ctx.ui.modalAnimTimer = 0.0f;
+    }
+    ctx.ui.modalAnimTimer = std::min(1.0f, ctx.ui.modalAnimTimer + dt * 5.0f);
 
     // Live animated exterior city diorama camera gently sweeping past SE Grand Fountain Park & Koi Pond!
     const SceneId savedScene = ctx.world.activeScene;
@@ -313,11 +321,11 @@ void UpdateAndRenderTitleMenu(sf::RenderTarget& target, sf::RenderWindow& window
 
         if (!modalOpen && DrawHearthButton(target, ctx, assets, {{bx, by}, {bw, 46.0f}}, "Continue Shift", true, true)) {
             if (LoadGameFromDisk(ctx)) {
-                ctx.appScreen = AppScreen::PLAYING;
                 ctx.ui.toastText = fmt::format("Welcome back, {}! Shift resumed at {}.",
                                                ctx.profile.playerName, ctx.profile.datacenterName);
                 ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
                 ctx.ui.toastTimer = 4.0f;
+                RequestAppScreenTransition(ctx, AppScreen::PLAYING, false, false);
                 audio.PlayCoin();
                 return;
             }
@@ -330,7 +338,7 @@ void UpdateAndRenderTitleMenu(sf::RenderTarget& target, sf::RenderWindow& window
         if (ctx.profile.playerName.empty()) ctx.profile.playerName = arch.defaultName;
         if (ctx.profile.datacenterName.empty()) ctx.profile.datacenterName = "NEXUS LABS";
         ctx.ui.activeTextField = -1;
-        ctx.appScreen = AppScreen::CHAR_SELECT;
+        RequestAppScreenTransition(ctx, AppScreen::CHAR_SELECT, false, false);
         audio.PlayClick();
         return;
     }
@@ -338,7 +346,8 @@ void UpdateAndRenderTitleMenu(sf::RenderTarget& target, sf::RenderWindow& window
 
     if (!modalOpen && DrawHearthButton(target, ctx, assets, {{bx, by}, {bw, 42.0f}}, "Settings", true, false)) {
         ctx.ui.activeModal = ActiveModal::SETTINGS_MENU;
-        audio.PlayClick();
+        ctx.ui.modalAnimTimer = 0.0f;
+        audio.PlayModalWhoosh(true);
     }
     by += 52.0f;
 
@@ -350,11 +359,11 @@ void UpdateAndRenderTitleMenu(sf::RenderTarget& target, sf::RenderWindow& window
     // Keyboard shortcut on Title Menu (Enter starts default action)
     if (!modalOpen && ctx.input.enterPressed) {
         if (hasSave && LoadGameFromDisk(ctx)) {
-            ctx.appScreen = AppScreen::PLAYING;
+            RequestAppScreenTransition(ctx, AppScreen::PLAYING, false, false);
             audio.PlayCoin();
             return;
         }
-        ctx.appScreen = AppScreen::CHAR_SELECT;
+        RequestAppScreenTransition(ctx, AppScreen::CHAR_SELECT, false, false);
         audio.PlayClick();
         return;
     }
@@ -363,7 +372,7 @@ void UpdateAndRenderTitleMenu(sf::RenderTarget& target, sf::RenderWindow& window
     const std::string foot = "Click or Press [Enter] to Play";
     const float fw = MeasureUiTextW(assets, foot, 14.0f);
     DrawUiText(target, assets, foot, (sw - fw) * 0.5f, sh - 34.0f, 14.0f, {251, 236, 203, 235});
-    DrawUiText(target, assets, "v2.4", sw - 52.0f, sh - 32.0f, 13.0f, {220, 210, 194, 210});
+    DrawUiText(target, assets, "v3.1", sw - 52.0f, sh - 32.0f, 13.0f, {220, 210, 194, 210});
 
     if (ctx.ui.activeModal == ActiveModal::SETTINGS_MENU) {
         RenderSettingsModal(target, window, ctx, assets, audio);
@@ -373,6 +382,8 @@ void UpdateAndRenderTitleMenu(sf::RenderTarget& target, sf::RenderWindow& window
 void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
                                const AssetPack& assets, const AudioBank& audio, float dt) {
     ctx.ui.uiAnimTime += dt;
+    ctx.ui.modalAnimTimer = std::min(1.0f, ctx.ui.modalAnimTimer + dt * 4.5f);
+    ctx.ui.tabAnimTimer = std::min(1.0f, ctx.ui.tabAnimTimer + dt * 6.5f);
     static float sCelebrateTimer = 0.0f;
     sCelebrateTimer = std::max(0.0f, sCelebrateTimer - dt);
 
@@ -384,7 +395,8 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
 
     const float panelW = std::min(sw - 48.0f, 880.0f);
     const float panelH = std::min(sh - 32.0f, 678.0f);
-    const sf::FloatRect panel{{std::round((sw - panelW) * 0.5f), std::round((sh - panelH) * 0.5f)},
+    const float entryOffY = (1.0f - EaseOutBack(ctx.ui.modalAnimTimer)) * 22.0f;
+    const sf::FloatRect panel{{std::round((sw - panelW) * 0.5f), std::round((sh - panelH) * 0.5f + entryOffY)},
                               {panelW, panelH}};
 
     DrawFilledRect(target, {{panel.position.x + 6.0f, panel.position.y + 7.0f}, panel.size}, {43, 26, 36, 85});
@@ -405,6 +417,7 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
             ctx.profile.playerName = archetypes[static_cast<size_t>(nextId)].defaultName;
         }
         ctx.profile.characterId = nextId;
+        TriggerTabTransition(ctx.ui, newId, prevId);
         sCelebrateTimer = 0.75f;
         audio.PlaySwitchChar();
     };
@@ -416,7 +429,7 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
         } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Right) || ctx.input.IsKeyPressed(sf::Keyboard::Key::D)) {
             selectCharacter(ctx.profile.characterId + 1);
         } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Escape)) {
-            ctx.appScreen = AppScreen::TITLE_MENU;
+            RequestAppScreenTransition(ctx, AppScreen::TITLE_MENU, false, false);
             audio.PlayClick();
             return;
         }
@@ -457,9 +470,10 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
         selectCharacter(cid + 1);
     }
 
-    // Right Dossier Card (Portrait Bust + Role + Flavor Perk)
-    const float cardX = rightArrow.position.x + arrowW + 18.0f;
-    const float cardW = (bodyX + bodyW) - cardX;
+    // Right Dossier Card (Portrait Bust + Role + Flavor Perk with smooth directional slide!)
+    const float dossierSlideX = (1.0f - EaseOutCubic(ctx.ui.tabAnimTimer)) * 18.0f * static_cast<float>(ctx.ui.tabSlideDir);
+    const float cardX = rightArrow.position.x + arrowW + 18.0f + dossierSlideX;
+    const float cardW = (bodyX + bodyW) - (rightArrow.position.x + arrowW + 18.0f);
     const sf::FloatRect dossier{{cardX, row1Y}, {cardW, row1H}};
     DrawNineSlice(target, assets.uiSlotNormal, dossier, 6.0f, 6.0f, 6.0f, 6.0f);
 
@@ -614,13 +628,14 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
 
     if (DrawHearthButton(target, ctx, assets, {{bodyX + bodyW - 354.0f, footY}, {120.0f, 42.0f}}, "Back", true, false)) {
         ctx.ui.activeTextField = -1;
-        ctx.appScreen = AppScreen::TITLE_MENU;
+        RequestAppScreenTransition(ctx, AppScreen::TITLE_MENU, false, false);
         audio.PlayClick();
         return;
     }
 
     if (DrawHearthButton(target, ctx, assets, {{bodyX + bodyW - 222.0f, footY}, {222.0f, 42.0f}}, "Start Shift ->", true, true)) {
-        StartFreshGameAndIntro(ctx, audio, false);
+        RequestAppScreenTransition(ctx, AppScreen::INTRO_STORY, true, false);
+        audio.PlayClick();
         return;
     }
 }
