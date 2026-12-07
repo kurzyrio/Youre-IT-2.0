@@ -131,10 +131,13 @@ jobs:
             $lines.Add("- Automated Windows x64 release build for **$tag**.")
           }
           $lines.Add("")
-          $lines.Add("### Download & Run")
-          $lines.Add(('1. Download `Youre-IT-2.0-{0}-windows-x64.zip` from the Assets section below.' -f $tag))
-          $lines.Add('2. Extract the zip archive anywhere on Windows x64.')
-          $lines.Add('3. Launch `youre_it_2.exe` (all required assets are bundled in the `assets/` folder).')
+          $lines.Add("### Downloads")
+          $lines.Add(('- **Game Only** (`Youre-IT-2.0-{0}-windows-x64-game-only.zip`): Ready-to-play Windows x64 build (`youre_it_2.exe` + `assets/`).' -f $tag))
+          $lines.Add(('- **Game + Source Code** (`Youre-IT-2.0-{0}-windows-x64-with-source.zip`): Playable Windows x64 build plus full C++ source (`src/`, `include/`, `CMakeLists.txt`, `VERSION`).' -f $tag))
+          $lines.Add("")
+          $lines.Add("### How to Run")
+          $lines.Add('1. Download either zip archive from the **Assets** section below and extract it anywhere on Windows x64.')
+          $lines.Add('2. Launch `youre_it_2.exe` (keep the `assets/` folder in the same directory).')
           $lines.Add("")
 
           $repo = "${{ github.repository }}"
@@ -164,21 +167,41 @@ jobs:
       - name: Build (Release)
         run: cmake --build build --config Release --parallel
 
-      - name: Package release archive
+      - name: Package release archives (Game Only & Game + Source)
         shell: pwsh
         run: |
           $tag = "${{ steps.meta.outputs.tag }}"
-          $stage = "release_stage/Youre-IT-2.0-$tag-windows-x64"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item build/Release/youre_it_2.exe "$stage/"
-          Copy-Item -Recurse build/Release/assets "$stage/assets"
-          Compress-Archive -Path "$stage/*" -DestinationPath "Youre-IT-2.0-$tag-windows-x64.zip" -Force
 
-      - name: Upload build artifact
+          # 1. Game Only (playable executable + runtime assets)
+          $gameStage = "release_stage/Youre-IT-2.0-$tag-windows-x64-game-only"
+          New-Item -ItemType Directory -Force -Path $gameStage | Out-Null
+          Copy-Item build/Release/youre_it_2.exe "$gameStage/"
+          Copy-Item -Recurse build/Release/assets "$gameStage/assets"
+          Compress-Archive -Path "$gameStage/*" -DestinationPath "Youre-IT-2.0-$tag-windows-x64-game-only.zip" -Force
+
+          # 2. Game + Source Code (playable executable + runtime assets + full C++ source)
+          $srcStage = "release_stage/Youre-IT-2.0-$tag-windows-x64-with-source"
+          New-Item -ItemType Directory -Force -Path $srcStage | Out-Null
+          Copy-Item build/Release/youre_it_2.exe "$srcStage/"
+          Copy-Item -Recurse build/Release/assets "$srcStage/assets"
+          Copy-Item -Recurse src "$srcStage/src"
+          Copy-Item -Recurse include "$srcStage/include"
+          Copy-Item CMakeLists.txt "$srcStage/"
+          if (Test-Path VERSION) { Copy-Item VERSION "$srcStage/" }
+          Compress-Archive -Path "$srcStage/*" -DestinationPath "Youre-IT-2.0-$tag-windows-x64-with-source.zip" -Force
+
+      - name: Upload Game Only artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Youre-IT-2.0-${{ steps.meta.outputs.tag }}-windows-x64
-          path: Youre-IT-2.0-${{ steps.meta.outputs.tag }}-windows-x64.zip
+          name: Youre-IT-2.0-${{ steps.meta.outputs.tag }}-windows-x64-game-only
+          path: Youre-IT-2.0-${{ steps.meta.outputs.tag }}-windows-x64-game-only.zip
+          retention-days: 14
+
+      - name: Upload Game + Source artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Youre-IT-2.0-${{ steps.meta.outputs.tag }}-windows-x64-with-source
+          path: Youre-IT-2.0-${{ steps.meta.outputs.tag }}-windows-x64-with-source.zip
           retention-days: 14
 
       - name: Create or Update GitHub Release
@@ -190,4 +213,6 @@ jobs:
           body_path: release_notes.md
           generate_release_notes: false
           make_latest: true
-          files: Youre-IT-2.0-${{ steps.meta.outputs.tag }}-windows-x64.zip
+          files: |
+            Youre-IT-2.0-${{ steps.meta.outputs.tag }}-windows-x64-game-only.zip
+            Youre-IT-2.0-${{ steps.meta.outputs.tag }}-windows-x64-with-source.zip

@@ -28,16 +28,37 @@ jobs:
       - name: Build (Release)
         run: cmake --build build --config Release --parallel
 
-      - name: Stage artifact
+      - name: Package artifacts (Game Only & Game + Source)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist/Youre-IT-2.0 | Out-Null
-          Copy-Item build/Release/youre_it_2.exe dist/Youre-IT-2.0/
-          Copy-Item -Recurse build/Release/assets dist/Youre-IT-2.0/assets
+          # 1. Game Only
+          $gameStage = "dist/Youre-IT-2.0-windows-x64-game-only"
+          New-Item -ItemType Directory -Force -Path $gameStage | Out-Null
+          Copy-Item build/Release/youre_it_2.exe "$gameStage/"
+          Copy-Item -Recurse build/Release/assets "$gameStage/assets"
+          Compress-Archive -Path "$gameStage/*" -DestinationPath "Youre-IT-2.0-windows-x64-game-only.zip" -Force
 
-      - name: Upload build artifact
+          # 2. Game + Source Code
+          $srcStage = "dist/Youre-IT-2.0-windows-x64-with-source"
+          New-Item -ItemType Directory -Force -Path $srcStage | Out-Null
+          Copy-Item build/Release/youre_it_2.exe "$srcStage/"
+          Copy-Item -Recurse build/Release/assets "$srcStage/assets"
+          Copy-Item -Recurse src "$srcStage/src"
+          Copy-Item -Recurse include "$srcStage/include"
+          Copy-Item CMakeLists.txt "$srcStage/"
+          if (Test-Path VERSION) { Copy-Item VERSION "$srcStage/" }
+          Compress-Archive -Path "$srcStage/*" -DestinationPath "Youre-IT-2.0-windows-x64-with-source.zip" -Force
+
+      - name: Upload Game Only artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Youre-IT-2.0-windows-x64
-          path: dist/Youre-IT-2.0/
+          name: Youre-IT-2.0-windows-x64-game-only
+          path: Youre-IT-2.0-windows-x64-game-only.zip
+          retention-days: 14
+
+      - name: Upload Game + Source artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Youre-IT-2.0-windows-x64-with-source
+          path: Youre-IT-2.0-windows-x64-with-source.zip
           retention-days: 14
