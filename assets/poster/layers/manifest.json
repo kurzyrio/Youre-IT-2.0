@@ -1,0 +1,109 @@
+{
+  "canvas_width": 1536,
+  "canvas_height": 2048,
+  "logical_width": 768,
+  "logical_height": 1024,
+  "scale": 2,
+  "bg_color": "#ff233458",
+  "layers": [
+    {
+      "label": "Sky & Golden Sunset",
+      "file": "01_sky_and_sun.png",
+      "abs_path": "C:\\Users\\Hi\\Documents\\You're IT 2.0\\assets\\poster\\layers\\01_sky_and_sun.png",
+      "width": 1536,
+      "height": 2048,
+      "x": 768,
+      "y": 1024
+    },
+    {
+      "label": "Golden-Hour Clouds",
+      "file": "02_clouds.png",
+      "abs_path": "C:\\Users\\Hi\\Documents\\You're IT 2.0\\assets\\poster\\layers\\02_clouds.png",
+      "width": 1536,
+      "height": 2048,
+      "x": 768,
+      "y": 1024
+    },
+    {
+      "label": "Maplewood Hills & Back Trees",
+      "file": "03_hills_and_back_trees.png",
+      "abs_path": "C:\\Users\\Hi\\Documents\\You're IT 2.0\\assets\\poster\\layers\\03_hills_and_back_trees.png",
+      "width": 1536,
+      "height": 2048,
+      "x": 768,
+      "y": 1024
+    },
+    {
+      "label": "Ground Tiles, Street & Koi Pond",
+      "file": "04_ground_tilemap.png",
+      "abs_path": "C:\\Users\\Hi\\Documents\\You're IT 2.0\\assets\\poster\\layers\\04_ground_tilemap.png",
+      "width": 1536,
+      "height": 2048,
+      "x": 768,
+      "y": 1024
+    },
+    {
+      "label": "Datacenter Building",
+      "file": "05_building_datacenter.png",
+      "abs_path": "C:\\Users\\Hi\\Documents\\You're IT 2.0\\assets\\poster\\layers\\05_building_datacenter.png",
+      "width": 1536,
+      "height": 2048,
+      "x": 768,
+      "y": 1024
+    },
+    {
+      "label": "Family Home",
+      "file": "06_building_home.png",
+      "abs_path": "C:\\Users\\Hi\\Documents\\You're IT 2.0\\assets\\poster\\layers\\06_building_home.png",
+      "width": 1536,
+      "height": 2048,
+      "x": 768,
+      "y": 1024
+    },
+    {
+      "label": "Campus & Garden Props",
+      "file": "07_campus_props.png",
+      "abs_path": "C:\\Users\\Hi\\Documents\\You're IT 2.0\\assets\\poster\\layers\\07_campus_props.png",
+      "width": 1536,
+      "height": 2048,
+      "x": 768,
+      "y": 1024
+    },
+    {
+      "label": "Delivery Van",
+      "file": "08_delivery_van.png",
+      "abs_path": "C:\\Users\\Hi\\Documents\\You're IT 2.0\\assets\\poster\\layers\\08_delivery_van.png",
+      "width": 1536,
+      "height": 2048,
+      "x": 768,
+      "y": 1024
+    },
+    {
+      "label": "Cast (Alex, Bit, Maya & Mr. Hale)",
+      "file": "09_characters_cast.png",
+      "abs_path": "C:\\Users\\Hi\\Documents\\You're IT 2.0\\assets\\poster\\layers\\09_characters_cast.png",
+      "width": 1536,
+      "height": 2048,
+      "x": 768,
+      "y": 1024
+    },
+    {
+      "label": "Maplewood Park Foreground",
+      "file": "10_park_foreground.png",
+      "abs_path": "C:\\Users\\Hi\\Documents\\You're IT 2.0\\assets\\poster\\layers\\10_park_foreground.png",
+      "width": 1536,
+      "height": 2048,
+      "x": 768,
+      "y": 1024
+    },
+    {
+      "label": "YOU'RE IT! 2.0 Logo Plaque",
+      "file": "11_title_logo_plaque.png",
+      "abs_path": "C:\\Users\\Hi\\Documents\\You're IT 2.0\\assets\\poster\\layers\\11_title_logo_plaque.png",
+      "width": 1536,
+      "height": 2048,
+      "x": 768,
+      "y": 1024
+    }
+  ]
+}
