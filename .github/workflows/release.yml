@@ -9,12 +9,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.0.9, leave empty for latest)'
+        description: 'Release tag override (e.g. v3.2.3; leave empty to auto-detect from .changelog/history.json)'
         required: false
         type: string
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release-windows:
@@ -24,20 +28,100 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Resolve release tag
+      - name: Resolve release version & notes
         id: meta
         shell: pwsh
         run: |
+          $historyPath = ".changelog/history.json"
+          $history = @()
+          if (Test-Path $historyPath) {
+            $parsed = Get-Content -Raw -Encoding UTF8 $historyPath | ConvertFrom-Json
+            if ($parsed -is [System.Array]) {
+              $history = $parsed
+            } elseif ($null -ne $parsed) {
+              $history = @($parsed)
+            }
+          }
+
           if ("${{ github.event_name }}" -eq "workflow_dispatch" -and -not [string]::IsNullOrWhiteSpace("${{ inputs.tag }}")) {
             $tag = "${{ inputs.tag }}".Trim()
             if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
           } elseif ("${{ github.ref_type }}" -eq "tag") {
             $tag = "${{ github.ref_name }}"
+          } elseif ($history.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($history[0].version)) {
+            $tag = "$($history[0].version)".Trim()
+            if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
           } else {
-            $tag = "latest"
+            $shortSha = "${{ github.sha }}".Substring(0, 7)
+            $tag = "v0.0.0-$shortSha"
           }
+
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
+
+          $vTags = @(git tag --list "v*" --sort=-v:refname | Where-Object { $_ -and $_ -ne $tag })
+          $prevTag = if ($vTags.Count -gt 0) { $vTags[0] } else { "" }
+
+          $selected = @()
+          $startIdx = 0
+          for ($i = 0; $i -lt $history.Count; $i++) {
+            $ver = "$($history[$i].version)".Trim()
+            if (-not $ver.StartsWith("v")) { $ver = "v$ver" }
+            if ($ver -eq $tag) {
+              $startIdx = $i
+              break
+            }
+          }
+
+          $maxEntries = if ($prevTag) { 20 } else { 5 }
+          for ($i = $startIdx; $i -lt $history.Count; $i++) {
+            $ver = "$($history[$i].version)".Trim()
+            if (-not $ver.StartsWith("v")) { $ver = "v$ver" }
+            if ($prevTag -and $ver -eq $prevTag) { break }
+            $selected += $history[$i]
+            if ($selected.Count -ge $maxEntries) { break }
+          }
+
+          $lines = New-Object System.Collections.Generic.List[string]
+          $lines.Add("## What's Changed in $tag")
+          $lines.Add("")
+
+          if ($selected.Count -gt 0) {
+            foreach ($entry in $selected) {
+              $ver = "$($entry.version)".Trim()
+              if (-not $ver.StartsWith("v")) { $ver = "v$ver" }
+              $ts = if ($entry.timestamp) { " ($($entry.timestamp))" } else { "" }
+              $lines.Add("### $ver$ts")
+              if ($entry.why) {
+                $lines.Add("$($entry.why)")
+              }
+              $lines.Add("")
+            }
+          } else {
+            $lines.Add("Automated Windows x64 build for **$tag**.")
+            $lines.Add("")
+          }
+
+          $lines.Add("### Download & Run")
+          $lines.Add(('1. Download `Youre-IT-2.0-{0}-windows-x64.zip` from the Assets section below.' -f $tag))
+          $lines.Add('2. Extract the zip archive anywhere on Windows x64.')
+          $lines.Add('3. Launch `youre_it_2.exe` (all required assets are bundled in the `assets/` folder).')
+          $lines.Add("")
+
+          $repo = "${{ github.repository }}"
+          if ($prevTag) {
+            $lines.Add("**Full Changelog**: https://github.com/$repo/compare/$prevTag...$tag")
+          } else {
+            $lines.Add("**Full Changelog**: https://github.com/$repo/commits/$tag")
+          }
+
+          $notesPath = Join-Path (Get-Location).Path "release_notes.md"
+          [System.IO.File]::WriteAllText($notesPath, ($lines -join "`n"), [System.Text.UTF8Encoding]::new($false))
+          Write-Host "Resolved tag: $tag (previous tag: $prevTag)"
+          Write-Host "----- release_notes.md -----"
+          Get-Content $notesPath
 
       - name: Cache FetchContent dependencies
         uses: actions/cache@v4
@@ -75,7 +159,8 @@ jobs:
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: "You're IT 2.0 (${{ steps.meta.outputs.tag }})"
-          generate_release_notes: true
+          name: "You're IT 2.0 ${{ steps.meta.outputs.tag }}"
+          body_path: release_notes.md
+          generate_release_notes: false
           make_latest: true
           files: Youre-IT-2.0-${{ steps.meta.outputs.tag }}-windows-x64.zip
