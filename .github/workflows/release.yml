@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag override (e.g. v3.2.3; leave empty to auto-detect from .changelog/history.json)'
+        description: 'Release tag override (e.g. v3.3.0; leave empty to auto-resolve from VERSION / SemVer tags)'
         required: false
         type: string
 
@@ -35,75 +35,102 @@ jobs:
         id: meta
         shell: pwsh
         run: |
-          $historyPath = ".changelog/history.json"
-          $history = @()
-          if (Test-Path $historyPath) {
-            $parsed = Get-Content -Raw -Encoding UTF8 $historyPath | ConvertFrom-Json
-            if ($parsed -is [System.Array]) {
-              $history = $parsed
-            } elseif ($null -ne $parsed) {
-              $history = @($parsed)
+          function Parse-SemVer([string]$s) {
+            if ($null -eq $s) { return $null }
+            $trimmed = $s.Trim()
+            if ($trimmed -match '^v?(\d+)\.(\d+)(?:\.(\d+))?$') {
+              $maj = [int]$Matches[1]
+              $min = [int]$Matches[2]
+              $pat = if ($Matches[3]) { [int]$Matches[3] } else { 0 }
+              return [PSCustomObject]@{
+                Tag   = "v$maj.$min.$pat"
+                Major = $maj
+                Minor = $min
+                Patch = $pat
+              }
             }
+            return $null
           }
 
+          function Compare-SemVer($a, $b) {
+            if ($null -eq $a -and $null -eq $b) { return 0 }
+            if ($null -eq $b) { return 1 }
+            if ($null -eq $a) { return -1 }
+            if ($a.Major -ne $b.Major) { return $a.Major.CompareTo($b.Major) }
+            if ($a.Minor -ne $b.Minor) { return $a.Minor.CompareTo($b.Minor) }
+            return $a.Patch.CompareTo($b.Patch)
+          }
+
+          $allSemVerTags = @(
+            git tag --list "v*" |
+              ForEach-Object { Parse-SemVer $_ } |
+              Where-Object { $null -ne $_ } |
+              Sort-Object -Property Major, Minor, Patch -Descending
+          )
+          $highestTag = if ($allSemVerTags.Count -gt 0) { $allSemVerTags[0] } else { $null }
+
+          $headSemVerTags = @(
+            git tag --points-at HEAD --list "v*" |
+              ForEach-Object { Parse-SemVer $_ } |
+              Where-Object { $null -ne $_ } |
+              Sort-Object -Property Major, Minor, Patch -Descending
+          )
+
+          $tag = ""
           if ("${{ github.event_name }}" -eq "workflow_dispatch" -and -not [string]::IsNullOrWhiteSpace("${{ inputs.tag }}")) {
             $tag = "${{ inputs.tag }}".Trim()
             if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
           } elseif ("${{ github.ref_type }}" -eq "tag") {
             $tag = "${{ github.ref_name }}"
-          } elseif ($history.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($history[0].version)) {
-            $tag = "$($history[0].version)".Trim()
-            if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
+          } elseif ($headSemVerTags.Count -gt 0) {
+            $tag = $headSemVerTags[0].Tag
           } else {
-            $shortSha = "${{ github.sha }}".Substring(0, 7)
-            $tag = "v0.0.0-$shortSha"
+            $fileVer = $null
+            if (Test-Path "VERSION") {
+              $fileVer = Parse-SemVer (Get-Content -Raw -Encoding UTF8 "VERSION")
+            }
+
+            $msgVer = $null
+            $headSubject = (git log -1 --pretty=%s)
+            if ($headSubject -match 'v(\d+)\.(\d+)(?:\.(\d+))?') {
+              $msgVer = Parse-SemVer $Matches[0]
+            }
+
+            if ($null -ne $fileVer -and (Compare-SemVer $fileVer $highestTag) -gt 0) {
+              $tag = $fileVer.Tag
+            } elseif ($null -ne $msgVer -and (Compare-SemVer $msgVer $highestTag) -gt 0) {
+              $tag = $msgVer.Tag
+            } elseif ($null -ne $highestTag) {
+              $tag = "v$($highestTag.Major).$($highestTag.Minor).$($highestTag.Patch + 1)"
+            } else {
+              $tag = "v1.0.0"
+            }
           }
 
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
 
-          $vTags = @(git tag --list "v*" --sort=-v:refname | Where-Object { $_ -and $_ -ne $tag })
-          $prevTag = if ($vTags.Count -gt 0) { $vTags[0] } else { "" }
+          $prevTagObj = $allSemVerTags | Where-Object { $_.Tag -ne $tag } | Select-Object -First 1
+          $prevTag = if ($prevTagObj) { $prevTagObj.Tag } else { "" }
 
-          $selected = @()
-          $startIdx = 0
-          for ($i = 0; $i -lt $history.Count; $i++) {
-            $ver = "$($history[$i].version)".Trim()
-            if (-not $ver.StartsWith("v")) { $ver = "v$ver" }
-            if ($ver -eq $tag) {
-              $startIdx = $i
-              break
-            }
-          }
-
-          $maxEntries = if ($prevTag) { 20 } else { 5 }
-          for ($i = $startIdx; $i -lt $history.Count; $i++) {
-            $ver = "$($history[$i].version)".Trim()
-            if (-not $ver.StartsWith("v")) { $ver = "v$ver" }
-            if ($prevTag -and $ver -eq $prevTag) { break }
-            $selected += $history[$i]
-            if ($selected.Count -ge $maxEntries) { break }
+          if ($prevTag) {
+            $commits = @(git log "$prevTag..HEAD" --no-merges --pretty="format:- %s (%h)")
+          } else {
+            $commits = @(git log -n 10 --no-merges --pretty="format:- %s (%h)")
           }
 
           $lines = New-Object System.Collections.Generic.List[string]
           $lines.Add("## What's Changed in $tag")
           $lines.Add("")
-
-          if ($selected.Count -gt 0) {
-            foreach ($entry in $selected) {
-              $ver = "$($entry.version)".Trim()
-              if (-not $ver.StartsWith("v")) { $ver = "v$ver" }
-              $ts = if ($entry.timestamp) { " ($($entry.timestamp))" } else { "" }
-              $lines.Add("### $ver$ts")
-              if ($entry.why) {
-                $lines.Add("$($entry.why)")
+          if ($commits.Count -gt 0) {
+            foreach ($c in $commits) {
+              if (-not [string]::IsNullOrWhiteSpace($c)) {
+                $lines.Add($c)
               }
-              $lines.Add("")
             }
           } else {
-            $lines.Add("Automated Windows x64 build for **$tag**.")
-            $lines.Add("")
+            $lines.Add("- Automated Windows x64 release build for **$tag**.")
           }
-
+          $lines.Add("")
           $lines.Add("### Download & Run")
           $lines.Add(('1. Download `Youre-IT-2.0-{0}-windows-x64.zip` from the Assets section below.' -f $tag))
           $lines.Add('2. Extract the zip archive anywhere on Windows x64.')
