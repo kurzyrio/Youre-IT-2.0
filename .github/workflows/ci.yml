@@ -38,15 +38,22 @@ jobs:
           Copy-Item -Recurse build/Release/assets "$gameStage/assets"
           Compress-Archive -Path "$gameStage/*" -DestinationPath "Youre-IT-2.0-windows-x64-game-only.zip" -Force
 
-          # 2. Game + Source Code
+          # 2. Game + Source Code + Blueprints
           $srcStage = "dist/Youre-IT-2.0-windows-x64-with-source"
           New-Item -ItemType Directory -Force -Path $srcStage | Out-Null
           Copy-Item build/Release/youre_it_2.exe "$srcStage/"
           Copy-Item -Recurse build/Release/assets "$srcStage/assets"
           Copy-Item -Recurse src "$srcStage/src"
           Copy-Item -Recurse include "$srcStage/include"
+          if (Test-Path "Task/blueprints") {
+            New-Item -ItemType Directory -Force -Path "$srcStage/blueprints" | Out-Null
+            Get-ChildItem -Path "Task/blueprints" -File |
+              Where-Object { $_.Extension -in @('.png', '.pdf') } |
+              Copy-Item -Destination "$srcStage/blueprints/"
+          }
           Copy-Item CMakeLists.txt "$srcStage/"
           if (Test-Path VERSION) { Copy-Item VERSION "$srcStage/" }
+          if (Test-Path README.md) { Copy-Item README.md "$srcStage/" }
           Compress-Archive -Path "$srcStage/*" -DestinationPath "Youre-IT-2.0-windows-x64-with-source.zip" -Force
 
       - name: Upload Game Only artifact
