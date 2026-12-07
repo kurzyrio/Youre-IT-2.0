@@ -37,9 +37,9 @@ void DrawHearthProgress(sf::RenderTarget& target, const AssetPack& assets,
 
 // Onboarding, Portrait & Story UI primitives
 void DrawCheckerboardBackdrop(sf::RenderTarget& target, float width, float height, float animTime);
-const sf::Texture* ResolvePortraitTexture(const AssetPack& assets, int portraitId, int playerCharId);
+const sf::Texture* ResolvePortraitTexture(const AssetPack& assets, int portraitId, int playerCharId, int spouseId = 0);
 void DrawPortraitBust(sf::RenderTarget& target, const AssetPack& assets, int portraitId,
-                      int playerCharId, int exprIdx, const sf::FloatRect& dst, bool framed = true);
+                      int playerCharId, int exprIdx, const sf::FloatRect& dst, bool framed = true, int spouseId = 0);
 void DrawCharacterPreviewSprite(sf::RenderTarget& target, const sf::Texture& sheet,
                                 sf::Vector2f footPos, FacingDir dir, int frame, float scale = 2.0f);
 void DrawWorldSpeechBubble(sf::RenderTarget& target, const AssetPack& assets,

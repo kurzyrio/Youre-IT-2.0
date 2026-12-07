@@ -606,9 +606,10 @@ void FinalizeCookBrew(GameContext& ctx, int rank, const AudioBank& audio) {
         ctx.ui.toastTimer = 3.2f;
     } else {
         if (ctx.economy.groceriesStock > 0) ctx.economy.groceriesStock -= 1;
-        const float hGain = (mg.resultRank >= 3) ? 68.0f : ((mg.resultRank == 2) ? 52.0f : 38.0f);
-        const float eGain = (mg.resultRank >= 3) ? 35.0f : ((mg.resultRank == 2) ? 24.0f : 16.0f);
-        const float mGain = (mg.resultRank >= 3) ? 24.0f : ((mg.resultRank == 2) ? 16.0f : 10.0f);
+        const float cookMult = GetSpouseArchetype(ctx.profile.spouseId).cookBonusMult;
+        const float hGain = std::round(((mg.resultRank >= 3) ? 68.0f : ((mg.resultRank == 2) ? 52.0f : 38.0f)) * cookMult);
+        const float eGain = std::round(((mg.resultRank >= 3) ? 35.0f : ((mg.resultRank == 2) ? 24.0f : 16.0f)) * cookMult);
+        const float mGain = std::round(((mg.resultRank >= 3) ? 24.0f : ((mg.resultRank == 2) ? 16.0f : 10.0f)) * cookMult);
         const float famGain = (mg.resultRank >= 3) ? 16.0f : ((mg.resultRank == 2) ? 10.0f : 6.0f);
         ctx.tech.hunger = std::min(100.0f, ctx.tech.hunger + hGain);
         ctx.tech.energy = std::min(100.0f, ctx.tech.energy + eGain);
@@ -622,7 +623,7 @@ void FinalizeCookBrew(GameContext& ctx, int rank, const AudioBank& audio) {
         audio.PlayEatCrunch();
         audio.PlayCoin();
         bool packedLunch = false;
-        if (mg.resultRank >= 2 && HasFreeInventorySlot(ctx)) {
+        if ((mg.resultRank >= 2 || ctx.profile.spouseId == 1) && HasFreeInventorySlot(ctx)) {
             packedLunch = AddItemToInventory(ctx, InventoryItemKind::HOME_STIR_FRY, audio, true);
         }
         NotifyHomeMealCooked(ctx, audio);

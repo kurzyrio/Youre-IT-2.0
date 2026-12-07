@@ -47,6 +47,8 @@ struct AssetPack {
     std::array<sf::Texture, 6> playerWalkVariants;
     sf::Texture npcFamilyIdle;
     sf::Texture npcFamilyWalk;
+    std::array<sf::Texture, 4> spouseIdleVariants;
+    std::array<sf::Texture, 4> spouseWalkVariants;
     sf::Texture npcDoctor;
     sf::Texture npcDoctorWalk;
     sf::Texture npcClerk;
@@ -61,6 +63,7 @@ struct AssetPack {
     std::array<sf::Texture, 6> playerPortraits;
     sf::Texture portraitBoss;
     sf::Texture portraitFamily;
+    std::array<sf::Texture, 4> spousePortraits;
     sf::Texture portraitDoctor;
     sf::Texture portraitClerk;
     sf::Texture portraitHacker;

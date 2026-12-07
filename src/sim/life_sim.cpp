@@ -141,7 +141,21 @@ void ApplyCharacterStartingPerk(GameContext& ctx) {
     ctx.tech.selectedInvSlot = 0;
 
     ctx.economy.messages.clear();
-    PushFamilyMsg(ctx.economy, "Maya",
+    const std::string spName = GetSpouseDisplayName(ctx.profile);
+    const auto& spArch = GetSpouseArchetype(ctx.profile.spouseId);
+    for (auto& npc : ctx.world.npcs) {
+        if (npc.role == NpcRole::FAMILY_PARTNER) {
+            npc.name = fmt::format("{} ({})", spName, spArch.title);
+            npc.promptText = fmt::format("Spend Time with {} [E]", spName);
+        }
+    }
+    for (auto& prop : ctx.world.props) {
+        if (prop.scene == SceneId::INTERIOR_HOME && prop.action == InteractAction::TALK_FAMILY &&
+            prop.promptText.find("Desk") != std::string::npos) {
+            prop.promptText = fmt::format("{}'s Desk [E]", spName);
+        }
+    }
+    PushFamilyMsg(ctx.economy, spName,
                   fmt::format("Good luck on day one at {}, {}! [{}] Packed an Espresso in Slot [1] for you!",
                               ctx.profile.datacenterName, ctx.profile.playerName, diff.badge),
                   true);
@@ -545,12 +559,13 @@ void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt) {
         }
     }
 
-    // Fair, unhurried survival needs drain scaled cleanly by difficulty & archetype
+    // Fair, unhurried survival needs drain scaled cleanly by difficulty, archetype & spouse perk
     const auto& diff = GetDifficultySpec(ctx.profile.difficulty);
     const auto& arch = GetCharacterArchetypes()[static_cast<size_t>(std::clamp(ctx.profile.characterId, 0, 5))];
+    const auto& spArch = GetSpouseArchetype(ctx.profile.spouseId);
     econ.bossPepCooldown = std::max(0.0f, econ.bossPepCooldown - dt);
     const float moveDrain = (tech.isMoving ? 0.26f : 0.11f) * arch.energyDrainMult * diff.needsDrainMult;
-    tech.hunger = std::max(0.0f, tech.hunger - 0.13f * diff.needsDrainMult * dt);
+    tech.hunger = std::max(0.0f, tech.hunger - 0.13f * diff.needsDrainMult * spArch.hungerDrainMult * dt);
     tech.energy = std::max(0.0f, tech.energy - moveDrain * dt);
 
     // Exhaustion / Starvation Collapse: Hitting 0% Energy or Hunger for 5s triggers Emergency Clinic Warp!
@@ -595,7 +610,8 @@ void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt) {
         tech.stressNoise = std::min(100.0f, tech.stressNoise + noiseIn * dt);
     } else {
         const float homeMult = (ctx.world.activeScene == SceneId::INTERIOR_HOME && ctx.economy.homeUpgradeTier >= 2) ? 1.25f : 1.0f;
-        const float recoverRate = (ctx.world.activeScene == SceneId::INTERIOR_HOME) ? (2.6f * homeMult) : 1.1f;
+        const float spStressRec = (ctx.world.activeScene == SceneId::INTERIOR_HOME) ? spArch.stressRecoverMult : 1.0f;
+        const float recoverRate = (ctx.world.activeScene == SceneId::INTERIOR_HOME) ? (2.6f * homeMult * spStressRec) : 1.1f;
         tech.stressNoise = std::max(0.0f, tech.stressNoise - recoverRate * dt);
     }
 
@@ -605,7 +621,8 @@ void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt) {
         const float gearMit = (tech.gear.ancHeadphones || tech.gear.ergonomicChair) ? 0.35f : 1.0f;
         tech.chronicStrain = std::min(100.0f, tech.chronicStrain + 0.35f * gearMit * dt);
     } else if (ctx.world.activeScene == SceneId::INTERIOR_HOME || ctx.world.activeScene == SceneId::INTERIOR_CLINIC) {
-        tech.chronicStrain = std::max(0.0f, tech.chronicStrain - 0.18f * dt);
+        const float spStrainRec = (ctx.world.activeScene == SceneId::INTERIOR_HOME) ? spArch.stressRecoverMult : 1.0f;
+        tech.chronicStrain = std::max(0.0f, tech.chronicStrain - 0.18f * spStrainRec * dt);
     }
     const float baseMaxStam = (GetNpcHeartLevel(ctx, NpcBondId::DR_VANCE) >= 4) ? 120.0f : 100.0f;
     tech.maxStamina = (tech.chronicStrain >= 60.0f && tech.ergoClearanceTimer <= 0.0f)
@@ -628,11 +645,15 @@ void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt) {
         moodDelta += 0.32f;
     }
     if (ctx.world.activeScene == SceneId::INTERIOR_HOME) {
-        moodDelta += (ctx.economy.homeUpgradeTier >= 2) ? 0.60f : 0.45f;
+        const float spMoodBoost = (ctx.profile.spouseId == 2) ? 1.20f : 1.0f; // Chloe Botanist Sanctuary
+        moodDelta += ((ctx.economy.homeUpgradeTier >= 2) ? 0.60f : 0.45f) * spMoodBoost;
     }
     const float moodFloor = (GetNpcHeartLevel(ctx, NpcBondId::MAYA) >= 5) ? 42.0f : 0.0f;
     tech.mood = std::clamp(tech.mood + moodDelta * dt, moodFloor, 100.0f);
     RecomputeMoodAndModifiers(tech, econ, ctx.profile.characterId);
+    if (econ.homeHarmonyTimer > 0.0f) {
+        tech.workSpeedMult *= spArch.workBonusMult;
+    }
 
     // Performance-Driven Shift Payroll + REAL Shift Electricity Utility & Lease Bill!
     econ.shiftTimer += dt;
@@ -697,7 +718,7 @@ void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt) {
             if (!econ.rentOverdue) {
                 econ.rentOverdue = true;
                 econ.familyHappiness = std::max(0.0f, econ.familyHappiness - 8.0f);
-                PushFamilyMsg(econ, "Maya",
+                PushFamilyMsg(econ, GetSpouseDisplayName(ctx.profile),
                               fmt::format("Rent & Utilities (${:.0f} Pers) are due! Open Family Panel [M].", econ.rentDueAmount),
                               false);
                 audio.PlayAlert();
@@ -708,7 +729,7 @@ void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt) {
                 econ.rentDueAmount += lateAdd;
                 econ.familyHappiness = std::max(0.0f, econ.familyHappiness - 14.0f);
                 AddNpcBondXp(ctx, NpcBondId::MAYA, -15, audio, true);
-                PushFamilyMsg(econ, "Maya",
+                PushFamilyMsg(econ, GetSpouseDisplayName(ctx.profile),
                               fmt::format("Landlord slapped a +${:.0f} LATE FEE! Total due: ${:.0f} Pers!", lateAdd, econ.rentDueAmount),
                               false);
                 ctx.ui.toastText = fmt::format("OVERDUE RENT LATE FEE (+${:.0f})! Total due: ${:.0f} Pers!", lateAdd, econ.rentDueAmount);
@@ -900,14 +921,15 @@ bool UseInventorySlot(GameContext& ctx, int slotIdx, const AudioBank& audio) {
         ctx.economy.familyHappiness = std::min(100.0f, ctx.economy.familyHappiness + famAdd);
         AddNpcBondXp(ctx, NpcBondId::MAYA, mayaXp, audio);
         audio.PlayEatCrunch();
+        const std::string spName = GetSpouseDisplayName(ctx.profile);
         if (atHome) {
             RecordHomeVisitHarmony(ctx, audio, true);
-            PushFamilyMsg(ctx.economy, "Maya", "Warm takeout ramen right at home?! You're the best!", true);
+            PushFamilyMsg(ctx.economy, spName, "Warm takeout ramen right at home?! You're the best!", true);
             SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 28.0f},
                                    WorldState::ParticleKind::HEART, 5);
-            ctx.ui.toastText = "Shared Takeout Ramen with Maya at Home! +24 Maya Bond, +16 Family & Home Harmony!";
+            ctx.ui.toastText = fmt::format("Shared Takeout Ramen with {} at Home! +24 Bond, +16 Family & Home Harmony!", spName);
         } else {
-            ctx.ui.toastText = "Ate Takeout Ramen on shift (+35 Food, +15 Energy). Tip: Share at Home for 2x Maya Bond!";
+            ctx.ui.toastText = fmt::format("Ate Takeout Ramen on shift (+35 Food, +15 Energy). Tip: Share with {} at Home for 2x Bond!", spName);
         }
         ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
         ctx.ui.toastTimer = 3.2f;
@@ -1039,7 +1061,7 @@ bool BuyFoodOrDrink(GameContext& ctx, int itemId, const AudioBank& audio) {
         ctx.economy.groceriesStock += 2;
         ctx.economy.familyHappiness = std::min(100.0f, ctx.economy.familyHappiness + 10.0f);
         ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 8.0f);
-        PushFamilyMsg(ctx.economy, "Maya", "Thanks for stocking the fridge with fresh groceries!", true);
+        PushFamilyMsg(ctx.economy, GetSpouseDisplayName(ctx.profile), "Thanks for stocking the fridge with fresh groceries!", true);
         AddNpcBondXp(ctx, NpcBondId::MAYA, 12, audio);
         AddNpcBondXp(ctx, NpcBondId::MERCHANTS, 8, audio, true);
         RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
@@ -1072,7 +1094,7 @@ bool BuyFoodOrDrink(GameContext& ctx, int itemId, const AudioBank& audio) {
         ctx.economy.groceriesStock += 1;
         ctx.economy.familyHappiness = std::min(100.0f, ctx.economy.familyHappiness + 8.0f);
         ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 10.0f);
-        PushFamilyMsg(ctx.economy, "Maya", "This artisan coffee roast smells amazing at home!", true);
+        PushFamilyMsg(ctx.economy, GetSpouseDisplayName(ctx.profile), "This artisan coffee roast smells amazing at home!", true);
         RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
         ctx.ui.toastText = fmt::format("Fresh Roast Coffee Tin (${:.0f} Pers): +1 Pantry, +8 Family, +10 Mood!", price);
         ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
@@ -1107,7 +1129,7 @@ bool BuyDinerMeal(GameContext& ctx, int itemId, const AudioBank& audio) {
     audio.PlayEatCrunch();
     if (m.fam > 0) {
         ctx.economy.familyHappiness = std::min(100.0f, ctx.economy.familyHappiness + static_cast<float>(m.fam));
-        PushFamilyMsg(ctx.economy, "Maya", "Thanks for bringing home warm diner ramen!", true);
+        PushFamilyMsg(ctx.economy, GetSpouseDisplayName(ctx.profile), "Thanks for bringing home warm diner ramen!", true);
         AddNpcBondXp(ctx, NpcBondId::MAYA, 16, audio);
     }
     RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
@@ -1716,7 +1738,7 @@ void RecordHomeVisitHarmony(GameContext& ctx, const AudioBank& audio, bool silen
                                3.0f, {255, 228, 230, 255}, TextureStyleSpec::SCHEM_GREEN);
         if (curedHomesick) {
             audio.PlayHeal();
-            ctx.ui.toastText = "Visited Maya at Home! Homesick Distraction cleared + 180s Home Harmony (+15% Tips)!";
+            ctx.ui.toastText = fmt::format("Visited {} at Home! Homesick Distraction cleared + 180s Home Harmony!", GetSpouseDisplayName(ctx.profile));
             ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
             ctx.ui.toastTimer = 3.4f;
         }
@@ -1931,7 +1953,8 @@ bool BuySamChefSpecial(GameContext& ctx, const AudioBank& audio) {
         ctx.economy.familyHappiness = std::min(100.0f, ctx.economy.familyHappiness + 20.0f);
         AddNpcBondXp(ctx, NpcBondId::MAYA, 18, audio);
         audio.PlayEatCrunch();
-        ctx.ui.toastText = fmt::format("Sam's Chef Special (${:.0f}): Maya's Favorite Bento (+45 Food, +20 Family, +18 Maya Bond)!", effPrice);
+        ctx.ui.toastText = fmt::format("Sam's Chef Special (${:.0f}): {}'s Favorite Bento (+45 Food, +20 Family, +18 Bond)!",
+                                       effPrice, GetSpouseDisplayName(ctx.profile));
     }
     SpawnWorldSpeechBubble(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 44.0f},
                            "CHEF'S SPECIAL! *YUM*", 2.6f, {254, 243, 199, 255}, TextureStyleSpec::SCHEM_AMBER);
@@ -2139,7 +2162,7 @@ bool PayFamilyBillOrGift(GameContext& ctx, bool isGift, const AudioBank& audio) 
         ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 10.0f);
         RecordPlayerAction(ctx, 8.0f);
         AddNpcBondXp(ctx, NpcBondId::MAYA, wasOverdue ? 12 : 24, audio);
-        PushFamilyMsg(ctx.economy, "Maya", "Rent is settled! Thank you for taking care of home.", true);
+        PushFamilyMsg(ctx.economy, GetSpouseDisplayName(ctx.profile), "Rent is settled! Thank you for taking care of home.", true);
         RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
         SpawnFloatingParticles(ctx.world, ctx.world.activeScene, fxPos, WorldState::ParticleKind::SPARKLE, 5);
         ctx.ui.toastText = fmt::format("Paid Home Rent (${:.0f} Pers)! +12 Family Happiness & +10 Mood.", paidAmt);
@@ -2152,7 +2175,7 @@ bool PayFamilyBillOrGift(GameContext& ctx, bool isGift, const AudioBank& audio) 
         ctx.economy.familyHappiness = std::min(100.0f, ctx.economy.familyHappiness + 18.0f);
         ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 15.0f);
         AddNpcBondXp(ctx, NpcBondId::MAYA, 28, audio);
-        PushFamilyMsg(ctx.economy, "Maya", "Loved the dinner surprise gift! You mean the world to us.", true);
+        PushFamilyMsg(ctx.economy, GetSpouseDisplayName(ctx.profile), "Loved the dinner surprise gift! You mean the world to us.", true);
         RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
         SpawnFloatingParticles(ctx.world, ctx.world.activeScene, fxPos, WorldState::ParticleKind::HEART, 5);
         ctx.ui.toastText = "Sent Family Care Package ($30 Pers): +18 Family Happiness, +15 Mood!";
@@ -2285,7 +2308,8 @@ void UpdatePhysicalTask(GameContext& ctx, const AudioBank& audio, float dt) {
         }
     }
 
-    const double harmonyMult = (ctx.economy.homeHarmonyTimer > 0.0f) ? 1.15 : 1.0;
+    const double spTipMult = static_cast<double>(GetSpouseArchetype(ctx.profile.spouseId).tipBonusMult);
+    const double harmonyMult = (ctx.economy.homeHarmonyTimer > 0.0f) ? (1.15 * spTipMult) : spTipMult;
 
     if (act == InteractAction::CLEAN_RADIATOR) {
         ctx.server.dustLevel = 0.0f;

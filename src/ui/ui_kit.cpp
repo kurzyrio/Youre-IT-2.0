@@ -308,12 +308,18 @@ void DrawCheckerboardBackdrop(sf::RenderTarget& target, float width, float heigh
     DrawFilledRect(target, {{0.0f, height - 16.0f}, {width, 16.0f}}, {139, 74, 47, 52});
 }
 
-const sf::Texture* ResolvePortraitTexture(const AssetPack& assets, int portraitId, int playerCharId) {
+const sf::Texture* ResolvePortraitTexture(const AssetPack& assets, int portraitId, int playerCharId, int spouseId) {
     if (portraitId >= 0 && portraitId < 6) {
         return &assets.playerPortraits[static_cast<size_t>(portraitId)];
     }
     if (portraitId == 10) return &assets.portraitBoss;
-    if (portraitId == 11) return &assets.portraitFamily;
+    if (portraitId == 11) {
+        const int sid = std::clamp(spouseId, 0, 3);
+        if (HasTexture(assets.spousePortraits[static_cast<size_t>(sid)])) {
+            return &assets.spousePortraits[static_cast<size_t>(sid)];
+        }
+        return &assets.portraitFamily;
+    }
     if (portraitId == 12) return &assets.portraitDoctor;
     if (portraitId == 13) return &assets.portraitClerk;
     if (portraitId == 14) return &assets.portraitHacker;
@@ -324,7 +330,7 @@ const sf::Texture* ResolvePortraitTexture(const AssetPack& assets, int portraitI
 }
 
 void DrawPortraitBust(sf::RenderTarget& target, const AssetPack& assets, int portraitId,
-                      int playerCharId, int exprIdx, const sf::FloatRect& dst, bool framed) {
+                      int playerCharId, int exprIdx, const sf::FloatRect& dst, bool framed, int spouseId) {
     if (framed) {
         DrawNineSlice(target, assets.uiSlotHover, dst, 6.0f, 6.0f, 6.0f, 6.0f);
         DrawFilledRect(target,
@@ -332,7 +338,7 @@ void DrawPortraitBust(sf::RenderTarget& target, const AssetPack& assets, int por
                         {dst.size.x - 10.0f, dst.size.y - 10.0f}},
                        {248, 236, 208, 255});
     }
-    const sf::Texture* tex = ResolvePortraitTexture(assets, portraitId, playerCharId);
+    const sf::Texture* tex = ResolvePortraitTexture(assets, portraitId, playerCharId, spouseId);
     if (!tex || !HasTexture(*tex)) return;
     const int frame = std::clamp(exprIdx, 0, 2);
     sf::Sprite sp(*tex, {{frame * 64, 0}, {64, 64}});

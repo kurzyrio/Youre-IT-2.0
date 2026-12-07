@@ -3,6 +3,7 @@
 #include "progression.hpp"
 #include "sim.hpp"
 #include "world.hpp"
+#include <fmt/format.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <fstream>
@@ -20,7 +21,9 @@ bool SaveGameToDisk(const GameContext& ctx, const std::string& path) {
             {"characterId", std::clamp(ctx.profile.characterId, 0, 5)},
             {"playerName", ctx.profile.playerName},
             {"datacenterName", ctx.profile.datacenterName},
-            {"difficulty", static_cast<int>(ctx.profile.difficulty)}
+            {"difficulty", static_cast<int>(ctx.profile.difficulty)},
+            {"spouseId", std::clamp(ctx.profile.spouseId, 0, 3)},
+            {"spouseName", GetSpouseDisplayName(ctx.profile)}
         };
 
         j["world"] = {
@@ -249,8 +252,11 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
             ctx.profile.playerName = p.value("playerName", std::string("Alex"));
             ctx.profile.datacenterName = p.value("datacenterName", std::string("NEXUS LABS"));
             ctx.profile.difficulty = static_cast<DifficultyLevel>(std::clamp(p.value("difficulty", 1), 0, 2));
+            ctx.profile.spouseId = std::clamp(p.value("spouseId", 0), 0, 3);
+            ctx.profile.spouseName = p.value("spouseName", std::string(GetSpouseArchetype(ctx.profile.spouseId).defaultName));
             if (ctx.profile.playerName.empty()) ctx.profile.playerName = "Alex";
             if (ctx.profile.datacenterName.empty()) ctx.profile.datacenterName = "NEXUS LABS";
+            if (ctx.profile.spouseName.empty()) ctx.profile.spouseName = GetSpouseArchetype(ctx.profile.spouseId).defaultName;
         }
 
         if (j.contains("world")) {
@@ -349,7 +355,7 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
                 ctx.economy.messages.clear();
                 for (const auto& m : e["messages"]) {
                     ctx.economy.messages.push_back({
-                        m.value("sender", std::string("Maya")),
+                        m.value("sender", GetSpouseDisplayName(ctx.profile)),
                         m.value("text", std::string()),
                         m.value("positive", true)
                     });
@@ -508,6 +514,18 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
         // Rebuild datacenter rack props for unlocked clusters C2/C3 & home decor tiers if needed
         RebuildDatacenterTier(ctx.world, ctx.world.datacenterRoomTier, &ctx.server);
         RebuildHomeTier(ctx.world, ctx.economy.homeUpgradeTier);
+        for (auto& npc : ctx.world.npcs) {
+            if (npc.role == NpcRole::FAMILY_PARTNER) {
+                npc.name = fmt::format("{} ({})", GetSpouseDisplayName(ctx.profile), GetSpouseArchetype(ctx.profile.spouseId).title);
+                npc.promptText = fmt::format("Spend Time with {} [E]", GetSpouseDisplayName(ctx.profile));
+            }
+        }
+        for (auto& prop : ctx.world.props) {
+            if (prop.scene == SceneId::INTERIOR_HOME && prop.action == InteractAction::TALK_FAMILY &&
+                prop.promptText.find("Desk") != std::string::npos) {
+                prop.promptText = fmt::format("{}'s Desk [E]", GetSpouseDisplayName(ctx.profile));
+            }
+        }
         RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
         ctx.smoothCamTarget = {ctx.tech.pos.x, ctx.tech.pos.y - 14.0f};
         ctx.ui.activeModal = ActiveModal::NONE;
@@ -530,6 +548,8 @@ void RefreshSaveSummary(SaveSummary& out, const std::string& path) {
         out.playerName = j["profile"].value("playerName", std::string("Alex"));
         out.datacenterName = j["profile"].value("datacenterName", std::string("NEXUS LABS"));
         out.difficulty = static_cast<DifficultyLevel>(std::clamp(j["profile"].value("difficulty", 1), 0, 2));
+        out.spouseId = std::clamp(j["profile"].value("spouseId", 0), 0, 3);
+        out.spouseName = j["profile"].value("spouseName", std::string(GetSpouseArchetype(out.spouseId).defaultName));
         out.dayNumber = std::max(1, j["economy"].value("dayNumber", 1));
         out.companyMoney = j["economy"].value("companyMoney", 0.0);
         out.personalMoney = j["economy"].value("personalMoney", 0.0);

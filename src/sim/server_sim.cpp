@@ -521,13 +521,16 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
     const float bitFameMult = (GetNpcHeartLevel(ctx, NpcBondId::BIT_CAT) >= 5) ? 1.06f : 1.0f;
     const float felineWeightMult = (srv.felineWeightBoostTimer > 0.0f) ? 1.10f : 1.0f;
     const float bossRushMult = (ctx.economy.bossRushBillingTimer > 0.0f) ? 1.25f : 1.0f;
+    const float spouseBillMult = (ctx.economy.homeHarmonyTimer > 0.0f)
+                               ? GetSpouseArchetype(ctx.profile.spouseId).billingBonusMult
+                               : 1.0f;
     const float endlessPayMult = 1.0f + static_cast<float>(ctx.campaign.endlessContractCycle) * 0.25f;
 
     srv.outputTokPerSec = totalOutTok;
     srv.incomePerSec = srv.outputTokPerSec * srv.billingRatePerTok * arch.billingMult * diff.billingMult *
                        breachMult * fc.billingMult * surgeBillMult * overdriveBillMult *
                        thermalSurfMult * caffeineBillMult * haleRefMult * bitFameMult *
-                       felineWeightMult * bossRushMult * endlessPayMult;
+                       felineWeightMult * bossRushMult * spouseBillMult * endlessPayMult;
     srv.incomePerMin = srv.incomePerSec * 60.0f;
 
     // Credit server revenue strictly to COMPANY MONEY & track gross shift revenue for balanced payroll
@@ -1755,7 +1758,8 @@ bool CompleteCarriedHardwareInstall(GameContext& ctx, int rank, const AudioBank&
         double streakBonus = 0.0;
         RegisterOpsStreak(ctx, {ctx.tech.pos.x, ctx.tech.pos.y - 44.0f}, audio, &streakBonus);
         const double baseTip = (rank >= 3) ? 18.0 : ((rank == 2) ? 10.0 : 5.0);
-        const double homeHarmMult = (ctx.economy.homeHarmonyTimer > 0.0f) ? 1.15 : 1.0;
+        const double spTipMult = static_cast<double>(GetSpouseArchetype(ctx.profile.spouseId).tipBonusMult);
+        const double homeHarmMult = (ctx.economy.homeHarmonyTimer > 0.0f) ? (1.15 * spTipMult) : spTipMult;
         tip = std::round(baseTip * (1.0 + streakBonus) * homeHarmMult);
         ctx.economy.personalMoney += tip;
         if (rank >= 3) {

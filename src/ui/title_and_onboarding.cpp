@@ -58,9 +58,9 @@ void DrawStepperRow(sf::RenderTarget& target, GameContext& ctx, const AssetPack&
 }
 
 void DrawMiniPreviewStage(sf::RenderTarget& target, const GameContext& ctx, const AssetPack& assets,
-                          const sf::FloatRect& stage, int charId, float animTime) {
-    // Sky, distant horizon, stylized Datacenter facade trim & sunlit sidewalk floor
-    DrawFilledRect(target, stage, {146, 206, 240, 255});
+                          const sf::FloatRect& stage, int charId, int spouseId, bool focusSpouse, float animTime) {
+    // Sky, distant horizon, stylized Datacenter or Cozy Home facade & sunlit sidewalk floor
+    DrawFilledRect(target, stage, focusSpouse ? sf::Color{174, 218, 244, 255} : sf::Color{146, 206, 240, 255});
     const float floorY = stage.position.y + stage.size.y * 0.62f;
 
     // Drifting mini cloud inside stage
@@ -68,40 +68,70 @@ void DrawMiniPreviewStage(sf::RenderTarget& target, const GameContext& ctx, cons
     DrawFilledRect(target, {{std::round(clx), stage.position.y + 18.0f}, {54.0f, 12.0f}}, {255, 252, 244, 210});
     DrawFilledRect(target, {{std::round(clx + 10.0f), stage.position.y + 12.0f}, {34.0f, 8.0f}}, {255, 252, 244, 225});
 
-    // Stylized Datacenter facade wall rising behind the characters
     const sf::FloatRect wall{{stage.position.x + 16.0f, stage.position.y + 24.0f},
                              {stage.size.x - 32.0f, floorY - stage.position.y - 24.0f}};
-    DrawFilledRect(target, wall, {66, 74, 92, 255});
-    DrawFilledRect(target, {{wall.position.x, wall.position.y}, {wall.size.x, 8.0f}}, {136, 148, 168, 255});
-    DrawFilledRect(target, {{wall.position.x + 10.0f, wall.position.y + 16.0f}, {wall.size.x - 20.0f, 24.0f}},
-                   {30, 38, 52, 255});
-    DrawRectOutline(target, {{wall.position.x + 10.0f, wall.position.y + 16.0f}, {wall.size.x - 20.0f, 24.0f}},
-                    2.0f, TextureStyleSpec::SCHEM_TAB_CYAN);
+    if (focusSpouse) {
+        // Cozy Maplewood Home cottage facade (warm cream wall, terracotta roof trim, sunlit windows & heart sign!)
+        DrawFilledRect(target, wall, {244, 228, 198, 255});
+        DrawFilledRect(target, {{wall.position.x - 4.0f, wall.position.y}, {wall.size.x + 8.0f, 18.0f}}, {172, 74, 58, 255});
+        DrawFilledRect(target, {{wall.position.x - 4.0f, wall.position.y + 15.0f}, {wall.size.x + 8.0f, 4.0f}}, {118, 46, 38, 255});
+        // Two warm sunlit cottage windows
+        for (float wxOff : {24.0f, wall.size.x - 60.0f}) {
+            const sf::FloatRect win{{wall.position.x + wxOff, wall.position.y + 30.0f}, {36.0f, 34.0f}};
+            DrawFilledRect(target, win, {255, 224, 134, 255});
+            DrawRectOutline(target, win, 2.0f, TextureStyleSpec::UI_MAHOGANY);
+            DrawFilledRect(target, {{win.position.x + 17.0f, win.position.y}, {2.0f, win.size.y}}, TextureStyleSpec::UI_MAHOGANY);
+            DrawFilledRect(target, {{win.position.x, win.position.y + 16.0f}, {win.size.x, 2.0f}}, TextureStyleSpec::UI_MAHOGANY);
+        }
+        // Center wooden home nameplate
+        const std::string homeLbl = fmt::format("{} & {}", ctx.profile.playerName.empty() ? "Alex" : ctx.profile.playerName,
+                                                GetSpouseDisplayName(ctx.profile));
+        const float hw = std::min(wall.size.x - 140.0f, std::max(110.0f, MeasureUiTextW(assets, homeLbl, 12.5f) + 22.0f));
+        const sf::FloatRect hPlaque{{wall.position.x + (wall.size.x - hw) * 0.5f, wall.position.y + 32.0f}, {hw, 24.0f}};
+        DrawFilledRect(target, hPlaque, TextureStyleSpec::UI_MAHOGANY);
+        DrawRectOutline(target, hPlaque, 1.5f, TextureStyleSpec::UI_AMBER_BTN);
+        const float tw = MeasureUiTextW(assets, homeLbl, 12.5f);
+        DrawUiText(target, assets, homeLbl, hPlaque.position.x + (hPlaque.size.x - tw) * 0.5f,
+                   hPlaque.position.y + 4.0f, 12.5f, TextureStyleSpec::UI_PARCHMENT);
+        // Cozy garden path & grass strip
+        DrawFilledRect(target, {{stage.position.x, floorY}, {stage.size.x, stage.position.y + stage.size.y - floorY}},
+                       {122, 178, 102, 255});
+        DrawFilledRect(target, {{stage.position.x + 28.0f, floorY + 12.0f}, {stage.size.x - 56.0f, stage.position.y + stage.size.y - floorY - 22.0f}},
+                       {216, 204, 182, 255});
+    } else {
+        // Stylized Datacenter facade wall rising behind the characters
+        DrawFilledRect(target, wall, {66, 74, 92, 255});
+        DrawFilledRect(target, {{wall.position.x, wall.position.y}, {wall.size.x, 8.0f}}, {136, 148, 168, 255});
+        DrawFilledRect(target, {{wall.position.x + 10.0f, wall.position.y + 16.0f}, {wall.size.x - 20.0f, 24.0f}},
+                       {30, 38, 52, 255});
+        DrawRectOutline(target, {{wall.position.x + 10.0f, wall.position.y + 16.0f}, {wall.size.x - 20.0f, 24.0f}},
+                        2.0f, TextureStyleSpec::SCHEM_TAB_CYAN);
 
-    const std::string banner = ctx.profile.datacenterName.empty() ? "NEXUS LABS" : ctx.profile.datacenterName;
-    const float bw = MeasureUiTextW(assets, banner, 13.0f);
-    DrawUiText(target, assets, banner,
-               wall.position.x + (wall.size.x - bw) * 0.5f,
-               wall.position.y + 21.0f, 13.0f, TextureStyleSpec::SCHEM_TAB_CYAN);
+        const std::string banner = ctx.profile.datacenterName.empty() ? "NEXUS LABS" : ctx.profile.datacenterName;
+        const float bw = MeasureUiTextW(assets, banner, 13.0f);
+        DrawUiText(target, assets, banner,
+                   wall.position.x + (wall.size.x - bw) * 0.5f,
+                   wall.position.y + 21.0f, 13.0f, TextureStyleSpec::SCHEM_TAB_CYAN);
 
-    // Sidewalk ground strip + warm curb
-    DrawFilledRect(target, {{stage.position.x, floorY}, {stage.size.x, stage.position.y + stage.size.y - floorY}},
-                   {206, 210, 218, 255});
-    DrawFilledRect(target, {{stage.position.x, floorY}, {stage.size.x, 3.0f}}, {148, 154, 166, 255});
-    DrawFilledRect(target, {{stage.position.x, stage.position.y + stage.size.y - 10.0f}, {stage.size.x, 10.0f}},
-                   {132, 138, 150, 255});
+        // Sidewalk ground strip + warm curb
+        DrawFilledRect(target, {{stage.position.x, floorY}, {stage.size.x, stage.position.y + stage.size.y - floorY}},
+                       {206, 210, 218, 255});
+        DrawFilledRect(target, {{stage.position.x, floorY}, {stage.size.x, 3.0f}}, {148, 154, 166, 255});
+        DrawFilledRect(target, {{stage.position.x, stage.position.y + stage.size.y - 10.0f}, {stage.size.x, 10.0f}},
+                       {132, 138, 150, 255});
+    }
 
-    // Supporting cast standing cheerfully beside your selected rookie (Kairosoft Grand Gourmet touch!)
     const float feetY = floorY + (stage.position.y + stage.size.y - floorY) * 0.62f;
     const int idleFrame = static_cast<int>(animTime * 2.2f) % 4;
-    DrawCharacterPreviewSprite(target, assets.npcBoss,
-                               {stage.position.x + stage.size.x * 0.22f, feetY - 4.0f},
-                               FacingDir::EAST, idleFrame, 2.0f);
-    DrawCharacterPreviewSprite(target, assets.npcFamilyIdle,
-                               {stage.position.x + stage.size.x * 0.78f, feetY - 4.0f},
-                               FacingDir::WEST, (idleFrame + 2) % 4, 2.0f);
+    const int cid = std::clamp(charId, 0, 5);
+    const int sid = std::clamp(spouseId, 0, 3);
+    const sf::Texture& spIdle = HasTexture(assets.spouseIdleVariants[static_cast<size_t>(sid)])
+                              ? assets.spouseIdleVariants[static_cast<size_t>(sid)]
+                              : assets.npcFamilyIdle;
+    const sf::Texture& spWalk = HasTexture(assets.spouseWalkVariants[static_cast<size_t>(sid)])
+                              ? assets.spouseWalkVariants[static_cast<size_t>(sid)]
+                              : assets.npcFamilyWalk;
 
-    // Selected Technician front-and-center cycling cleanly: Idle South -> Walk East -> Idle South -> Walk West
     const int phase = static_cast<int>(animTime * 0.45f) % 4;
     const bool walking = (phase == 1 || phase == 3);
     const FacingDir dir = (phase == 1) ? FacingDir::EAST
@@ -109,13 +139,41 @@ void DrawMiniPreviewStage(sf::RenderTarget& target, const GameContext& ctx, cons
     const int animF = walking ? (static_cast<int>(animTime * 7.5f) % 4) : (static_cast<int>(animTime * 2.5f) % 4);
     const float walkOsc = walking ? std::sin(animTime * 3.0f) * 8.0f : 0.0f;
 
-    const int cid = std::clamp(charId, 0, 5);
-    const sf::Texture& sheet = walking
-                             ? assets.playerWalkVariants[static_cast<size_t>(cid)]
-                             : assets.playerIdleVariants[static_cast<size_t>(cid)];
-    DrawCharacterPreviewSprite(target, sheet,
-                               {stage.position.x + stage.size.x * 0.50f + walkOsc, feetY + 6.0f},
-                               dir, animF, 2.35f);
+    if (focusSpouse) {
+        // Your chosen Technician stands warmly on the left cheering your Spouse center-stage!
+        DrawCharacterPreviewSprite(target, assets.playerIdleVariants[static_cast<size_t>(cid)],
+                                   {stage.position.x + stage.size.x * 0.24f, feetY - 2.0f},
+                                   FacingDir::EAST, idleFrame, 2.05f);
+        DrawCharacterPreviewSprite(target, walking ? spWalk : spIdle,
+                                   {stage.position.x + stage.size.x * 0.56f + walkOsc, feetY + 6.0f},
+                                   dir, animF, 2.35f);
+        // Floating cozy heart particle drifting above the couple!
+        if (HasTexture(assets.worldFxSprites)) {
+            const float hb = std::fmod(animTime * 0.65f, 1.0f);
+            const float hx = stage.position.x + stage.size.x * 0.40f + std::sin(animTime * 3.2f) * 5.0f;
+            const float hy = feetY - 62.0f - hb * 26.0f;
+            sf::Sprite hSp(assets.worldFxSprites, {{0, 0}, {32, 32}});
+            hSp.setPosition({std::round(hx), std::round(hy)});
+            hSp.setScale({0.65f, 0.65f});
+            hSp.setColor({255, 255, 255, static_cast<uint8_t>((1.0f - hb) * 240.0f)});
+            target.draw(hSp);
+        }
+    } else {
+        // Supporting cast standing cheerfully beside your selected rookie (Mr. Hale + your selected Spouse!)
+        DrawCharacterPreviewSprite(target, assets.npcBoss,
+                                   {stage.position.x + stage.size.x * 0.22f, feetY - 4.0f},
+                                   FacingDir::EAST, idleFrame, 2.0f);
+        DrawCharacterPreviewSprite(target, spIdle,
+                                   {stage.position.x + stage.size.x * 0.78f, feetY - 4.0f},
+                                   FacingDir::WEST, (idleFrame + 2) % 4, 2.0f);
+
+        const sf::Texture& sheet = walking
+                                 ? assets.playerWalkVariants[static_cast<size_t>(cid)]
+                                 : assets.playerIdleVariants[static_cast<size_t>(cid)];
+        DrawCharacterPreviewSprite(target, sheet,
+                                   {stage.position.x + stage.size.x * 0.50f + walkOsc, feetY + 6.0f},
+                                   dir, animF, 2.35f);
+    }
 
     // Subtle crisp dark outline around stage viewport
     DrawRectOutline(target, stage, 3.0f, TextureStyleSpec::UI_MAHOGANY);
@@ -132,6 +190,10 @@ void StartFreshGameAndIntro(GameContext& ctx, const AudioBank& audio, bool skipI
     }
     if (ctx.profile.datacenterName.empty()) {
         ctx.profile.datacenterName = "NEXUS LABS";
+    }
+    ctx.profile.spouseId = std::clamp(ctx.profile.spouseId, 0, 3);
+    if (ctx.profile.spouseName.empty()) {
+        ctx.profile.spouseName = GetSpouseArchetype(ctx.profile.spouseId).defaultName;
     }
 
     InitWorld(ctx.world, ctx.tech);
@@ -337,6 +399,9 @@ void UpdateAndRenderTitleMenu(sf::RenderTarget& target, sf::RenderWindow& window
         const auto& arch = GetCharacterArchetypes()[static_cast<size_t>(std::clamp(ctx.profile.characterId, 0, 5))];
         if (ctx.profile.playerName.empty()) ctx.profile.playerName = arch.defaultName;
         if (ctx.profile.datacenterName.empty()) ctx.profile.datacenterName = "NEXUS LABS";
+        ctx.profile.spouseId = std::clamp(ctx.profile.spouseId, 0, 3);
+        if (ctx.profile.spouseName.empty()) ctx.profile.spouseName = GetSpouseArchetype(ctx.profile.spouseId).defaultName;
+        ctx.ui.charSelectTab = 0;
         ctx.ui.activeTextField = -1;
         RequestAppScreenTransition(ctx, AppScreen::CHAR_SELECT, false, false);
         audio.PlayClick();
@@ -372,7 +437,7 @@ void UpdateAndRenderTitleMenu(sf::RenderTarget& target, sf::RenderWindow& window
     const std::string foot = "Click or Press [Enter] to Play";
     const float fw = MeasureUiTextW(assets, foot, 14.0f);
     DrawUiText(target, assets, foot, (sw - fw) * 0.5f, sh - 34.0f, 14.0f, {251, 236, 203, 235});
-    DrawUiText(target, assets, "v3.1", sw - 52.0f, sh - 32.0f, 13.0f, {220, 210, 194, 210});
+    DrawUiText(target, assets, "v3.2", sw - 52.0f, sh - 32.0f, 13.0f, {220, 210, 194, 210});
 
     if (ctx.ui.activeModal == ActiveModal::SETTINGS_MENU) {
         RenderSettingsModal(target, window, ctx, assets, audio);
@@ -393,8 +458,8 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
 
     DrawCheckerboardBackdrop(target, sw, sh, ctx.ui.uiAnimTime);
 
-    const float panelW = std::min(sw - 48.0f, 880.0f);
-    const float panelH = std::min(sh - 32.0f, 678.0f);
+    const float panelW = std::min(sw - 48.0f, 896.0f);
+    const float panelH = std::min(sh - 28.0f, 706.0f);
     const float entryOffY = (1.0f - EaseOutBack(ctx.ui.modalAnimTimer)) * 22.0f;
     const sf::FloatRect panel{{std::round((sw - panelW) * 0.5f), std::round((sh - panelH) * 0.5f + entryOffY)},
                               {panelW, panelH}};
@@ -402,17 +467,20 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
     DrawFilledRect(target, {{panel.position.x + 6.0f, panel.position.y + 7.0f}, panel.size}, {43, 26, 36, 85});
     DrawNineSlice(target, assets.uiPanelFrame, panel, 12.0f, 12.0f, 12.0f, 12.0f);
 
-    // Top-left Hearth Nameplate + top-right Look counter pill
+    // Top-left Hearth Nameplate
     const sf::FloatRect plate{{panel.position.x + 22.0f, panel.position.y - 14.0f}, {296.0f, 32.0f}};
     DrawNineSlice(target, assets.uiNameplate, plate, 6.0f, 4.0f, 6.0f, 4.0f);
-    DrawUiText(target, assets, "Technician Registration", plate.position.x + 16.0f, plate.position.y + 7.0f,
+    DrawUiText(target, assets, "New Shift Registration", plate.position.x + 16.0f, plate.position.y + 7.0f,
                17.5f, sf::Color::White);
 
     const auto& archetypes = GetCharacterArchetypes();
+    const auto& spouses = GetSpouseArchetypes();
+    ctx.ui.charSelectTab = std::clamp(ctx.ui.charSelectTab, 0, 1);
+    const bool spouseTab = (ctx.ui.charSelectTab == 1);
+
     auto selectCharacter = [&](int newId) {
         const int prevId = std::clamp(ctx.profile.characterId, 0, 5);
         const int nextId = ((newId % 6) + 6) % 6;
-        // If player hasn't typed a custom name yet (still matches previous archetype default), update automatically
         if (ctx.profile.playerName.empty() || ctx.profile.playerName == archetypes[static_cast<size_t>(prevId)].defaultName) {
             ctx.profile.playerName = archetypes[static_cast<size_t>(nextId)].defaultName;
         }
@@ -422,12 +490,31 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
         audio.PlaySwitchChar();
     };
 
-    // Keyboard Left/Right stepping when not typing in a text box
+    auto selectSpouse = [&](int newId) {
+        const int prevId = std::clamp(ctx.profile.spouseId, 0, 3);
+        const int nextId = ((newId % 4) + 4) % 4;
+        if (ctx.profile.spouseName.empty() || ctx.profile.spouseName == spouses[static_cast<size_t>(prevId)].defaultName) {
+            ctx.profile.spouseName = spouses[static_cast<size_t>(nextId)].defaultName;
+        }
+        ctx.profile.spouseId = nextId;
+        TriggerTabTransition(ctx.ui, newId, prevId);
+        sCelebrateTimer = 0.75f;
+        audio.PlaySwitchChar();
+    };
+
+    // Keyboard Left/Right stepping & Tab switching when not typing in a text box
     if (ctx.ui.activeTextField == -1) {
         if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Left) || ctx.input.IsKeyPressed(sf::Keyboard::Key::A)) {
-            selectCharacter(ctx.profile.characterId - 1);
+            if (spouseTab) selectSpouse(ctx.profile.spouseId - 1);
+            else selectCharacter(ctx.profile.characterId - 1);
         } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Right) || ctx.input.IsKeyPressed(sf::Keyboard::Key::D)) {
-            selectCharacter(ctx.profile.characterId + 1);
+            if (spouseTab) selectSpouse(ctx.profile.spouseId + 1);
+            else selectCharacter(ctx.profile.characterId + 1);
+        } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Tab)) {
+            const int nextTab = spouseTab ? 0 : 1;
+            TriggerTabTransition(ctx.ui, nextTab, ctx.ui.charSelectTab);
+            ctx.ui.charSelectTab = nextTab;
+            audio.PlayClick();
         } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Escape)) {
             RequestAppScreenTransition(ctx, AppScreen::TITLE_MENU, false, false);
             audio.PlayClick();
@@ -436,24 +523,42 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
     }
 
     const int cid = std::clamp(ctx.profile.characterId, 0, 5);
+    const int sid = std::clamp(ctx.profile.spouseId, 0, 3);
     const auto& cur = archetypes[static_cast<size_t>(cid)];
+    const auto& curSp = spouses[static_cast<size_t>(sid)];
 
-    const std::string lookBadge = fmt::format("LOOK  {} / 6", cid + 1);
-    const float lbw = MeasureUiTextW(assets, lookBadge, 14.0f) + 26.0f;
-    const sf::FloatRect lookPill{{panel.position.x + panel.size.x - lbw - 22.0f, panel.position.y + 14.0f},
-                                 {lbw, 28.0f}};
-    DrawFilledRect(target, lookPill, TextureStyleSpec::UI_MAHOGANY);
-    DrawRectOutline(target, lookPill, 2.0f, TextureStyleSpec::UI_AMBER_BTN);
-    DrawUiText(target, assets, lookBadge, lookPill.position.x + 13.0f, lookPill.position.y + 6.0f,
-               14.0f, TextureStyleSpec::UI_PARCHMENT);
-
-    // -------------------------------------------------------------------------
-    // ROW 1: LIVE ANIMATED STAGE (LEFT) + ARCHETYPE DOSSIER & PORTRAIT (RIGHT)
-    // -------------------------------------------------------------------------
     const float bodyX = panel.position.x + 26.0f;
     const float bodyW = panel.size.x - 52.0f;
-    const float row1Y = panel.position.y + 54.0f;
-    const float row1H = 228.0f;
+
+    // Top 2-Tab Bar: [1. Technician & Shift] | [2. Spouse & Home] (clean, calm, zero clutter!)
+    const float tabY = panel.position.y + 26.0f;
+    const float tabW = (bodyW - 14.0f) * 0.5f;
+    const std::string t1Lbl = fmt::format("1. Technician ({})", ctx.profile.playerName.empty() ? cur.defaultName : ctx.profile.playerName);
+    const std::string t2Lbl = fmt::format("2. Spouse & Home ({} - {})", GetSpouseDisplayName(ctx.profile), curSp.title);
+    for (int t = 0; t < 2; ++t) {
+        const sf::FloatRect tb{{bodyX + static_cast<float>(t) * (tabW + 14.0f), tabY}, {tabW, 34.0f}};
+        const bool isActive = (ctx.ui.charSelectTab == t);
+        const bool hov = math::RectContains(tb, ctx.input.mouseScreenPos);
+        DrawNineSlice(target, isActive ? assets.uiTabSelected : assets.uiTabUnselected, tb, 8.0f, 5.0f, 8.0f, 5.0f,
+                      (hov && !isActive) ? sf::Color{255, 240, 215, 255} : sf::Color::White);
+        const std::string& lbl = (t == 0) ? t1Lbl : t2Lbl;
+        const float lw = MeasureUiTextW(assets, lbl, 14.0f);
+        DrawUiText(target, assets, lbl, tb.position.x + (tb.size.x - lw) * 0.5f, tb.position.y + 8.0f,
+                   14.0f, isActive ? TextureStyleSpec::UI_INK : TextureStyleSpec::UI_MAHOGANY);
+        if (hov && ctx.input.mouseLeftReleased) {
+            ctx.input.uiConsumedClick = true;
+            ctx.ui.activeTextField = -1;
+            TriggerTabTransition(ctx.ui, t, ctx.ui.charSelectTab);
+            ctx.ui.charSelectTab = t;
+            audio.PlayClick();
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // ROW 1: LIVE ANIMATED STAGE (LEFT) + DOSSIER & PORTRAIT (RIGHT)
+    // -------------------------------------------------------------------------
+    const float row1Y = tabY + 46.0f;
+    const float row1H = 224.0f;
 
     const float arrowW = 44.0f;
     const float stageW = std::round(bodyW * 0.56f) - arrowW * 2.0f - 16.0f;
@@ -463,11 +568,13 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
                                    {arrowW, 56.0f}};
 
     if (DrawHearthButton(target, ctx, assets, leftArrow, "<", true, false)) {
-        selectCharacter(cid - 1);
+        if (spouseTab) selectSpouse(sid - 1);
+        else selectCharacter(cid - 1);
     }
-    DrawMiniPreviewStage(target, ctx, assets, stageRect, cid, ctx.ui.uiAnimTime);
+    DrawMiniPreviewStage(target, ctx, assets, stageRect, cid, sid, spouseTab, ctx.ui.uiAnimTime);
     if (DrawHearthButton(target, ctx, assets, rightArrow, ">", true, false)) {
-        selectCharacter(cid + 1);
+        if (spouseTab) selectSpouse(sid + 1);
+        else selectCharacter(cid + 1);
     }
 
     // Right Dossier Card (Portrait Bust + Role + Flavor Perk with smooth directional slide!)
@@ -479,36 +586,45 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
 
     const int expr = (sCelebrateTimer > 0.05f) ? 1 : 0;
     const sf::FloatRect bustRect{{dossier.position.x + 16.0f, dossier.position.y + 16.0f}, {108.0f, 108.0f}};
-    DrawPortraitBust(target, assets, cid, cid, expr, bustRect, true);
+    if (spouseTab) {
+        DrawPortraitBust(target, assets, 11, cid, expr, bustRect, true, sid);
+    } else {
+        DrawPortraitBust(target, assets, cid, cid, expr, bustRect, true, sid);
+    }
 
     const float infoX = bustRect.position.x + bustRect.size.x + 14.0f;
-    DrawUiText(target, assets, cur.defaultName, infoX, dossier.position.y + 22.0f, 22.0f, {255, 246, 228, 255});
-    DrawUiText(target, assets, cur.title, infoX, dossier.position.y + 52.0f, 15.0f, {238, 208, 170, 255});
+    const std::string dosName = spouseTab ? GetSpouseDisplayName(ctx.profile) : std::string(cur.defaultName);
+    const std::string dosTitle = spouseTab ? std::string(curSp.title) : std::string(cur.title);
+    const std::string dosPerk = spouseTab ? std::string(curSp.perkTag) : std::string(cur.perkTag);
+    const std::string dosFlav = spouseTab ? std::string(curSp.flavor) : std::string(cur.flavor);
 
-    // Starter Perk Pill
-    const float pw = MeasureUiTextW(assets, cur.perkTag, 13.5f) + 20.0f;
-    const sf::FloatRect perkPill{{infoX, dossier.position.y + 82.0f}, {std::min(cardW - 144.0f, pw), 26.0f}};
+    DrawUiText(target, assets, dosName, infoX, dossier.position.y + 20.0f, 21.0f, {255, 246, 228, 255});
+    DrawUiText(target, assets, dosTitle, infoX, dossier.position.y + 50.0f, 14.5f, {238, 208, 170, 255});
+
+    // Starter / Partner Perk Pill
+    const float pw = MeasureUiTextW(assets, dosPerk, 12.5f) + 18.0f;
+    const sf::FloatRect perkPill{{infoX, dossier.position.y + 80.0f}, {std::min(cardW - 144.0f, pw), 26.0f}};
     DrawFilledRect(target, perkPill, {22, 34, 42, 236});
-    DrawRectOutline(target, perkPill, 1.5f, TextureStyleSpec::SCHEM_GREEN);
-    DrawUiText(target, assets, cur.perkTag, perkPill.position.x + 10.0f, perkPill.position.y + 5.0f,
-               13.5f, TextureStyleSpec::SCHEM_GREEN);
+    DrawRectOutline(target, perkPill, 1.5f, spouseTab ? sf::Color{255, 148, 184, 255} : TextureStyleSpec::SCHEM_GREEN);
+    DrawUiText(target, assets, dosPerk, perkPill.position.x + 9.0f, perkPill.position.y + 5.5f,
+               12.5f, spouseTab ? sf::Color{255, 168, 202, 255} : TextureStyleSpec::SCHEM_GREEN);
 
     // Clean word-wrapped flavor note below bust
-    const sf::FloatRect flavBox{{dossier.position.x + 16.0f, dossier.position.y + 136.0f}, {cardW - 32.0f, 76.0f}};
+    const sf::FloatRect flavBox{{dossier.position.x + 16.0f, dossier.position.y + 134.0f}, {cardW - 32.0f, 74.0f}};
     DrawFilledRect(target, flavBox, {36, 24, 34, 150});
     DrawRectOutline(target, flavBox, 1.0f, TextureStyleSpec::UI_CARAMEL);
-    DrawUiText(target, assets, "STARTER SPECIALTY", flavBox.position.x + 10.0f, flavBox.position.y + 9.0f,
-               12.0f, TextureStyleSpec::UI_AMBER_BTN);
+    DrawUiText(target, assets, spouseTab ? "HOME HARMONY SPECIALTY" : "STARTER SPECIALTY",
+               flavBox.position.x + 10.0f, flavBox.position.y + 8.0f,
+               11.5f, TextureStyleSpec::UI_AMBER_BTN);
     {
-        const std::string flav = cur.flavor;
         const float maxW = flavBox.size.x - 20.0f;
-        float fy = flavBox.position.y + 29.0f;
+        float fy = flavBox.position.y + 27.0f;
         std::string curLine;
         size_t pos = 0;
-        while (pos < flav.size()) {
-            size_t sp = flav.find(' ', pos);
-            if (sp == std::string::npos) sp = flav.size();
-            const std::string w = flav.substr(pos, sp - pos);
+        while (pos < dosFlav.size()) {
+            size_t sp = dosFlav.find(' ', pos);
+            if (sp == std::string::npos) sp = dosFlav.size();
+            const std::string w = dosFlav.substr(pos, sp - pos);
             const std::string cand = curLine.empty() ? w : (curLine + " " + w);
             if (!curLine.empty() && MeasureUiTextW(assets, cand, 13.0f) > maxW) {
                 DrawUiText(target, assets, curLine, flavBox.position.x + 10.0f, fy, 13.0f, {251, 236, 203, 255});
@@ -517,7 +633,7 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
             } else {
                 curLine = cand;
             }
-            pos = (sp < flav.size()) ? (sp + 1) : sp;
+            pos = (sp < dosFlav.size()) ? (sp + 1) : sp;
         }
         if (!curLine.empty()) {
             DrawUiText(target, assets, curLine, flavBox.position.x + 10.0f, fy, 13.0f, {251, 236, 203, 255});
@@ -525,80 +641,125 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
     }
 
     // -------------------------------------------------------------------------
-    // ROW 2: QUICK-PICK 6-PORTRAIT THUMBNAIL STRIP
+    // ROW 2 + 3 + 4: TAB-SPECIFIC CONTROLS (Technician vs. Spouse Type & Name!)
     // -------------------------------------------------------------------------
-    const float stripY = row1Y + row1H + 18.0f;
-    const float gap = 12.0f;
-    const float slotW = std::floor((bodyW - gap * 5.0f) / 6.0f);
-    const float slotH = 96.0f;
-    for (int i = 0; i < 6; ++i) {
-        const sf::FloatRect sr{{bodyX + static_cast<float>(i) * (slotW + gap), stripY}, {slotW, slotH}};
-        const bool isSel = (i == cid);
-        const bool isHov = math::RectContains(sr, ctx.input.mouseScreenPos);
-        const sf::Texture& bgTex = isSel ? assets.uiSlotSelected : (isHov ? assets.uiSlotHover : assets.uiSlotNormal);
-        DrawNineSlice(target, bgTex, sr, 6.0f, 6.0f, 6.0f, 6.0f);
+    const float stripY = row1Y + row1H + 16.0f;
+    if (!spouseTab) {
+        // 6-Portrait Technician Quick-Pick Strip
+        const float gap = 12.0f;
+        const float slotW = std::floor((bodyW - gap * 5.0f) / 6.0f);
+        const float slotH = 92.0f;
+        for (int i = 0; i < 6; ++i) {
+            const sf::FloatRect sr{{bodyX + static_cast<float>(i) * (slotW + gap), stripY}, {slotW, slotH}};
+            const bool isSel = (i == cid);
+            const bool isHov = math::RectContains(sr, ctx.input.mouseScreenPos);
+            const sf::Texture& bgTex = isSel ? assets.uiSlotSelected : (isHov ? assets.uiSlotHover : assets.uiSlotNormal);
+            DrawNineSlice(target, bgTex, sr, 6.0f, 6.0f, 6.0f, 6.0f);
 
-        const float pb = 60.0f;
-        DrawPortraitBust(target, assets, i, i, isSel ? expr : 0,
-                         {{sr.position.x + (slotW - pb) * 0.5f, sr.position.y + 6.0f}, {pb, pb}}, false);
-        const std::string lbl = archetypes[static_cast<size_t>(i)].defaultName;
-        const float lw = MeasureUiTextW(assets, lbl, 13.0f);
-        DrawUiText(target, assets, lbl, sr.position.x + (slotW - lw) * 0.5f, sr.position.y + 72.0f, 13.0f,
-                   isSel ? TextureStyleSpec::UI_INK : sf::Color{251, 236, 203, 255});
+            const float pb = 58.0f;
+            DrawPortraitBust(target, assets, i, i, isSel ? expr : 0,
+                             {{sr.position.x + (slotW - pb) * 0.5f, sr.position.y + 6.0f}, {pb, pb}}, false, sid);
+            const std::string lbl = archetypes[static_cast<size_t>(i)].defaultName;
+            const float lw = MeasureUiTextW(assets, lbl, 13.0f);
+            DrawUiText(target, assets, lbl, sr.position.x + (slotW - lw) * 0.5f, sr.position.y + 69.0f, 13.0f,
+                       isSel ? TextureStyleSpec::SCHEM_AMBER : sf::Color{251, 236, 203, 255});
 
-        if (isHov && ctx.input.mouseLeftReleased) {
-            ctx.input.uiConsumedClick = true;
-            ctx.ui.activeTextField = -1;
-            selectCharacter(i);
+            if (isHov && ctx.input.mouseLeftReleased) {
+                ctx.input.uiConsumedClick = true;
+                ctx.ui.activeTextField = -1;
+                selectCharacter(i);
+            }
         }
-    }
 
-    // -------------------------------------------------------------------------
-    // ROW 3: TECHNICIAN NAME & DATACENTER NAME TEXT INPUTS
-    // -------------------------------------------------------------------------
-    const float inputY = stripY + slotH + 14.0f;
-    const float fieldW = (bodyW - 22.0f) * 0.5f;
+        // Technician Name & Datacenter Name Inputs
+        const float inputY = stripY + slotH + 14.0f;
+        const float fieldW = (bodyW - 22.0f) * 0.5f;
 
-    DrawUiText(target, assets, "Technician Name", bodyX, inputY, 14.0f, TextureStyleSpec::UI_INK);
-    DrawPixelTextInput(target, ctx, assets, audio,
-                       {{bodyX, inputY + 20.0f}, {fieldW, 38.0f}},
-                       ctx.profile.playerName, 16, 0, "Enter name...");
+        DrawUiText(target, assets, "Technician Name", bodyX, inputY, 14.0f, TextureStyleSpec::UI_INK);
+        DrawPixelTextInput(target, ctx, assets, audio,
+                           {{bodyX, inputY + 20.0f}, {fieldW, 38.0f}},
+                           ctx.profile.playerName, 16, 0, "Enter name...");
 
-    const float dcX = bodyX + fieldW + 22.0f;
-    DrawUiText(target, assets, "Datacenter Name", dcX, inputY, 14.0f, TextureStyleSpec::UI_INK);
-    DrawPixelTextInput(target, ctx, assets, audio,
-                       {{dcX, inputY + 20.0f}, {fieldW, 38.0f}},
-                       ctx.profile.datacenterName, 20, 1, "NEXUS LABS");
+        const float dcX = bodyX + fieldW + 22.0f;
+        DrawUiText(target, assets, "Datacenter Name", dcX, inputY, 14.0f, TextureStyleSpec::UI_INK);
+        DrawPixelTextInput(target, ctx, assets, audio,
+                           {{dcX, inputY + 20.0f}, {fieldW, 38.0f}},
+                           ctx.profile.datacenterName, 20, 1, "NEXUS LABS");
 
-    // -------------------------------------------------------------------------
-    // ROW 4: DIFFICULTY SELECTOR (Junior / Mid / Senior - Locked per Playthrough)
-    // -------------------------------------------------------------------------
-    const float diffY = inputY + 70.0f;
-    const DifficultySpec& curDiff = GetDifficultySpec(ctx.profile.difficulty);
-    DrawUiText(target, assets, "Difficulty", bodyX, diffY, 14.0f, TextureStyleSpec::UI_INK);
-    const std::string diffSummary = fmt::format(
-        "Start ${:.0f}/${:.0f}  |  {:.0f}% Billing  |  {:.0f}% Upgrades  |  ${:.0f} Rent",
-        curDiff.startCompany, curDiff.startPersonal,
-        curDiff.billingMult * 100.0f, curDiff.upgradeCostMult * 100.0f, curDiff.rentAmount);
-    const float dsW = MeasureUiTextW(assets, diffSummary, 12.5f);
-    DrawUiText(target, assets, diffSummary, bodyX + bodyW - dsW, diffY + 1.0f, 12.5f, TextureStyleSpec::UI_MAHOGANY);
+        // Difficulty Selector
+        const float diffY = inputY + 70.0f;
+        const DifficultySpec& curDiff = GetDifficultySpec(ctx.profile.difficulty);
+        DrawUiText(target, assets, "Difficulty", bodyX, diffY, 14.0f, TextureStyleSpec::UI_INK);
+        const std::string diffSummary = fmt::format(
+            "Start ${:.0f}/${:.0f}  |  {:.0f}% Billing  |  {:.0f}% Upgrades  |  ${:.0f} Rent",
+            curDiff.startCompany, curDiff.startPersonal,
+            curDiff.billingMult * 100.0f, curDiff.upgradeCostMult * 100.0f, curDiff.rentAmount);
+        const float dsW = MeasureUiTextW(assets, diffSummary, 12.5f);
+        DrawUiText(target, assets, diffSummary, bodyX + bodyW - dsW, diffY + 1.0f, 12.5f, TextureStyleSpec::UI_MAHOGANY);
 
-    const float dBtnGap = 12.0f;
-    const float dBtnW = std::floor((bodyW - dBtnGap * 2.0f) / 3.0f);
-    static constexpr DifficultyLevel kDiffs[3] = {
-        DifficultyLevel::JUNIOR, DifficultyLevel::MID, DifficultyLevel::SENIOR
-    };
-    static constexpr const char* kDiffLabels[3] = {
-        "Junior (Relaxed)", "Mid (Balanced)", "Senior (Hardcore)"
-    };
-    for (int di = 0; di < 3; ++di) {
-        const sf::FloatRect db{{bodyX + static_cast<float>(di) * (dBtnW + dBtnGap), diffY + 21.0f}, {dBtnW, 36.0f}};
-        const bool isSel = (ctx.profile.difficulty == kDiffs[di]);
-        if (DrawHearthButton(target, ctx, assets, db, kDiffLabels[di], true, isSel)) {
-            ctx.profile.difficulty = kDiffs[di];
-            ctx.ui.activeTextField = -1;
-            audio.PlayClick();
+        const float dBtnGap = 12.0f;
+        const float dBtnW = std::floor((bodyW - dBtnGap * 2.0f) / 3.0f);
+        static constexpr DifficultyLevel kDiffs[3] = {
+            DifficultyLevel::JUNIOR, DifficultyLevel::MID, DifficultyLevel::SENIOR
+        };
+        static constexpr const char* kDiffLabels[3] = {
+            "Junior (Relaxed)", "Mid (Balanced)", "Senior (Hardcore)"
+        };
+        for (int di = 0; di < 3; ++di) {
+            const sf::FloatRect db{{bodyX + static_cast<float>(di) * (dBtnW + dBtnGap), diffY + 21.0f}, {dBtnW, 36.0f}};
+            const bool isSel = (ctx.profile.difficulty == kDiffs[di]);
+            if (DrawHearthButton(target, ctx, assets, db, kDiffLabels[di], true, isSel)) {
+                ctx.profile.difficulty = kDiffs[di];
+                ctx.ui.activeTextField = -1;
+                audio.PlayClick();
+            }
         }
+    } else {
+        // 4 Spacious Spouse Type Selection Cards!
+        const float gap = 14.0f;
+        const float slotW = std::floor((bodyW - gap * 3.0f) / 4.0f);
+        const float slotH = 128.0f;
+        for (int i = 0; i < 4; ++i) {
+            const sf::FloatRect sr{{bodyX + static_cast<float>(i) * (slotW + gap), stripY}, {slotW, slotH}};
+            const bool isSel = (i == sid);
+            const bool isHov = math::RectContains(sr, ctx.input.mouseScreenPos);
+            const sf::Texture& bgTex = isSel ? assets.uiSlotSelected : (isHov ? assets.uiSlotHover : assets.uiSlotNormal);
+            DrawNineSlice(target, bgTex, sr, 6.0f, 6.0f, 6.0f, 6.0f);
+
+            const float pb = 66.0f;
+            DrawPortraitBust(target, assets, 11, cid, isSel ? expr : 0,
+                             {{sr.position.x + (slotW - pb) * 0.5f, sr.position.y + 8.0f}, {pb, pb}}, false, i);
+            const std::string lbl = spouses[static_cast<size_t>(i)].defaultName;
+            const float lw = MeasureUiTextW(assets, lbl, 15.0f);
+            DrawUiText(target, assets, lbl, sr.position.x + (slotW - lw) * 0.5f, sr.position.y + 78.0f, 15.0f,
+                       isSel ? TextureStyleSpec::SCHEM_AMBER : sf::Color{255, 246, 228, 255});
+            const std::string role = spouses[static_cast<size_t>(i)].title;
+            const float rw = MeasureUiTextW(assets, role, 11.5f);
+            DrawUiText(target, assets, role, sr.position.x + (slotW - rw) * 0.5f, sr.position.y + 100.0f, 11.5f,
+                       {236, 214, 184, 255});
+
+            if (isHov && ctx.input.mouseLeftReleased) {
+                ctx.input.uiConsumedClick = true;
+                ctx.ui.activeTextField = -1;
+                selectSpouse(i);
+            }
+        }
+
+        // Custom Spouse Name Input + Cozy Partner Preview Note
+        const float spInputY = stripY + slotH + 22.0f;
+        const float fieldW = (bodyW - 22.0f) * 0.5f;
+        DrawUiText(target, assets, "Spouse / Partner Name", bodyX, spInputY, 14.5f, TextureStyleSpec::UI_INK);
+        DrawPixelTextInput(target, ctx, assets, audio,
+                           {{bodyX, spInputY + 22.0f}, {fieldW, 40.0f}},
+                           ctx.profile.spouseName, 16, 2, curSp.defaultName);
+
+        const float perkX = bodyX + fieldW + 22.0f;
+        const sf::FloatRect perkBox{{perkX, spInputY + 14.0f}, {fieldW, 56.0f}};
+        DrawNineSlice(target, assets.uiDialogue, perkBox, 10.0f, 10.0f, 10.0f, 10.0f);
+        DrawUiText(target, assets, fmt::format("Active Perk: {}", curSp.perkTag),
+                   perkBox.position.x + 14.0f, perkBox.position.y + 10.0f, 13.5f, TextureStyleSpec::UI_INK);
+        DrawUiText(target, assets, "Custom name & look appear in story, home & phone!",
+                   perkBox.position.x + 14.0f, perkBox.position.y + 32.0f, 11.5f, TextureStyleSpec::UI_MAHOGANY);
     }
 
     // Clicking empty card space unfocuses text inputs
@@ -609,31 +770,46 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
     // -------------------------------------------------------------------------
     // ROW 5: ACTION FOOTER ([Randomize]   ...   [Back] [Start Shift ->])
     // -------------------------------------------------------------------------
-    const float footY = panel.position.y + panel.size.y - 56.0f;
-    if (DrawHearthButton(target, ctx, assets, {{bodyX, footY}, {154.0f, 42.0f}}, "Randomize", true, false)) {
+    const float footY = panel.position.y + panel.size.y - 54.0f;
+    if (DrawHearthButton(target, ctx, assets, {{bodyX, footY}, {148.0f, 40.0f}}, "Randomize", true, false)) {
         static std::mt19937 rng{0x42C0FFEEu};
         static constexpr const char* kDcNames[6] = {
             "NEXUS LABS", "HYPERNODE HQ", "PIXELCLOUD", "VECTOR CORE", "SPARK STACK", "LUMINA AI"
         };
         std::uniform_int_distribution<int> dChar(0, 5);
+        std::uniform_int_distribution<int> dSpouse(0, 3);
         int pick = dChar(rng);
         if (pick == cid) pick = (pick + 1) % 6;
+        int sPick = dSpouse(rng);
+        if (sPick == sid) sPick = (sPick + 1) % 4;
         ctx.profile.characterId = pick;
         ctx.profile.playerName = archetypes[static_cast<size_t>(pick)].defaultName;
         ctx.profile.datacenterName = kDcNames[dChar(rng)];
+        ctx.profile.spouseId = sPick;
+        ctx.profile.spouseName = spouses[static_cast<size_t>(sPick)].defaultName;
         ctx.ui.activeTextField = -1;
         sCelebrateTimer = 0.85f;
         audio.PlaySwitchChar();
     }
 
-    if (DrawHearthButton(target, ctx, assets, {{bodyX + bodyW - 354.0f, footY}, {120.0f, 42.0f}}, "Back", true, false)) {
+    const sf::FloatRect switchBtn{{bodyX + 160.0f, footY}, {182.0f, 40.0f}};
+    if (DrawHearthButton(target, ctx, assets, switchBtn,
+                         spouseTab ? "< Technician Tab" : "Customize Spouse >", true, false)) {
+        const int nextTab = spouseTab ? 0 : 1;
+        TriggerTabTransition(ctx.ui, nextTab, ctx.ui.charSelectTab);
+        ctx.ui.charSelectTab = nextTab;
+        ctx.ui.activeTextField = -1;
+        audio.PlayClick();
+    }
+
+    if (DrawHearthButton(target, ctx, assets, {{bodyX + bodyW - 354.0f, footY}, {120.0f, 40.0f}}, "Back", true, false)) {
         ctx.ui.activeTextField = -1;
         RequestAppScreenTransition(ctx, AppScreen::TITLE_MENU, false, false);
         audio.PlayClick();
         return;
     }
 
-    if (DrawHearthButton(target, ctx, assets, {{bodyX + bodyW - 222.0f, footY}, {222.0f, 42.0f}}, "Start Shift ->", true, true)) {
+    if (DrawHearthButton(target, ctx, assets, {{bodyX + bodyW - 222.0f, footY}, {222.0f, 40.0f}}, "Start Shift ->", true, true)) {
         RequestAppScreenTransition(ctx, AppScreen::INTRO_STORY, true, false);
         audio.PlayClick();
         return;

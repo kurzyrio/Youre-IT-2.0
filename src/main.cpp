@@ -1430,42 +1430,56 @@ int main(int argc, char** argv) {
             };
 
             // 0A. Start / Title Menu Page (with live City Diorama + Logo + Continue Strip preview)
-            ctx.saveSummary = {true, 1, "Riley", "NEXUS LABS", yit::DifficultyLevel::MID, 3, 640.0, 225.0};
+            ctx.saveSummary = {true, 1, "Riley", "NEXUS LABS", yit::DifficultyLevel::MID, 1, "Leo", 3, 640.0, 225.0};
             ctx.appScreen = yit::AppScreen::TITLE_MENU;
             ctx.ui.activeModal = yit::ActiveModal::NONE;
             yit::UpdateAndRenderTitleMenu(rt, window, ctx, assets, audio, 0.4f);
             saveRt("qa_00a_title_menu.png");
 
-            // 0B. Character Select & Registration Screen (6 Detailed Technicians + Junior/Mid/Senior Difficulty)
-            ctx.profile = {1, "Riley", "NEXUS LABS", yit::DifficultyLevel::MID};
+            // 0B. Character Select & Registration Screen (Tab 1 Technician + Tab 2 Spouse Type & Custom Name!)
+            ctx.profile = {1, "Riley", "NEXUS LABS", yit::DifficultyLevel::MID, 1, "Leo"};
+            ctx.ui.charSelectTab = 0;
             ctx.appScreen = yit::AppScreen::CHAR_SELECT;
+            ctx.ui.modalAnimTimer = 1.0f;
+            ctx.ui.tabAnimTimer = 1.0f;
             yit::UpdateAndRenderCharSelect(rt, ctx, assets, audio, 0.5f);
             saveRt("qa_00b_char_select.png");
 
-            // 0C. Intro Story Cutscene — Beat 0 (Monochrome Apartment Flashback + Portrait Dialogue)
+            ctx.ui.charSelectTab = 1;
+            ctx.profile.spouseId = 2;
+            ctx.profile.spouseName = "Luna";
+            ctx.ui.tabAnimTimer = 1.0f;
+            yit::UpdateAndRenderCharSelect(rt, ctx, assets, audio, 0.5f);
+            saveRt("qa_00b2_spouse_select.png");
+
+            // 0C. Intro Story Cutscene — Beat 0 (Apartment Flashback w/ Selected Custom Spouse + Portrait Dialogue)
             yit::InitIntroStory(ctx);
             ctx.appScreen = yit::AppScreen::INTRO_STORY;
             ctx.intro.beatIdx = 0;
             ctx.intro.lineIdx = 0;
             ctx.intro.beatTimer = 1.5f;
             ctx.intro.lineTimer = 1.5f;
+            ctx.intro.dialoguePop01 = 1.0f;
+            ctx.intro.bubblePop01 = 1.0f;
             ctx.intro.typewriterChars = 200.0f;
             yit::UpdateAndRenderIntroStory(rt, ctx, assets, audio, FIXED_DT);
             saveRt("qa_00c_intro_flashback.png");
 
-            // 0D. Intro Story Cutscene — Beat 2 Line 1 (Golden Comic-Ray Spotlight Finale!)
-            ctx.intro.beatIdx = 2;
-            ctx.intro.lineIdx = 1;
-            ctx.intro.beatTimer = 1.2f;
-            ctx.intro.lineTimer = 1.2f;
-            ctx.intro.spotlightTimer = 0.6f;
+            // 0D. Intro Story Cutscene — Beat 3 (Golden Comic-Ray Spotlight Finale w/ Hero + Custom Spouse!)
+            ctx.intro.beatIdx = 3;
+            ctx.intro.lineIdx = 0;
+            ctx.intro.beatTimer = 1.5f;
+            ctx.intro.lineTimer = 1.5f;
+            ctx.intro.dialoguePop01 = 1.0f;
+            ctx.intro.bubblePop01 = 1.0f;
+            ctx.intro.spotlightTimer = 0.8f;
             ctx.intro.typewriterChars = 250.0f;
             ctx.intro.fanfarePlayed = true;
             yit::UpdateAndRenderIntroStory(rt, ctx, assets, audio, FIXED_DT);
             saveRt("qa_00d_intro_spotlight.png");
 
-            // Restore Playing baseline for world QA shots (using default Alex variant 0)
-            ctx.profile = {0, "Alex", "NEXUS LABS", yit::DifficultyLevel::MID};
+            // Restore Playing baseline for world QA shots (using default Alex variant 0 + Maya spouse 0)
+            ctx.profile = {0, "Alex", "NEXUS LABS", yit::DifficultyLevel::MID, 0, "Maya"};
             yit::InitProgression(ctx.progression);
             ctx.appScreen = yit::AppScreen::PLAYING;
             ctx.targetZoom = yit::TextureStyleSpec::DEFAULT_USER_ZOOM;
@@ -2085,6 +2099,41 @@ int main(int argc, char** argv) {
                         printerOk ? 1 : 0, vStuck ? 1 : 0, vShook ? 1 : 0, jitterOk ? 1 : 0,
                         mayaOk ? 1 : 0, haleOk ? 1 : 0, vanceOk ? 1 : 0, marcusOk ? 1 : 0, samOk ? 1 : 0,
                         saveV31Ok ? 1 : 0);
+
+            // v3.2 Verification: 4 Spouse Types, Custom Spouse Naming, Save Round-Trip & Intro Beat 4 Camera Fix!
+            bool spouseAssetsOk = true;
+            for (int si = 0; si < 4; ++si) {
+                spouseAssetsOk &= yit::HasTexture(assets.spouseIdleVariants[static_cast<size_t>(si)]);
+                spouseAssetsOk &= yit::HasTexture(assets.spouseWalkVariants[static_cast<size_t>(si)]);
+                spouseAssetsOk &= yit::HasTexture(assets.spousePortraits[static_cast<size_t>(si)]);
+            }
+            yit::GameContext spCtx = ctx;
+            spCtx.profile.spouseId = 1; // Leo (Home Chef)
+            spCtx.profile.spouseName = "Jordan";
+            yit::ApplyCharacterStartingPerk(spCtx);
+            const bool spTextOk = (yit::FormatSpouseText(spCtx.profile, "Dinner with Maya!").find("Jordan") != std::string::npos);
+            const std::string tmpV32 = qaDir.empty() ? "smoke_v32_tmp.json" : (qaDir + "/smoke_v32_tmp.json");
+            yit::GameContext spLoaded{};
+            const bool spSaveOk = yit::SaveGameToDisk(spCtx, tmpV32) &&
+                                  yit::LoadGameFromDisk(spLoaded, tmpV32) &&
+                                  (spLoaded.profile.spouseId == 1) &&
+                                  (spLoaded.profile.spouseName == "Jordan");
+            std::error_code ec32;
+            std::filesystem::remove(tmpV32, ec32);
+            // Verify Beat 4 curtain-open sets worldView accurately onto exterior player spawn (no teleport snap!)
+            yit::InitIntroStory(spCtx);
+            spCtx.appScreen = yit::AppScreen::INTRO_STORY;
+            spCtx.intro.beatIdx = 4;
+            spCtx.intro.curtainOpen01 = 0.5f;
+            sf::RenderTexture introRt({640u, 360u});
+            yit::UpdateAndRenderIntroStory(introRt, spCtx, assets, audio, FIXED_DT);
+            const bool introCamFixed = (spCtx.world.activeScene == yit::SceneId::EXTERIOR_CITY) &&
+                                       (std::abs(spCtx.worldView.getCenter().x - 19.5f * 32.0f) < 4.0f);
+            const bool v32SpouseIntroPass = spouseAssetsOk && spTextOk && spSaveOk && introCamFixed;
+            v31ComedyWorldToysPass = v31ComedyWorldToysPass && v32SpouseIntroPass;
+            std::printf("SMOKE_V32_SPOUSE_INTRO: %s (assets=%d text=%d save=%d introCam=%d)\n",
+                        v32SpouseIntroPass ? "PASS" : "FAIL",
+                        spouseAssetsOk ? 1 : 0, spTextOk ? 1 : 0, spSaveOk ? 1 : 0, introCamFixed ? 1 : 0);
         }
 
         const bool allPass = assets.loaded && assets.auditErrors.empty() &&
@@ -2169,6 +2218,26 @@ int main(int argc, char** argv) {
         if (ctx.appScreen == yit::AppScreen::INTRO_STORY) {
             while (accum >= FIXED_DT) {
                 ctx.simTime += static_cast<double>(FIXED_DT);
+                // Keep living world ambiance (fans, doors, particles, speech bubbles, wildlife, traffic) alive!
+                ctx.world.fanRotationDeg = std::fmod(ctx.world.fanRotationDeg + 290.0f * FIXED_DT, 360.0f);
+                ctx.world.bounceTimer = std::max(0.0f, ctx.world.bounceTimer - FIXED_DT);
+                for (auto& d : ctx.world.doors) {
+                    const float targetOpen = d.isOpen ? 1.0f : 0.0f;
+                    const float step = FIXED_DT * 4.5f;
+                    if (d.openAnim01 < targetOpen) d.openAnim01 = std::min(targetOpen, d.openAnim01 + step);
+                    else if (d.openAnim01 > targetOpen) d.openAnim01 = std::max(targetOpen, d.openAnim01 - step);
+                }
+                for (size_t pi = 0; pi < ctx.world.particles.size();) {
+                    auto& pt = ctx.world.particles[pi];
+                    pt.pos += pt.vel * FIXED_DT;
+                    pt.vel.y -= 10.0f * FIXED_DT;
+                    pt.life -= FIXED_DT;
+                    if (pt.life <= 0.0f) ctx.world.particles.erase(ctx.world.particles.begin() + static_cast<ptrdiff_t>(pi));
+                    else ++pi;
+                }
+                for (auto& c : ctx.world.critters) {
+                    c.animTimer += FIXED_DT;
+                }
                 if (ctx.world.activeScene == yit::SceneId::EXTERIOR_CITY) {
                     yit::UpdateTraffic(ctx, audio, FIXED_DT);
                 }

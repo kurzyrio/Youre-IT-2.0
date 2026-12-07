@@ -1233,10 +1233,10 @@ void AudioBank::PlayModalWhoosh(bool open) const {
     PlayBuffer(open ? bufModalOpen : bufModalClose, NextPitchJitter(0.97f, 1.03f), 0.72f);
 }
 
-void AudioBank::PlayVoiceBlip(int portraitId) const {
+void AudioBank::PlayVoiceBlip(int portraitId, int spouseId) const {
     float basePitch = 1.00f;
     if (portraitId == 10) basePitch = 0.76f;      // Mr. Hale (rich baritone)
-    else if (portraitId == 11) basePitch = 1.22f; // Maya (warm alto)
+    else if (portraitId == 11) basePitch = GetSpouseArchetype(spouseId).voicePitch;
     else if (portraitId == 12) basePitch = 1.10f; // Dr. Vance (crisp clear)
     else if (portraitId == 13) basePitch = 0.94f; // Sam / Marcus (friendly mid)
     else if (portraitId == 14) basePitch = 1.38f; // Zero-Day Vex (sharp glitch)

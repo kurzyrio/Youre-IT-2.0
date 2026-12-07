@@ -115,6 +115,10 @@ bool AssetPack::LoadAll(const std::string& assetRoot) {
     }
     ok &= LoadPointTexture(base + "/textures/portraits/portrait_boss.png", 64, 64, portraitBoss, auditErrors);
     ok &= LoadPointTexture(base + "/textures/portraits/portrait_family.png", 64, 64, portraitFamily, auditErrors);
+    for (int i = 0; i < 4; ++i) {
+        ok &= LoadPointTexture(base + "/textures/portraits/portrait_spouse_" + std::to_string(i) + ".png",
+                               64, 64, spousePortraits[static_cast<size_t>(i)], auditErrors);
+    }
     ok &= LoadPointTexture(base + "/textures/portraits/portrait_doctor.png", 64, 64, portraitDoctor, auditErrors);
     ok &= LoadPointTexture(base + "/textures/portraits/portrait_clerk.png", 64, 64, portraitClerk, auditErrors);
     ok &= LoadPointTexture(base + "/textures/portraits/portrait_hacker.png", 64, 64, portraitHacker, auditErrors);
@@ -151,6 +155,14 @@ bool AssetPack::LoadAll(const std::string& assetRoot) {
     ok &= LoadPointTexture(base + "/textures/ui/status_icons.png", 32, 32, uiStatusIcons, auditErrors);
     ok &= LoadPointTexture(base + "/textures/characters/npc_family_idle.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, npcFamilyIdle, auditErrors);
     ok &= LoadPointTexture(base + "/textures/characters/npc_family_walking.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, npcFamilyWalk, auditErrors);
+    for (int i = 0; i < 4; ++i) {
+        ok &= LoadPointTexture(base + "/textures/characters/npc_spouse_" + std::to_string(i) + "_idle.png",
+                               TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE,
+                               spouseIdleVariants[static_cast<size_t>(i)], auditErrors);
+        ok &= LoadPointTexture(base + "/textures/characters/npc_spouse_" + std::to_string(i) + "_walking.png",
+                               TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE,
+                               spouseWalkVariants[static_cast<size_t>(i)], auditErrors);
+    }
     ok &= LoadPointTexture(base + "/textures/characters/npc_doctor.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, npcDoctor, auditErrors);
     ok &= LoadPointTexture(base + "/textures/characters/npc_doctor_walking.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, npcDoctorWalk, auditErrors);
     ok &= LoadPointTexture(base + "/textures/characters/npc_clerk.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, npcClerk, auditErrors);
@@ -255,6 +267,7 @@ void AssetPack::UnloadAll() {
     for (auto& t : playerPortraits) t = sf::Texture{};
     portraitBoss = sf::Texture{};
     portraitFamily = sf::Texture{};
+    for (auto& t : spousePortraits) t = sf::Texture{};
     portraitDoctor = sf::Texture{};
     portraitClerk = sf::Texture{};
     portraitHacker = sf::Texture{};
@@ -290,6 +303,8 @@ void AssetPack::UnloadAll() {
     shadersLoaded = false;
     npcFamilyIdle = sf::Texture{};
     npcFamilyWalk = sf::Texture{};
+    for (auto& t : spouseIdleVariants) t = sf::Texture{};
+    for (auto& t : spouseWalkVariants) t = sf::Texture{};
     npcDoctor = sf::Texture{};
     npcDoctorWalk = sf::Texture{};
     npcClerk = sf::Texture{};

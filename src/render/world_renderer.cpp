@@ -441,25 +441,30 @@ void DrawBuildingEntity(sf::RenderTarget& target, const BuildingStructure& b,
 }
 
 void DrawCharacterFrame(sf::RenderTarget& target, const sf::Texture& sheet, sf::Vector2f footPos,
-                        FacingDir dir, int frame, sf::Color tint, bool drawShadow) {
+                        FacingDir dir, int frame, sf::Color tint, bool drawShadow,
+                        float squashY = 1.0f, float shadowScale = 1.0f) {
     if (drawShadow) {
-        sf::CircleShape shadow(9.0f, 20);
-        shadow.setOrigin({9.0f, 9.0f});
+        const float r = 9.0f * std::clamp(shadowScale, 0.68f, 1.15f);
+        sf::CircleShape shadow(r, 20);
+        shadow.setOrigin({r, r});
         shadow.setScale({1.0f, 4.0f / 9.0f});
         shadow.setPosition(math::RoundVec(footPos));
-        shadow.setFillColor({22, 18, 28, 120});
+        shadow.setFillColor({22, 18, 28, 118});
         target.draw(shadow);
     }
     const int row = CharacterSheetRow(dir);
-    const int col = frame % 4;
+    const int col = ((frame % 4) + 4) % 4;
     const sf::IntRect src{
         {col * TextureStyleSpec::CHARACTER_FRAME_SIZE, row * TextureStyleSpec::CHARACTER_FRAME_SIZE},
         {TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE}
     };
+    const float sy = std::clamp(squashY, 0.90f, 1.10f);
+    const float sx = 2.0f - sy; // Volume-preserving squash & stretch!
+    const float dw = static_cast<float>(TextureStyleSpec::CHARACTER_FRAME_SIZE) * sx;
+    const float dh = static_cast<float>(TextureStyleSpec::CHARACTER_FRAME_SIZE) * sy;
     const sf::FloatRect dst{
-        {std::round(footPos.x - 24.0f), std::round(footPos.y - 45.0f)},
-        {static_cast<float>(TextureStyleSpec::CHARACTER_FRAME_SIZE),
-         static_cast<float>(TextureStyleSpec::CHARACTER_FRAME_SIZE)}
+        {std::round(footPos.x - dw * 0.5f), std::round(footPos.y - dh + 3.0f)},
+        {dw, dh}
     };
     DrawSubSprite(target, sheet, src, dst, tint);
 }
@@ -711,8 +716,11 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
             case YSortableDraw::Kind::PEDESTRIAN: {
                 const auto& ped = ctx.world.pedestrians[static_cast<size_t>(item.indexA)];
                 const int vIdx = std::clamp(ped.variant, 0, 4);
+                const float pedHop = (ped.animFrame % 2 == 1) ? -1.0f : 0.0f;
+                const float pedStretch = (ped.animFrame % 2 == 1) ? 1.025f : 0.99f;
                 DrawCharacterFrame(target, assets.npcPedestrians[static_cast<size_t>(vIdx)],
-                                   ped.pos, ped.facing, ped.animFrame, sf::Color::White, true);
+                                   {ped.pos.x, ped.pos.y + pedHop}, ped.facing, ped.animFrame, sf::Color::White,
+                                   true, pedStretch, pedHop < 0.0f ? 0.90f : 1.0f);
                 // Colored Rain Umbrella overlay during Rain & Grid Storms!
                 if (raining && HasTexture(assets.umbrellaOverlay)) {
                     const int uCol = std::clamp(ped.umbrellaVariant, 0, 2);
@@ -755,7 +763,14 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
                     } else if (npc.role == NpcRole::CLERK) {
                         tex = (npc.isMoving && HasTexture(assets.npcClerkWalk)) ? &assets.npcClerkWalk : &assets.npcClerk;
                     } else if (npc.role == NpcRole::FAMILY_PARTNER) {
-                        tex = (npc.isMoving && HasTexture(assets.npcFamilyWalk)) ? &assets.npcFamilyWalk : &assets.npcFamilyIdle;
+                        const int sid = std::clamp(ctx.profile.spouseId, 0, 3);
+                        const sf::Texture& spWalk = assets.spouseWalkVariants[static_cast<size_t>(sid)];
+                        const sf::Texture& spIdle = assets.spouseIdleVariants[static_cast<size_t>(sid)];
+                        if (npc.isMoving) {
+                            tex = HasTexture(spWalk) ? &spWalk : &assets.npcFamilyWalk;
+                        } else {
+                            tex = HasTexture(spIdle) ? &spIdle : &assets.npcFamilyIdle;
+                        }
                     } else if (npc.role == NpcRole::BOSS) {
                         tex = (npc.isMoving && HasTexture(assets.npcBossWalk)) ? &assets.npcBossWalk : &assets.npcBoss;
                     } else if (npc.role == NpcRole::HARDWARE_SUPPLIER) {
@@ -763,7 +778,12 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
                         else if (HasTexture(assets.npcMarcusIdle)) tex = &assets.npcMarcusIdle;
                         else tex = &assets.npcClerk;
                     }
-                    DrawCharacterFrame(target, *tex, {npc.pos.x, npc.pos.y + bounceY}, npc.facing, npc.animFrame, sf::Color::White, true);
+                    const float npcHop = npc.isMoving ? ((npc.animFrame % 2 == 1) ? -1.2f : 0.0f) : 0.0f;
+                    const float npcBreath = npc.isMoving
+                                          ? ((npc.animFrame % 2 == 1) ? 1.03f : 0.985f)
+                                          : (1.0f + std::sin(static_cast<float>(ctx.simTime) * 2.8f + static_cast<float>(npc.id)) * 0.015f);
+                    DrawCharacterFrame(target, *tex, {npc.pos.x, npc.pos.y + bounceY + npcHop}, npc.facing, npc.animFrame,
+                                       sf::Color::White, true, npcBreath, (bounceY < -0.5f || npcHop < 0.0f) ? 0.88f : 1.0f);
                 }
 
                 // Floating NPC status / routine emote bubble icon (Heart / Sparkle / Urgent '!' badge)
@@ -781,11 +801,13 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
                     }
                 }
                 if (nearest.valid && nearest.isNpc && nearest.entityId == npc.id) {
-                    sf::CircleShape ring(13.0f, 24);
-                    ring.setOrigin({13.0f, 13.0f});
-                    ring.setPosition({npc.pos.x, npc.pos.y - 2.0f});
+                    const float ringPulse = 12.0f + std::sin(static_cast<float>(ctx.simTime) * 5.2f) * 1.8f;
+                    sf::CircleShape ring(ringPulse, 24);
+                    ring.setOrigin({ringPulse, ringPulse});
+                    ring.setScale({1.0f, 0.55f});
+                    ring.setPosition({npc.pos.x, npc.pos.y - 1.0f});
                     ring.setFillColor(sf::Color::Transparent);
-                    ring.setOutlineThickness(1.0f);
+                    ring.setOutlineThickness(1.4f);
                     ring.setOutlineColor(TextureStyleSpec::SCHEM_AMBER);
                     target.draw(ring);
                 }
@@ -811,8 +833,12 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
                 const float strideHop = ctx.tech.isMoving
                                       ? ((ctx.tech.walkAnimFrame % 2 == 1) ? (ctx.tech.isSprinting ? -2.0f : -1.0f) : 0.0f)
                                       : (ctx.tech.isPerformingTask ? std::sin(static_cast<float>(ctx.simTime) * 16.0f) * 1.2f : 0.0f);
+                const float pSquash = ctx.tech.isMoving
+                                    ? ((ctx.tech.walkAnimFrame % 2 == 1) ? (ctx.tech.isSprinting ? 1.045f : 1.03f) : 0.985f)
+                                    : (1.0f + std::sin(static_cast<float>(ctx.simTime) * 3.0f) * 0.016f);
                 DrawCharacterFrame(target, sheet, {ctx.tech.pos.x + jitterX, ctx.tech.pos.y + strideHop},
-                                   ctx.tech.facing, ctx.tech.walkAnimFrame, tint, true);
+                                   ctx.tech.facing, ctx.tech.walkAnimFrame, tint, true,
+                                   pSquash, strideHop < -0.5f ? 0.86f : 1.0f);
 
                 if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE) {
                     const float crateBob = ctx.tech.isMoving ? (strideHop * 1.15f) : std::sin(static_cast<float>(ctx.simTime) * 3.0f) * 0.8f;

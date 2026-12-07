@@ -137,12 +137,13 @@ void PreparePromotionCutscene(GameContext& ctx, int newChapter, bool isGrandFina
 
     const std::string pName = ctx.profile.playerName.empty() ? "Alex" : ctx.profile.playerName;
     const std::string dcName = ctx.profile.datacenterName.empty() ? "NEXUS LABS" : ctx.profile.datacenterName;
+    const std::string spName = GetSpouseDisplayName(ctx.profile);
 
     if (isGrandFinale) {
         cs.badge = "CAMPAIGN COMPLETE  //  YOU'RE IT!";
         cs.headline = fmt::format("{}: CHIEF AI FOUNDER!", pName);
         cs.subline = fmt::format("{} conquered Frontier AGI, unmasked Zero-Day Vex, and brought home the dream.", dcName);
-        cs.quoteSpeaker = "Maya";
+        cs.quoteSpeaker = spName;
         cs.quotePortraitId = 11;
         cs.quotePortraitExpr = 1;
         cs.quoteText = ctx.campaign.mortgagePaidOff
@@ -156,7 +157,7 @@ void PreparePromotionCutscene(GameContext& ctx, int newChapter, bool isGrandFina
             cs.badge = "CHAPTER 1 CLEARED  //  PROMOTION!";
             cs.headline = "PROMOTED: SYSTEMS ENGINEER (+10% Retainer)";
             cs.subline = "The Local News surge put your cluster on the map. Next: Unlock C2 & watch for Zero-Day Vex!";
-            cs.quoteSpeaker = "Maya";
+            cs.quoteSpeaker = spName;
             cs.quotePortraitId = 11;
             cs.quotePortraitExpr = 1;
             cs.quoteText = fmt::format("We actually made it past our first month with room to breathe, {}! I'm proud of you.", pName);
@@ -177,7 +178,7 @@ void PreparePromotionCutscene(GameContext& ctx, int newChapter, bool isGrandFina
             cs.quoteSpeaker = "Dr. Elena Vance";
             cs.quotePortraitId = 12;
             cs.quotePortraitExpr = 1;
-            cs.quoteText = "The whole Maplewood district is cheering for your team now - and Maya's studio is thriving!";
+            cs.quoteText = fmt::format("The whole Maplewood district is cheering for your team now - and {}'s home corner is thriving!", spName);
             break;
         default:
             cs.badge = "CHAPTER 4 CLEARED  //  FINAL CHAPTER!";
@@ -369,17 +370,18 @@ void AddNpcBondXp(GameContext& ctx, NpcBondId id, int xpDelta, const AudioBank& 
 
     if (entry.heartLevel > oldLv && !silent) {
         const auto& def = GetNpcBondDefs()[idx];
-        const char* perkText = def.perkLines[static_cast<size_t>(std::clamp(entry.heartLevel - 2, 0, 3))];
+        const std::string dispName = (id == NpcBondId::MAYA) ? GetSpouseDisplayName(ctx.profile) : std::string(def.name);
+        const std::string perkText = FormatSpouseText(ctx.profile, def.perkLines[static_cast<size_t>(std::clamp(entry.heartLevel - 2, 0, 3))]);
         audio.PlayFanfare();
         SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 36.0f},
                                WorldState::ParticleKind::HEART, 5);
         SpawnFloatingTextPopup(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 54.0f},
-                               fmt::format("BOND LV{}: {}!", entry.heartLevel, def.name),
+                               fmt::format("BOND LV{}: {}!", entry.heartLevel, dispName),
                                {255, 138, 178, 255});
 
         StoryChatEntry heartMsg;
-        heartMsg.badgeTitle = fmt::format("HEART BOND LV{}  //  {}", entry.heartLevel, def.name);
-        heartMsg.speaker = def.name;
+        heartMsg.badgeTitle = fmt::format("HEART BOND LV{}  //  {}", entry.heartLevel, dispName);
+        heartMsg.speaker = dispName;
         heartMsg.portraitId = (def.portraitId >= 0) ? def.portraitId : std::clamp(ctx.profile.characterId, 0, 5);
         heartMsg.portraitExpr = 1;
         heartMsg.isAchievement = true;
@@ -437,8 +439,8 @@ bool BuyHomeUpgrade(GameContext& ctx, const AudioBank& audio) {
                            WorldState::ParticleKind::HEART, 6);
 
     StoryChatEntry homeCelebrate;
-    homeCelebrate.badgeTitle = fmt::format("HOME TIER {}: {}", nextTier, spec.name);
-    homeCelebrate.speaker = "Maya";
+    homeCelebrate.badgeTitle = fmt::format("HOME TIER {}: {}", nextTier, FormatSpouseText(ctx.profile, spec.name));
+    homeCelebrate.speaker = GetSpouseDisplayName(ctx.profile);
     homeCelebrate.portraitId = 11;
     homeCelebrate.portraitExpr = 1;
     homeCelebrate.isAchievement = true;
@@ -446,11 +448,11 @@ bool BuyHomeUpgrade(GameContext& ctx, const AudioBank& audio) {
     homeCelebrate.text = (nextTier == 4)
         ? "We did it... zero rent notices ever again! This home is truly ours. Thank you for fighting so hard for us!"
         : (nextTier == 3
-            ? "My own sunlit design corner right here at home! My clients are already booking commissions - we're earning together now!"
+            ? "My own sunlit studio corner right here at home! Projects are already rolling in - we're earning together now!"
             : "Look how warm and bright our flat feels now! Coming home after a shift is going to feel like heaven.");
     QueueStoryChat(ctx.progression, homeCelebrate);
 
-    ctx.ui.toastText = fmt::format("HOME UPGRADED -> {}! {}", spec.name, spec.perkSummary);
+    ctx.ui.toastText = fmt::format("HOME UPGRADED -> {}! {}", FormatSpouseText(ctx.profile, spec.name), FormatSpouseText(ctx.profile, spec.perkSummary));
     ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
     ctx.ui.toastTimer = 4.6f;
     return true;
@@ -564,7 +566,8 @@ void BeginEndOfDaySettlement(GameContext& ctx, const AudioBank& audio, bool from
 
     const double tierStudio = GetHomeTierSpec(ctx.economy.homeUpgradeTier).dailyStudioIncome;
     const double bondStudio = (GetNpcHeartLevel(ctx, NpcBondId::MAYA) >= 4) ? 25.0 : 0.0;
-    d.studioIncomePaid = tierStudio + bondStudio;
+    const double spouseStipend = GetSpouseArchetype(ctx.profile.spouseId).dailyStipendPers;
+    d.studioIncomePaid = tierStudio + bondStudio + spouseStipend;
 
     // Emotional Mirror: Maya reacts directly to how you actually lived today!
     const std::string pName = ctx.profile.playerName.empty() ? "Alex" : ctx.profile.playerName;
@@ -965,15 +968,15 @@ void TriggerDilemma(GameContext& ctx, int forceIdx, const AudioBank& audio) {
     auto& d = ctx.campaign.dilemma;
     d.active = true;
     d.dilemmaId = pick;
-    d.title = tpl.title;
-    d.speaker = tpl.speaker;
+    d.title = FormatSpouseText(ctx.profile, tpl.title);
+    d.speaker = FormatSpouseText(ctx.profile, tpl.speaker);
     d.portraitId = tpl.portraitId;
     d.portraitExpr = tpl.portraitExpr;
-    d.prompt = tpl.prompt;
-    d.choiceALabel = tpl.aLabel;
-    d.choiceASub = tpl.aSub;
-    d.choiceBLabel = tpl.bLabel;
-    d.choiceBSub = tpl.bSub;
+    d.prompt = FormatSpouseText(ctx.profile, tpl.prompt);
+    d.choiceALabel = FormatSpouseText(ctx.profile, tpl.aLabel);
+    d.choiceASub = FormatSpouseText(ctx.profile, tpl.aSub);
+    d.choiceBLabel = FormatSpouseText(ctx.profile, tpl.bLabel);
+    d.choiceBSub = FormatSpouseText(ctx.profile, tpl.bSub);
 
     ctx.campaign.seenDilemmasMask |= (1u << static_cast<uint32_t>(pick));
     ctx.campaign.lastDilemmaDay = ctx.economy.dayNumber;
@@ -1113,7 +1116,7 @@ void ResolveDilemmaChoice(GameContext& ctx, bool choseA, const AudioBank& audio)
     RecordPlayerAction(ctx, 14.0f);
     RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
     audio.PlayCoin();
-    ctx.ui.toastText = outcomeMsg;
+    ctx.ui.toastText = FormatSpouseText(ctx.profile, outcomeMsg);
     ctx.ui.toastColor = choseA ? TextureStyleSpec::SCHEM_GREEN : TextureStyleSpec::SCHEM_AMBER;
     ctx.ui.toastTimer = 4.6f;
 }
@@ -1202,11 +1205,12 @@ void UpdateCampaign(GameContext& ctx, const AudioBank& audio, float dt) {
         camp.bitWarningSent = false;
     }
 
-    // Cozy evening dinner ping from Maya at 9:00 PM (0.875)
+    // Cozy evening dinner ping from Spouse at 9:00 PM (0.875)
     if (!camp.dinnerPingSentToday && ctx.world.timeOfDay01 >= 0.875f && ctx.world.timeOfDay01 < 0.96f) {
         camp.dinnerPingSentToday = true;
         ctx.economy.unreadPhoneAlert = true;
-        ctx.ui.toastText = "Maya: Dinner's warm whenever you're ready to sleep & review today's ledger!";
+        ctx.ui.toastText = fmt::format("{}: Dinner's warm whenever you're ready to sleep & review today's ledger!",
+                                       GetSpouseDisplayName(ctx.profile));
         ctx.ui.toastColor = {255, 168, 198, 255};
         ctx.ui.toastTimer = 4.2f;
         audio.PlayTicketPing();

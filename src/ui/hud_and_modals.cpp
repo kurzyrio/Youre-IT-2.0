@@ -808,8 +808,10 @@ void RenderRetailDinerModal(sf::RenderTarget& target, GameContext& ctx,
             BuyFoodOrDrink(ctx, 3, audio);
         }
     } else if (ctx.ui.marketTab == 1) {
+        const std::string spName = GetSpouseDisplayName(ctx.profile);
+        const std::string pantDesc = fmt::format("Stocks the home refrigerator and keeps {}'s kitchen full.", spName);
         if (drawCatalogCard(15, "Weekly Family Pantry Groceries",
-                            "Stocks the home refrigerator and keeps Maya's kitchen full.", 22.0,
+                            pantDesc.c_str(), 22.0,
                             {{"+2 Home Pantry", {236, 168, 62, 255}}, {"+10 Family", {238, 108, 152, 255}}, {"+8 Mood", TextureStyleSpec::SCHEM_GREEN}},
                             false, nullptr)) {
             BuyFoodOrDrink(ctx, 2, audio);
@@ -820,8 +822,9 @@ void RenderRetailDinerModal(sf::RenderTarget& target, GameContext& ctx,
                             false, nullptr)) {
             BuyFoodOrDrink(ctx, 4, audio);
         }
+        const std::string giftDesc = fmt::format("Delivers a thoughtful surprise dinner home to {}.", spName);
         if (drawCatalogCard(5, "Cozy Dinner & Family Care Gift",
-                            "Delivers a thoughtful surprise dinner home to Maya.", 30.0,
+                            giftDesc.c_str(), 30.0,
                             {{"+18 Family", {238, 108, 152, 255}}, {"+15 Mood", TextureStyleSpec::SCHEM_GREEN}},
                             false, nullptr)) {
             PayFamilyBillOrGift(ctx, true, audio);
@@ -879,18 +882,17 @@ void RenderDinerModal(sf::RenderTarget& target, GameContext& ctx,
                                                        "ByteBite 24h Diner Counter", 780.0f, 574.0f);
     DrawCurrencyBadge(target, assets, box.position.x + box.size.x - 260.0f, box.position.y + 12.0f, false, ctx.economy.personalMoney);
 
-    // v3.1 Sam's Daily Rotating Chef's Special Strip ($12 Pers, -20% with Coupon!)
-    static constexpr const char* kSpecNames[3] = {
-        "Truffle Byte Ramen (+65 Food, +22 Energy, +18 Mood)",
-        "Turbo Cold-Brew Float (+38 Energy, +16 Mood, 40s Boost)",
-        "Maya's Favorite Bento (+45 Food, +20 Family, +18 Maya Bond)"
-    };
-    const int spIdx = std::clamp(ctx.economy.samDailySpecialIdx % 3, 0, 2);
+    const std::string spName = GetSpouseDisplayName(ctx.profile);
+    const std::string spSpecLine = (ctx.economy.samDailySpecialIdx % 3 == 0)
+        ? std::string("Truffle Byte Ramen (+65 Food, +22 Energy, +18 Mood)")
+        : ((ctx.economy.samDailySpecialIdx % 3 == 1)
+           ? std::string("Turbo Cold-Brew Float (+38 Energy, +16 Mood, 40s Boost)")
+           : fmt::format("{}'s Favorite Bento (+45 Food, +20 Family, +18 Bond)", spName));
     const double spPrice = ctx.economy.samDiscountActive ? 10.0 : 12.0;
     const sf::FloatRect spBar{{box.position.x + 22.0f, box.position.y + 48.0f}, {box.size.x - 44.0f, 54.0f}};
     DrawNineSlice(target, assets.uiSlotSelected, spBar, 6.0f, 6.0f, 6.0f, 6.0f);
     DrawUiText(target, assets, "SAM'S DAILY CHEF'S SPECIAL", spBar.position.x + 14.0f, spBar.position.y + 7.0f, 13.5f, TextureStyleSpec::SCHEM_AMBER);
-    DrawUiText(target, assets, kSpecNames[spIdx], spBar.position.x + 14.0f, spBar.position.y + 27.0f, 13.0f, kCardTitle);
+    DrawUiText(target, assets, spSpecLine, spBar.position.x + 14.0f, spBar.position.y + 27.0f, 13.0f, kCardTitle);
     if (DrawHearthButton(target, ctx, assets,
                          {{spBar.position.x + spBar.size.x - 166.0f, spBar.position.y + 9.0f}, {152.0f, 36.0f}},
                          fmt::format("SPECIAL ${:.0f}", spPrice), ctx.economy.personalMoney + 0.001 >= spPrice, true)) {
@@ -905,7 +907,7 @@ void RenderDinerModal(sf::RenderTarget& target, GameContext& ctx,
          {"+40 Hunger", {236, 168, 62, 255}}, {"+14 Energy", TextureStyleSpec::SCHEM_BLUE}, {"+10 Mood", TextureStyleSpec::SCHEM_GREEN}},
         {9, "Chef's Teriyaki Bowl", "Double portion grilled glaze platter for marathon server runs.", 18.0,
          {"+68 Hunger", {236, 168, 62, 255}}, {"+24 Energy", TextureStyleSpec::SCHEM_BLUE}, {"+16 Mood", TextureStyleSpec::SCHEM_GREEN}},
-        {15, "Family Takeout Ramen", "Hot two-bowl ramen bundle shared warmly with Maya at home.", 24.0,
+        {15, "Family Takeout Ramen", "Hot two-bowl ramen bundle shared warmly at home.", 24.0,
          {"+35 Hunger", {236, 168, 62, 255}}, {"+14 Mood", TextureStyleSpec::SCHEM_GREEN}, {"+12 Family", {238, 108, 152, 255}}}
     };
 
@@ -1079,7 +1081,7 @@ void RenderBusTransitModal(sf::RenderTarget& target, GameContext& ctx,
         const sf::FloatRect row{{box.position.x + 22.0f, y}, {box.size.x - 44.0f, 60.0f}};
         DrawNineSlice(target, assets.uiSlotNormal, row, 6.0f, 6.0f, 6.0f, 6.0f);
         DrawUiText(target, assets, kStops[i].name, row.position.x + 14.0f, row.position.y + 10.0f, 15.5f, kCardTitle);
-        DrawUiText(target, assets, kStops[i].sub, row.position.x + 14.0f, row.position.y + 34.0f, 12.0f, kCardDesc);
+        DrawUiText(target, assets, FormatSpouseText(ctx.profile, kStops[i].sub), row.position.x + 14.0f, row.position.y + 34.0f, 12.0f, kCardDesc);
         if (DrawHearthButton(target, ctx, assets,
                              {{row.position.x + row.size.x - 134.0f, row.position.y + 12.0f}, {120.0f, 36.0f}},
                              "RIDE  $3", canPay, canPay)) {
@@ -1178,20 +1180,22 @@ void RenderFamilyPhoneModal(sf::RenderTarget& target, GameContext& ctx,
                                                        "Family Phone, Home Dream & Bills", 650.0f, 526.0f);
     DrawCurrencyBadge(target, assets, box.position.x + box.size.x - 256.0f, box.position.y + 12.0f, false, ctx.economy.personalMoney);
 
+    const std::string spName = GetSpouseDisplayName(ctx.profile);
+    const auto& spArch = GetSpouseArchetype(ctx.profile.spouseId);
     float y = box.position.y + 52.0f;
-    DrawUiText(target, assets, fmt::format("Maya Heart Lv{}/5  |  Happiness: {:.0f}%",
-                                           GetNpcHeartLevel(ctx, NpcBondId::MAYA), ctx.economy.familyHappiness),
-               box.position.x + 22.0f, y, 14.5f, TextureStyleSpec::UI_INK);
-    DrawHearthProgress(target, assets, {{box.position.x + 286.0f, y}, {140.0f, 17.0f}},
+    DrawUiText(target, assets, fmt::format("{} ({}) Lv{}/5 | Happy {:.0f}%",
+                                           spName, spArch.title, GetNpcHeartLevel(ctx, NpcBondId::MAYA), ctx.economy.familyHappiness),
+               box.position.x + 22.0f, y, 13.5f, TextureStyleSpec::UI_INK);
+    DrawHearthProgress(target, assets, {{box.position.x + 362.0f, y}, {116.0f, 16.0f}},
                        ctx.economy.familyHappiness / 100.0f, TextureStyleSpec::SCHEM_GREEN);
-    DrawUiText(target, assets, fmt::format("Pantry: {} Meals", ctx.economy.groceriesStock),
-               box.position.x + 444.0f, y, 14.5f, TextureStyleSpec::UI_MAHOGANY);
+    DrawUiText(target, assets, fmt::format("Pantry: {}", ctx.economy.groceriesStock),
+               box.position.x + 492.0f, y, 14.0f, TextureStyleSpec::UI_MAHOGANY);
     y += 24.0f;
     const std::string homeBondLine = (ctx.economy.homeHarmonyTimer > 0.5f)
-        ? fmt::format("HOME HARMONY ACTIVE ({:.0f}s): +15% Personal Tips & Calm Focus!", ctx.economy.homeHarmonyTimer)
+        ? fmt::format("HARMONY ACTIVE ({:.0f}s): {}", ctx.economy.homeHarmonyTimer, spArch.perkTag)
         : ((ctx.economy.daysSinceHomeVisit >= 2)
-           ? "HOMESICK DISTRACTION (-12% Work, +10% Fumble): Visit Home to cheer Maya up!"
-           : "Visit Maya or cook dinner at Home anytime for +15% Personal Tip Harmony!");
+           ? fmt::format("HOMESICK (-12% Work, +10% Fumble): Visit Home to cheer {} up!", spName)
+           : fmt::format("Visit {} or cook at Home for Harmony ({})!", spName, spArch.perkTag));
     const sf::Color hbCol = (ctx.economy.homeHarmonyTimer > 0.5f)
         ? sf::Color{24, 128, 58, 255}
         : ((ctx.economy.daysSinceHomeVisit >= 2) ? TextureStyleSpec::UI_JAM_RED : TextureStyleSpec::UI_MAHOGANY);
@@ -1239,11 +1243,11 @@ void RenderFamilyPhoneModal(sf::RenderTarget& target, GameContext& ctx,
     const sf::FloatRect homeStrip{{box.position.x + 22.0f, y}, {box.size.x - 44.0f, 88.0f}};
     DrawNineSlice(target, assets.uiSlotNormal, homeStrip, 6.0f, 6.0f, 6.0f, 6.0f);
     const auto& curH = GetHomeTierSpec(ctx.economy.homeUpgradeTier);
-    DrawUiText(target, assets, fmt::format("Home Tier {}/4: {}", ctx.economy.homeUpgradeTier, curH.name),
+    DrawUiText(target, assets, fmt::format("Home Tier {}/4: {}", ctx.economy.homeUpgradeTier, FormatSpouseText(ctx.profile, curH.name)),
                homeStrip.position.x + 14.0f, homeStrip.position.y + 10.0f, 15.0f, kCardTitle);
     if (ctx.economy.homeUpgradeTier < 4) {
         const auto& nxtH = GetHomeTierSpec(ctx.economy.homeUpgradeTier + 1);
-        DrawUiText(target, assets, fmt::format("Next: {} ({})", nxtH.name, nxtH.perkSummary),
+        DrawUiText(target, assets, fmt::format("Next: {} ({})", FormatSpouseText(ctx.profile, nxtH.name), FormatSpouseText(ctx.profile, nxtH.perkSummary)),
                    homeStrip.position.x + 14.0f, homeStrip.position.y + 32.0f, 11.5f, kCardDesc);
         const bool canUp = (ctx.economy.personalMoney + 0.001 >= nxtH.costPers);
         if (DrawHearthButton(target, ctx, assets,
@@ -1255,7 +1259,7 @@ void RenderFamilyPhoneModal(sf::RenderTarget& target, GameContext& ctx,
             BuyHomeUpgrade(ctx, audio);
         }
     } else {
-        DrawUiText(target, assets, "You & Maya own your Maplewood Dream Home debt-free! +$30/day Studio Income!",
+        DrawUiText(target, assets, fmt::format("You & {} own your Maplewood Dream Home debt-free! +$30/day Studio Income!", spName),
                    homeStrip.position.x + 14.0f, homeStrip.position.y + 42.0f, 13.0f, kCardGain);
     }
 }
@@ -1864,7 +1868,7 @@ void RenderStoryChatCoachOverlay(sf::RenderTarget& target, GameContext& ctx,
     // Enlarged Expressive Character Bust Portrait (128x128 on 1080p!)
     const float bustSz = tallScreen ? 128.0f : 112.0f;
     DrawPortraitBust(target, assets, chat.portraitId, cid, chat.portraitExpr,
-                     {{db.position.x + 20.0f, db.position.y + std::round((dh - bustSz) * 0.5f)}, {bustSz, bustSz}}, true);
+                     {{db.position.x + 20.0f, db.position.y + std::round((dh - bustSz) * 0.5f)}, {bustSz, bustSz}}, true, ctx.profile.spouseId);
 
     // Enlarged Top-left Hearth Speaker Nameplate
     const float nameFs = tallScreen ? 19.0f : 17.0f;
@@ -1980,10 +1984,11 @@ void RenderPauseMenuModal(sf::RenderTarget& target, GameContext& ctx,
     }
 }
 
-int GuessSpeakerPortraitId(const std::string& speaker, int explicitId) {
+int GuessSpeakerPortraitId(const std::string& speaker, int explicitId, const std::string& spouseName = "") {
     if (explicitId >= 0) return explicitId;
     if (speaker.find("Hale") != std::string::npos || speaker.find("CTO") != std::string::npos || speaker.find("Boss") != std::string::npos) return 10;
-    if (speaker.find("Maya") != std::string::npos || speaker.find("Family") != std::string::npos) return 11;
+    if (speaker.find("Maya") != std::string::npos || speaker.find("Family") != std::string::npos ||
+        (!spouseName.empty() && speaker.find(spouseName) != std::string::npos)) return 11;
     if (speaker.find("Dr.") != std::string::npos || speaker.find("Vance") != std::string::npos || speaker.find("Clinic") != std::string::npos) return 12;
     if (speaker.find("Sam") != std::string::npos || speaker.find("Clerk") != std::string::npos || speaker.find("Hardware") != std::string::npos) return 13;
     if (speaker.find("Vex") != std::string::npos || speaker.find("Hacker") != std::string::npos) return 14;
@@ -2370,9 +2375,9 @@ void UpdateAndRenderUI(sf::RenderTarget& target, sf::RenderWindow& window, GameC
         const sf::FloatRect db{{std::round((sw - dw) * 0.5f), dy}, {dw, dh}};
         DrawFilledRect(target, {{db.position.x + 4.0f, db.position.y + 5.0f}, db.size}, {16, 12, 22, 138});
         DrawNineSlice(target, assets.uiDialogue, db, 14.0f, 14.0f, 14.0f, 14.0f);
-        const int pid = GuessSpeakerPortraitId(ctx.ui.dialogueSpeaker, ctx.ui.dialoguePortraitId);
+        const int pid = GuessSpeakerPortraitId(ctx.ui.dialogueSpeaker, ctx.ui.dialoguePortraitId, GetSpouseDisplayName(ctx.profile));
         DrawPortraitBust(target, assets, pid, cid, ctx.ui.dialoguePortraitExpr,
-                         {{db.position.x + 15.0f, db.position.y + 14.0f}, {86.0f, 86.0f}}, true);
+                         {{db.position.x + 15.0f, db.position.y + 14.0f}, {86.0f, 86.0f}}, true, ctx.profile.spouseId);
         if (!ctx.ui.dialogueSpeaker.empty()) {
             const float nw = MeasureUiTextW(assets, ctx.ui.dialogueSpeaker, 16.0f) + 28.0f;
             const sf::FloatRect np{{db.position.x + 112.0f, db.position.y - 15.0f}, {std::max(134.0f, nw), 29.0f}};

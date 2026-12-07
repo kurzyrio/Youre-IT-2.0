@@ -256,7 +256,7 @@ bool TryUnlockAchievement(GameContext& ctx, AchievementId id, const AudioBank& a
         StoryChatEntry cheer;
         cheer.badgeTitle = fmt::format("ACHIEVEMENT: {} ({})", def.title, rewardStr);
         cheer.speaker = speaker;
-        cheer.text = def.cheerLine;
+        cheer.text = FormatSpouseText(ctx.profile, def.cheerLine);
         cheer.portraitId = cid;
         cheer.portraitExpr = 1; // Happy celebratory expression!
         cheer.isAchievement = true;
@@ -319,10 +319,11 @@ bool TriggerTutorial(GameContext& ctx, TutorialId id, const AudioBank& audio) {
             tip.text = "Remember our Vitals Kiosk gives a FREE daily checkup once per day! Keep noise stress under 65% or burnout will cause repair fumbles and lock Overclocks.";
             break;
         case TutorialId::OPEN_FAMILY_HOME:
-            tip.speaker = "Maya";
+            tip.speaker = GetSpouseDisplayName(ctx.profile);
             tip.portraitId = 11;
             tip.portraitExpr = 1;
-            tip.text = "Welcome home! Sleep in our bed to restore 100% Energy and advance to the next day, or open Family Phone [M] to pay rent on time and keep home happy.";
+            tip.text = fmt::format("{} Sleep in our bed to restore 100% Energy & advance days, or open Family Phone [M] for bills.",
+                                   GetSpouseArchetype(ctx.profile.spouseId).homeGreeting);
             break;
         case TutorialId::OPEN_BOSS_OFFICE:
             tip.speaker = "Mr. Hale (CTO)";
@@ -396,7 +397,7 @@ void UpdateProgression(GameContext& ctx, const AudioBank& audio, float dt) {
         prog.storyTypewriterChars = std::min(fullLen, prog.storyTypewriterChars + dt * 26.0f);
         const int curChars = static_cast<int>(prog.storyTypewriterChars);
         if (curChars > prevChars && (curChars % 3 == 0) && curChars < static_cast<int>(fullLen)) {
-            audio.PlayVoiceBlip(prog.activeChat.portraitId);
+            audio.PlayVoiceBlip(prog.activeChat.portraitId, ctx.profile.spouseId);
         }
 
         // Manual-advance by default (storyWaitForConfirm = true): NEVER auto-vanish before user reads!

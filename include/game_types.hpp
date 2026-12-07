@@ -5,6 +5,7 @@
 #include <SFML/Graphics/Rect.hpp>
 #include <SFML/Graphics/View.hpp>
 #include <SFML/System/Vector2.hpp>
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -975,12 +976,78 @@ inline const DifficultySpec& GetDifficultySpec(DifficultyLevel diff) {
     return kSpecs[static_cast<size_t>(idx)];
 }
 
+struct SpouseArchetypeDef {
+    int id = 0;
+    const char* defaultName = "Maya";
+    const char* title = "Cozy Illustrator";
+    const char* perkTag = "+15% Tips & +$10/d Art";
+    const char* flavor = "Sketches warm book covers at home and cheers every shift.";
+    const char* introCheer = "Go show them what you can do! I'll sketch a celebratory banner for tonight!";
+    const char* homeGreeting = "Dinner's warm and my sketchbook is open whenever you need a breather.";
+    float voicePitch = 1.22f;
+    float tipBonusMult = 1.15f;
+    float cookBonusMult = 1.00f;
+    float hungerDrainMult = 1.00f;
+    float stressRecoverMult = 1.00f;
+    float workBonusMult = 1.00f;
+    float billingBonusMult = 1.00f;
+    double dailyStipendPers = 10.0;
+};
+
+inline const std::array<SpouseArchetypeDef, 4>& GetSpouseArchetypes() {
+    static const std::array<SpouseArchetypeDef, 4> kList = {{
+        {0, "Maya",  "Cozy Illustrator",   "+15% Tips & +$10/d Art",
+         "Sketches warm book covers at home and keeps morale glowing.",
+         "Go show them what you can do! I'll paint a welcome banner for tonight!",
+         "Welcome home! Dinner's warm and my sketchbook is open if you need a breather.",
+         1.22f, 1.15f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 10.0},
+        {1, "Leo",   "Home Chef",          "+25% Meals & -15% Hunger",
+         "Whips up hearty bento lunches so you never crash mid-shift.",
+         "Take the job! I'll fire up the wok and pack you the best lunch on Tech Ave!",
+         "Hey chef's favorite! Come grab a hot plate before those racks miss you.",
+         0.94f, 1.00f, 1.25f, 0.85f, 1.00f, 1.00f, 1.00f, 0.0},
+        {2, "Chloe", "Botanist & Baker",   "-25% Stress & +20% Mood",
+         "Fills the apartment with fresh herbs, sourdough, and calm zen.",
+         "Deep breath, you've totally got this! Fresh sourdough will be waiting at home!",
+         "Welcome back to our quiet garden! Let those loud server fans melt right away.",
+         1.30f, 1.05f, 1.05f, 1.00f, 1.35f, 1.00f, 1.00f, 0.0},
+        {3, "Ethan", "Indie Dev & Tinkerer", "+10% Work & +5% Billing",
+         "Optimizes your home scripts and swaps server tips over coffee.",
+         "A whole AI datacenter?! Awesome - ping me anytime if you need script tweaks!",
+         "Back from prod? Grab a seat - I already debugged your morning shift macros.",
+         1.04f, 1.00f, 1.00f, 1.00f, 1.00f, 1.10f, 1.05f, 0.0}
+    }};
+    return kList;
+}
+
+inline const SpouseArchetypeDef& GetSpouseArchetype(int spouseId) {
+    return GetSpouseArchetypes()[static_cast<size_t>(std::clamp(spouseId, 0, 3))];
+}
+
 struct PlayerProfile {
     int characterId = 0; // 0..5
     std::string playerName = "Alex";
     std::string datacenterName = "NEXUS LABS";
     DifficultyLevel difficulty = DifficultyLevel::MID;
+    int spouseId = 0; // 0=Maya (Illustrator), 1=Leo (Chef), 2=Chloe (Botanist), 3=Ethan (Indie Dev)
+    std::string spouseName = "Maya";
 };
+
+inline std::string GetSpouseDisplayName(const PlayerProfile& profile) {
+    if (!profile.spouseName.empty()) return profile.spouseName;
+    return GetSpouseArchetype(profile.spouseId).defaultName;
+}
+
+inline std::string FormatSpouseText(const PlayerProfile& profile, std::string text) {
+    const std::string name = GetSpouseDisplayName(profile);
+    if (name == "Maya") return text;
+    size_t pos = 0;
+    while ((pos = text.find("Maya", pos)) != std::string::npos) {
+        text.replace(pos, 4, name);
+        pos += name.size();
+    }
+    return text;
+}
 
 struct SettingsState {
     float bgmVolume = 0.65f;
@@ -996,21 +1063,38 @@ struct SaveSummary {
     std::string playerName;
     std::string datacenterName;
     DifficultyLevel difficulty = DifficultyLevel::MID;
+    int spouseId = 0;
+    std::string spouseName;
     int dayNumber = 1;
     double companyMoney = 0.0;
     double personalMoney = 0.0;
 };
 
 struct IntroStoryState {
-    int beatIdx = 0;          // 0=Flashback, 1=Tech Ave Arrival, 2=Datacenter & Spotlight, 3=Curtain Handoff
+    int beatIdx = 0;          // 0=Home Flashback, 1=Tech Ave Arrival, 2=Datacenter Tour, 3=Comic Spotlight, 4=Curtain Handoff
     int lineIdx = 0;          // Dialogue line within current beat
     float beatTimer = 0.0f;
     float lineTimer = 0.0f;
     float typewriterChars = 0.0f;
+    float typewriterPauseTimer = 0.0f;
     float autoWaitTimer = 0.0f;
     float curtainOpen01 = 0.0f; // 0=closed theater bars, 1=fully open into gameplay
     float spotlightTimer = 0.0f;
     bool fanfarePlayed = false;
+
+    // v3.2 Smooth beat cross-fades, spring reveals & choreographed animations
+    float beatFadeAlpha = 0.0f;
+    int beatFadeDir = 0;       // 0=none, 1=fade out to pendingBeatIdx, -1=fade in
+    int pendingBeatIdx = 0;
+    int pendingLineIdx = 0;
+    float dialoguePop01 = 0.0f;
+    float portraitPop01 = 1.0f;
+    float bubblePop01 = 0.0f;
+    float phonePingTimer = 0.0f;
+    bool phonePingPlayed = false;
+    bool beat1WalkIntoDoor = false;
+    float doorWalkT = 0.0f;
+    int lastPortraitSpeaker = -999;
 };
 
 // ============================================================================
@@ -1295,7 +1379,8 @@ struct UiState {
     int pcTab = 0;      // 0=Hardware Upgrades, 1=AI Contracts, 2=Payroll & Finance
     int marketTab = 0;  // 0=Groceries & Meals, 1=Family Care & Home, 2=Personal Gear
     int roadmapTab = 0; // 0=Campaign & Home, 1=Architecture Mods, 2=Town Bonds
-    int activeTextField = -1; // -1=none, 0=playerName, 1=datacenterName
+    int charSelectTab = 0; // 0=Technician & Shift, 1=Spouse & Home
+    int activeTextField = -1; // -1=none, 0=playerName, 1=datacenterName, 2=spouseName
     float uiAnimTime = 0.0f;
     float modalAnimTimer = 0.0f; // Smooth reveal / stamp animation timer for modals
     ActiveModal prevRenderedModal = ActiveModal::NONE;

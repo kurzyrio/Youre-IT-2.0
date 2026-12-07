@@ -121,7 +121,7 @@ struct AudioBank {
     void PlayCashRegister() const;
     void PlayErrorBuzz() const;
     void PlayModalWhoosh(bool open) const;
-    void PlayVoiceBlip(int portraitId) const;
+    void PlayVoiceBlip(int portraitId, int spouseId = 0) const;
     void PlayCarHorn(int vehicleKind) const;
     void PlayBoing() const;
     void PlayPercussiveBonk() const;

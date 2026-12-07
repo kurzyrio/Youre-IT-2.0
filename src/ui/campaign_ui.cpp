@@ -242,20 +242,21 @@ void RenderDaySummaryModal(sf::RenderTarget& target, GameContext& ctx, const Ass
     DrawRectOutline(target, payBox, 1.5f, TextureStyleSpec::SCHEM_GREEN);
     DrawUiText(target, assets, fmt::format("DAILY GRADE BONUS: +${:.0f} PERS", sum.dailyBonusPers),
                payBox.position.x + 12.0f, payBox.position.y + 10.0f, 14.5f, TextureStyleSpec::SCHEM_GREEN);
+    const std::string spName = GetSpouseDisplayName(ctx.profile);
     const std::string stuLine = (sum.studioIncomePaid > 0.5)
-        ? fmt::format("Maya's Design Studio Co-Income: +${:.0f} PERS", sum.studioIncomePaid)
-        : "Upgrade Home to Tier 3 to unlock Maya's daily studio income!";
+        ? fmt::format("{}'s Home & Studio Co-Income: +${:.0f} PERS", spName, sum.studioIncomePaid)
+        : fmt::format("Upgrade Home to Tier 3 to unlock {}'s daily studio income!", spName);
     DrawUiText(target, assets, stuLine, payBox.position.x + 12.0f, payBox.position.y + 34.0f, 12.0f, kCardTitle);
 
-    // RIGHT CARD: Maya's Evening Moment & Family Dream Progress
+    // RIGHT CARD: Spouse Evening Moment & Family Dream Progress
     const sf::FloatRect mayaCard{{rightX, topY}, {rightW, cardH}};
     DrawNineSlice(target, assets.uiDialogue, mayaCard, 12.0f, 12.0f, 12.0f, 12.0f);
 
     DrawPortraitBust(target, assets, 11, ctx.profile.characterId, sum.mayaExpr,
-                     {{mayaCard.position.x + 16.0f, mayaCard.position.y + 16.0f}, {86.0f, 86.0f}}, true);
+                     {{mayaCard.position.x + 16.0f, mayaCard.position.y + 16.0f}, {86.0f, 86.0f}}, true, ctx.profile.spouseId);
     DrawUiText(target, assets, "EVENING AT HOME", mayaCard.position.x + 114.0f, mayaCard.position.y + 18.0f,
                13.0f, TextureStyleSpec::UI_MAHOGANY);
-    DrawUiText(target, assets, "Maya", mayaCard.position.x + 114.0f, mayaCard.position.y + 38.0f,
+    DrawUiText(target, assets, spName, mayaCard.position.x + 114.0f, mayaCard.position.y + 38.0f,
                20.0f, TextureStyleSpec::UI_INK);
     DrawHeartRow(target, assets, mayaCard.position.x + 114.0f, mayaCard.position.y + 70.0f,
                  GetNpcHeartLevel(ctx, NpcBondId::MAYA), 5, 20.0f);
@@ -270,7 +271,7 @@ void RenderDaySummaryModal(sf::RenderTarget& target, GameContext& ctx, const Ass
 
     // Dream Home & Chapter Snapshot
     const auto& homeSpec = GetHomeTierSpec(ctx.economy.homeUpgradeTier);
-    DrawUiText(target, assets, fmt::format("Home: {} (Tier {}/4)", homeSpec.name, ctx.economy.homeUpgradeTier),
+    DrawUiText(target, assets, fmt::format("Home: {} (Tier {}/4)", FormatSpouseText(ctx.profile, homeSpec.name), ctx.economy.homeUpgradeTier),
                mayaCard.position.x + 18.0f, mayaCard.position.y + 272.0f, 14.0f, TextureStyleSpec::UI_INK);
     DrawHearthProgress(target, assets,
                        {{mayaCard.position.x + 18.0f, mayaCard.position.y + 296.0f}, {mayaCard.size.x - 36.0f, 16.0f}},
@@ -291,9 +292,9 @@ void RenderDaySummaryModal(sf::RenderTarget& target, GameContext& ctx, const Ass
     DrawFilledRect(target, fcBox, {16, 24, 34, 248});
     DrawRectOutline(target, fcBox, 2.0f, nextFc.accent);
 
-    DrawUiText(target, assets, fmt::format("TOMORROW'S FORECAST (DAY {}):  {}", sum.dayNumber + 1, nextFc.headline),
+    DrawUiText(target, assets, fmt::format("TOMORROW'S FORECAST (DAY {}):  {}", sum.dayNumber + 1, FormatSpouseText(ctx.profile, nextFc.headline)),
                fcBox.position.x + 18.0f, fcBox.position.y + 12.0f, 16.0f, nextFc.accent);
-    DrawUiText(target, assets, nextFc.tipLine,
+    DrawUiText(target, assets, FormatSpouseText(ctx.profile, nextFc.tipLine),
                fcBox.position.x + 18.0f, fcBox.position.y + 39.0f, 13.0f, {226, 238, 246, 255});
     if (ctx.server.tomorrowShortage != SupplyShortageKind::NONE) {
         DrawUiText(target, assets,
@@ -419,11 +420,11 @@ void RenderChapterRoadmapModal(sf::RenderTarget& target, GameContext& ctx, const
         const sf::FloatRect homeCard{{bodyX, chCard.position.y + chCard.size.y + 14.0f}, {bodyW, 174.0f}};
         DrawNineSlice(target, assets.uiDialogue, homeCard, 12.0f, 12.0f, 12.0f, 12.0f);
         DrawPortraitBust(target, assets, 11, ctx.profile.characterId, 1,
-                         {{homeCard.position.x + 16.0f, homeCard.position.y + 18.0f}, {82.0f, 82.0f}}, true);
+                         {{homeCard.position.x + 16.0f, homeCard.position.y + 18.0f}, {82.0f, 82.0f}}, true, ctx.profile.spouseId);
         const auto& curHome = GetHomeTierSpec(ctx.economy.homeUpgradeTier);
-        DrawUiText(target, assets, fmt::format("PERSONAL DREAM: {} (Tier {}/4)", curHome.name, ctx.economy.homeUpgradeTier),
+        DrawUiText(target, assets, fmt::format("PERSONAL DREAM: {} (Tier {}/4)", FormatSpouseText(ctx.profile, curHome.name), ctx.economy.homeUpgradeTier),
                    homeCard.position.x + 114.0f, homeCard.position.y + 16.0f, 16.5f, TextureStyleSpec::UI_INK);
-        DrawUiText(target, assets, curHome.perkSummary,
+        DrawUiText(target, assets, FormatSpouseText(ctx.profile, curHome.perkSummary),
                    homeCard.position.x + 114.0f, homeCard.position.y + 42.0f, 13.5f, TextureStyleSpec::UI_MAHOGANY);
         DrawHearthProgress(target, assets,
                            {{homeCard.position.x + 114.0f, homeCard.position.y + 70.0f}, {bodyW - 134.0f, 16.0f}},
@@ -432,7 +433,7 @@ void RenderChapterRoadmapModal(sf::RenderTarget& target, GameContext& ctx, const
         if (ctx.economy.homeUpgradeTier < 4) {
             const auto& nxt = GetHomeTierSpec(ctx.economy.homeUpgradeTier + 1);
             const bool canBuy = (ctx.economy.personalMoney + 0.001 >= nxt.costPers);
-            DrawUiText(target, assets, fmt::format("Next Tier: {} - {}", nxt.name, nxt.perkSummary),
+            DrawUiText(target, assets, fmt::format("Next Tier: {} - {}", FormatSpouseText(ctx.profile, nxt.name), FormatSpouseText(ctx.profile, nxt.perkSummary)),
                        homeCard.position.x + 18.0f, homeCard.position.y + 124.0f, 13.0f, TextureStyleSpec::UI_INK);
             if (DrawHearthButton(target, ctx, assets,
                                  {{homeCard.position.x + homeCard.size.x - 278.0f, homeCard.position.y + 112.0f}, {260.0f, 44.0f}},
@@ -508,12 +509,15 @@ void RenderChapterRoadmapModal(sf::RenderTarget& target, GameContext& ctx, const
             const sf::FloatRect av{{row.position.x + 12.0f, row.position.y + 11.0f}, {66.0f, 66.0f}};
             if (def.portraitId >= 0) {
                 DrawPortraitBust(target, assets, def.portraitId, ctx.profile.characterId,
-                                 st.heartLevel >= 3 ? 1 : 0, av, true);
+                                 st.heartLevel >= 3 ? 1 : 0, av, true, ctx.profile.spouseId);
             } else {
                 DrawCatAvatar(target, assets, av);
             }
 
-            DrawUiText(target, assets, fmt::format("{}  ({})", def.name, def.role),
+            const bool isSpouseRow = (i == static_cast<int>(NpcBondId::MAYA));
+            const std::string bondName = isSpouseRow ? GetSpouseDisplayName(ctx.profile) : std::string(def.name);
+            const std::string bondRole = isSpouseRow ? std::string(GetSpouseArchetype(ctx.profile.spouseId).title) : std::string(def.role);
+            DrawUiText(target, assets, fmt::format("{}  ({})", bondName, bondRole),
                        row.position.x + 92.0f, row.position.y + 10.0f, 15.5f, kCardTitle);
             DrawHeartRow(target, assets, row.position.x + row.size.x - 128.0f, row.position.y + 10.0f, st.heartLevel, 5, 19.0f);
 
@@ -524,10 +528,10 @@ void RenderChapterRoadmapModal(sf::RenderTarget& target, GameContext& ctx, const
             DrawUiText(target, assets, (st.heartLevel >= 5) ? "MAX HEART BOND!" : fmt::format("{} / {} XP", st.xp, nextXp),
                        row.position.x + 322.0f, row.position.y + 33.0f, 12.0f, kCardDesc);
 
-            const std::string perkStr = (st.heartLevel < 5)
+            const std::string rawPerk = (st.heartLevel < 5)
                 ? fmt::format("Next -> {}", def.perkLines[static_cast<size_t>(st.heartLevel - 1)])
                 : fmt::format("Active Max -> {}", def.perkLines[3]);
-            DrawUiText(target, assets, perkStr, row.position.x + 92.0f, row.position.y + 56.0f, 13.0f, kCardGain);
+            DrawUiText(target, assets, FormatSpouseText(ctx.profile, rawPerk), row.position.x + 92.0f, row.position.y + 56.0f, 13.0f, kCardGain);
             y += 95.0f;
         }
     }
@@ -622,7 +626,7 @@ void RenderDilemmaModal(sf::RenderTarget& target, GameContext& ctx, const AssetP
 
     const sf::FloatRect av{{storyBox.position.x + 18.0f, storyBox.position.y + 24.0f}, {94.0f, 94.0f}};
     if (d.portraitId >= 0) {
-        DrawPortraitBust(target, assets, d.portraitId, ctx.profile.characterId, d.portraitExpr, av, true);
+        DrawPortraitBust(target, assets, d.portraitId, ctx.profile.characterId, d.portraitExpr, av, true, ctx.profile.spouseId);
     } else {
         DrawCatAvatar(target, assets, av);
     }
@@ -689,7 +693,7 @@ void RenderChapterFinaleModal(sf::RenderTarget& target, GameContext& ctx, const 
     const sf::FloatRect qBox{{box.position.x + 26.0f, box.position.y + 122.0f}, {pw - 52.0f, 124.0f}};
     DrawNineSlice(target, assets.uiDialogue, qBox, 12.0f, 12.0f, 12.0f, 12.0f);
     DrawPortraitBust(target, assets, cs.quotePortraitId, ctx.profile.characterId, cs.quotePortraitExpr,
-                     {{qBox.position.x + 16.0f, qBox.position.y + 18.0f}, {88.0f, 88.0f}}, true);
+                     {{qBox.position.x + 16.0f, qBox.position.y + 18.0f}, {88.0f, 88.0f}}, true, ctx.profile.spouseId);
     DrawUiText(target, assets, cs.quoteSpeaker, qBox.position.x + 120.0f, qBox.position.y + 14.0f,
                15.5f, TextureStyleSpec::UI_MAHOGANY);
     DrawWrappedLines(target, assets, fmt::format("\"{}\"", cs.quoteText),
@@ -704,14 +708,15 @@ void RenderChapterFinaleModal(sf::RenderTarget& target, GameContext& ctx, const 
         const bool helpedClinic = (ctx.campaign.epilogueFlagsMask & (1u << 1)) != 0u;
         const bool refusedBribe = (ctx.campaign.epilogueFlagsMask & (1u << 2)) != 0u;
 
+        const std::string spName = GetSpouseDisplayName(ctx.profile);
         struct EpCard { const char* title; std::string body; sf::Color accent; };
         const std::array<EpCard, 4> cards = {{
             {"HOME & FAMILY",
              ctx.campaign.mortgagePaidOff
                  ? (wentShowcase
-                    ? "Mortgage-free dream home! Maya's gallery art hangs proudly above the hearth."
-                    : "Mortgage paid in full - you and Maya celebrate a debt-free future together.")
-                 : fmt::format("Maya Heart Lv{} - thriving together as you save for the final mortgage milestone.", mayaLv),
+                    ? fmt::format("Mortgage-free dream home! {}'s keepsakes hang proudly above the hearth.", spName)
+                    : fmt::format("Mortgage paid in full - you and {} celebrate a debt-free future together.", spName))
+                 : fmt::format("{} Heart Lv{} - thriving together as you save for the final mortgage milestone.", spName, mayaLv),
              {255, 138, 178, 255}},
             {"AI DATACENTER LEGACY",
              fmt::format("{} reached {:.0f} TOK/s peak across {} Gold SLA contracts!",
