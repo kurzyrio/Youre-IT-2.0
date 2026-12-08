@@ -2,6 +2,7 @@
 
 #include "game_types.hpp"
 #include <SFML/Graphics/Font.hpp>
+#include <SFML/Graphics/Image.hpp>
 #include <SFML/Graphics/Shader.hpp>
 #include <SFML/Graphics/Texture.hpp>
 #include <SFML/Window/Cursor.hpp>
@@ -133,6 +134,7 @@ struct AssetPack {
     sf::Font pixelFont;
     bool fontLoaded = false;
     std::optional<sf::Cursor> hardwareCursor;
+    sf::Image appIcon;
 
     bool loaded = false;
     std::vector<std::string> auditErrors;

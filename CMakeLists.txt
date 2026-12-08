@@ -114,6 +114,31 @@ set(YOURE_IT_SOURCES
     "src/ui/server_schematic_ui.cpp"
 )
 
+# Embed multi-resolution Windows executable icon & version metadata (MSVC and MinGW safe)
+if(WIN32)
+    if(MINGW)
+        set(YOURE_IT_ICON_OBJ "${CMAKE_CURRENT_BINARY_DIR}/app_icon.res.o")
+        add_custom_command(
+            OUTPUT "${YOURE_IT_ICON_OBJ}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/resources/app_icon.rc"
+                "${CMAKE_CURRENT_BINARY_DIR}/app_icon.rc"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/resources/app_icon.ico"
+                "${CMAKE_CURRENT_BINARY_DIR}/app_icon.ico"
+            COMMAND "${CMAKE_RC_COMPILER}" -O coff -i app_icon.rc -o app_icon.res.o
+            WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+            DEPENDS
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/resources/app_icon.rc"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/resources/app_icon.ico"
+            COMMENT "Compiling Windows executable icon resource (app_icon.rc)..."
+        )
+        list(APPEND YOURE_IT_SOURCES "${YOURE_IT_ICON_OBJ}")
+    else()
+        list(APPEND YOURE_IT_SOURCES "src/resources/app_icon.rc")
+    endif()
+endif()
+
 add_executable(youre_it_2 ${YOURE_IT_SOURCES})
 
 target_include_directories(youre_it_2 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")

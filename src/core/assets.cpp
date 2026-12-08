@@ -209,6 +209,17 @@ bool AssetPack::LoadAll(const std::string& assetRoot) {
         }
     }
 
+    const std::string appIconPath = base + "/textures/ui/app_icon.png";
+    if (fs::exists(appIconPath)) {
+        if (!appIcon.loadFromFile(appIconPath)) {
+            auditErrors.push_back("Failed to load window icon: " + appIconPath);
+            ok = false;
+        }
+    } else {
+        auditErrors.push_back("Missing window icon: " + appIconPath);
+        ok = false;
+    }
+
     const std::string fontPath = base + "/fonts/Mallowbun.ttf";
     if (fs::exists(fontPath)) {
         if (pixelFont.openFromFile(fontPath)) {
@@ -341,6 +352,7 @@ void AssetPack::UnloadAll() {
     pixelFont = sf::Font{};
     fontLoaded = false;
     hardwareCursor.reset();
+    appIcon = sf::Image{};
     loaded = false;
 }
 

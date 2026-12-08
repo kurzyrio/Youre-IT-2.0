@@ -68,6 +68,9 @@ void InitDisplayAndCamera(GameContext& ctx, sf::RenderWindow& window, bool hidde
 
 void ApplyWindowCursor(sf::RenderWindow& window, const AssetPack& assets) {
     if (!window.isOpen()) return;
+    if (assets.appIcon.getSize().x > 0u && assets.appIcon.getSize().y > 0u) {
+        window.setIcon(assets.appIcon.getSize(), assets.appIcon.getPixelsPtr());
+    }
     if (assets.hardwareCursor.has_value()) {
         window.setMouseCursor(*assets.hardwareCursor);
     }
