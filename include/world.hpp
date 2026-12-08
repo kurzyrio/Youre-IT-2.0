@@ -41,6 +41,7 @@ struct InteractionCandidate {
 InteractionCandidate FindNearestInteraction(const GameContext& ctx, float maxDistPx = 46.0f);
 void TriggerInteraction(GameContext& ctx, const AudioBank& audio);
 bool TriggerQuickBoltInstall(GameContext& ctx, const AudioBank& audio);
+bool DropCarriedHardwareCrate(GameContext& ctx, const AudioBank& audio);
 bool TriggerInteractionAtPoint(GameContext& ctx, sf::Vector2f worldPt, const AudioBank& audio, float maxReachPx = 68.0f);
 
 } // namespace yit

@@ -101,6 +101,7 @@ void TriggerTrafficSurge(GameContext& ctx, bool isChapterClimax, const AudioBank
 void UpdateTrafficSurge(GameContext& ctx, const AudioBank& audio, float dt);
 
 void TriggerDilemma(GameContext& ctx, int forceIdx, const AudioBank& audio);
+bool CanAffordDilemmaChoice(const GameContext& ctx, int dilemmaId, bool choseA, std::string* outReason = nullptr);
 void ResolveDilemmaChoice(GameContext& ctx, bool choseA, const AudioBank& audio);
 
 // Core lifecycle & per-tick update

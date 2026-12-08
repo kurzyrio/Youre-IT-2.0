@@ -51,42 +51,71 @@ void HandleHotkeys(yit::GameContext& ctx, sf::RenderWindow& window,
 
     if (ctx.input.IsKeyPressed(sf::Keyboard::Key::F11)) {
         yit::ToggleFullscreenMode(ctx, window, assets);
+        yit::SaveSettingsToDisk(ctx.settings, ctx.borderlessFullscreen);
         audio.PlayClick();
     }
 
-    if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Escape)) {
-        if (ctx.ui.activeModal == yit::ActiveModal::MINIGAME) {
-            yit::CancelActiveMinigame(ctx);
-            audio.PlayClick();
+    // 1. Story Chat Overlay Priority (prevents Esc from opening Pause Menu underneath,
+    //    and blocks world/hotbar/modal leaks while a paused Story Card is open!)
+    const bool storyVisibleOverPlay = (ctx.appScreen == yit::AppScreen::PLAYING &&
+                                       ctx.progression.chatActive &&
+                                       ctx.ui.activeModal != yit::ActiveModal::MINIGAME &&
+                                       !yit::IsMandatoryModal(ctx.ui.activeModal));
+    if (storyVisibleOverPlay) {
+        const bool wantAdvance = (ctx.progression.storyOpenGraceTimer <= 0.0f) &&
+                                 (ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) || ctx.input.enterPressed);
+        const bool wantEsc = ctx.input.IsKeyPressed(sf::Keyboard::Key::Escape);
+        if (wantAdvance || wantEsc) {
+            ctx.input.ConsumeConfirmKeys();
+            ctx.input.ConsumeKey(sf::Keyboard::Key::Escape);
+            const float fullLen = static_cast<float>(ctx.progression.activeChat.text.size());
+            if (ctx.progression.storyTypewriterChars + 0.5f < fullLen) {
+                ctx.progression.storyTypewriterChars = fullLen;
+                audio.PlayClick();
+            } else {
+                yit::DismissActiveStoryChat(ctx.progression);
+                audio.PlayClick();
+            }
             return;
-        } else if (ctx.ui.activeModal == yit::ActiveModal::DAY_SUMMARY ||
-                   ctx.ui.activeModal == yit::ActiveModal::MOD_DRAFT ||
-                   ctx.ui.activeModal == yit::ActiveModal::DILEMMA ||
-                   ctx.ui.activeModal == yit::ActiveModal::CHAPTER_FINALE) {
+        }
+        // When Story Card is actively pausing the world, block all world/hotkey inputs cleanly
+        if (yit::IsStoryReadingBlocking(ctx)) {
+            return;
+        }
+    }
+
+    // 2. Universal Escape: Cancel Minigame -> Close Dismissible Modal -> Cancel Task -> Pause
+    if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Escape)) {
+        if (ctx.appScreen == yit::AppScreen::CHAR_SELECT || ctx.appScreen == yit::AppScreen::INTRO_STORY) {
+            // Let CHAR_SELECT (blur text field / back) and INTRO_STORY (skip) handle Escape cleanly
+        } else if (ctx.ui.activeModal == yit::ActiveModal::MINIGAME) {
+            yit::CloseActiveModal(ctx, audio);
+            return;
+        } else if (yit::IsMandatoryModal(ctx.ui.activeModal)) {
             // Protect mandatory narrative/choice modals from accidental Escape dismissal
+            ctx.input.ConsumeKey(sf::Keyboard::Key::Escape);
             return;
         } else if (ctx.ui.activeModal != yit::ActiveModal::NONE) {
-            if (ctx.ui.activeModal == yit::ActiveModal::VENDING_MACHINE) {
-                yit::FlushStuckVendingItemSafe(ctx, audio);
-            }
-            ctx.ui.activeModal = yit::ActiveModal::NONE;
-            audio.PlayModalWhoosh(false);
+            yit::CloseActiveModal(ctx, audio);
+            return;
         } else if (ctx.tech.isPerformingTask) {
             ctx.tech.isPerformingTask = false;
             ctx.tech.taskProgress = 0.0f;
             ctx.tech.activeTaskAction = yit::InteractAction::NONE;
+            ctx.input.ConsumeKey(sf::Keyboard::Key::Escape);
+            return;
         } else if (ctx.appScreen == yit::AppScreen::PLAYING) {
-            ctx.ui.activeModal = yit::ActiveModal::PAUSE_MENU;
-            audio.PlayModalWhoosh(true);
+            yit::SwitchActiveModal(ctx, yit::ActiveModal::PAUSE_MENU, audio, false);
+            ctx.input.ConsumeKey(sf::Keyboard::Key::Escape);
+            return;
         }
     }
 
     if (ctx.appScreen != yit::AppScreen::PLAYING ||
         ctx.ui.activeModal == yit::ActiveModal::MINIGAME ||
-        ctx.ui.activeModal == yit::ActiveModal::DAY_SUMMARY ||
-        ctx.ui.activeModal == yit::ActiveModal::MOD_DRAFT ||
-        ctx.ui.activeModal == yit::ActiveModal::DILEMMA ||
-        ctx.ui.activeModal == yit::ActiveModal::CHAPTER_FINALE) {
+        ctx.ui.activeModal == yit::ActiveModal::PAUSE_MENU ||
+        ctx.ui.activeModal == yit::ActiveModal::SETTINGS_MENU ||
+        yit::IsMandatoryModal(ctx.ui.activeModal)) {
         return;
     }
 
@@ -94,44 +123,36 @@ void HandleHotkeys(yit::GameContext& ctx, sf::RenderWindow& window,
         return;
     }
 
-    auto toggleModal = [&](yit::ActiveModal m) {
-        const bool opening = (ctx.ui.activeModal != m);
-        ctx.ui.activeModal = opening ? m : yit::ActiveModal::NONE;
-        audio.PlayModalWhoosh(opening);
-    };
-
-    if (ctx.input.IsKeyPressed(sf::Keyboard::Key::J)) {
-        toggleModal(yit::ActiveModal::CHAPTER_ROADMAP);
-    } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::M)) {
-        toggleModal(yit::ActiveModal::FAMILY_PHONE);
-        ctx.economy.unreadPhoneAlert = false;
-    } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::T)) {
-        toggleModal(yit::ActiveModal::ACHIEVEMENTS);
-    } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::G)) {
-        toggleModal(yit::ActiveModal::GEAR_INVENTORY);
-    } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::H) || ctx.input.IsKeyPressed(sf::Keyboard::Key::F1)) {
-        toggleModal(yit::ActiveModal::HELP_CONTROLS);
-    } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Tab) && ctx.ui.activeModal == yit::ActiveModal::NONE) {
-        ctx.ui.missionTrackerExpanded = !ctx.ui.missionTrackerExpanded;
-        audio.PlayClick();
-    }
-
-    if (ctx.progression.chatActive &&
-        ctx.progression.storyOpenGraceTimer <= 0.0f &&
-        (ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) || ctx.input.enterPressed)) {
-        const float fullLen = static_cast<float>(ctx.progression.activeChat.text.size());
-        if (ctx.progression.storyTypewriterChars + 0.5f < fullLen) {
-            ctx.progression.storyTypewriterChars = fullLen;
-            audio.PlayClick();
-        } else {
-            yit::DismissActiveStoryChat(ctx.progression);
-            audio.PlayClick();
-        }
+    // 3. [E] Toggle-Close for all World-Station Modals opened via [E]
+    if (yit::IsWorldStationModal(ctx.ui.activeModal) && ctx.input.IsKeyPressed(sf::Keyboard::Key::E)) {
+        yit::CloseActiveModal(ctx, audio);
         return;
     }
 
+    // 4. HUD Panel Toggle Hotkeys (blocked during Pause/Settings/Minigame/Mandatory above)
+    if (ctx.input.IsKeyPressed(sf::Keyboard::Key::J)) {
+        yit::SwitchActiveModal(ctx, yit::ActiveModal::CHAPTER_ROADMAP, audio, false);
+        return;
+    } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::M)) {
+        yit::SwitchActiveModal(ctx, yit::ActiveModal::FAMILY_PHONE, audio, false);
+        return;
+    } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::T)) {
+        yit::SwitchActiveModal(ctx, yit::ActiveModal::ACHIEVEMENTS, audio, false);
+        return;
+    } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::G)) {
+        yit::SwitchActiveModal(ctx, yit::ActiveModal::GEAR_INVENTORY, audio, false);
+        return;
+    } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::H) || ctx.input.IsKeyPressed(sf::Keyboard::Key::F1)) {
+        yit::SwitchActiveModal(ctx, yit::ActiveModal::HELP_CONTROLS, audio, false);
+        return;
+    } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Tab) && ctx.ui.activeModal == yit::ActiveModal::NONE) {
+        ctx.ui.missionTrackerExpanded = !ctx.ui.missionTrackerExpanded;
+        audio.PlayClick();
+        return;
+    }
+
+    // 5. Free-Roam World & Backpack Hotkeys
     if (ctx.ui.activeModal == yit::ActiveModal::NONE) {
-        // 5-Slot Player Inventory Hotkeys [1]..[5]
         static constexpr sf::Keyboard::Key kInvKeys[5] = {
             sf::Keyboard::Key::Num1, sf::Keyboard::Key::Num2, sf::Keyboard::Key::Num3,
             sf::Keyboard::Key::Num4, sf::Keyboard::Key::Num5
@@ -147,6 +168,8 @@ void HandleHotkeys(yit::GameContext& ctx, sf::RenderWindow& window,
             yit::TriggerInteraction(ctx, audio);
         } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Q)) {
             yit::TriggerQuickBoltInstall(ctx, audio);
+        } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::X)) {
+            yit::DropCarriedHardwareCrate(ctx, audio);
         }
     }
 }
@@ -155,19 +178,17 @@ void HandleWorldClicks(yit::GameContext& ctx, const yit::AudioBank& audio) {
     if (!ctx.input.windowFocused || ctx.input.uiConsumedClick) return;
     if (ctx.transition.inputLocked || ctx.transition.phase != yit::TransitionPhase::NONE) return;
     if (ctx.ui.activeModal != yit::ActiveModal::NONE) return;
-    if (ctx.progression.chatActive && ctx.settings.storyWaitForConfirm) return;
+    if (yit::IsStoryReadingBlocking(ctx)) return;
     if (!ctx.input.mouseLeftReleased) return;
 
     const sf::Vector2f mScreen = ctx.input.mouseScreenPos;
-    const bool inTopBar = (mScreen.y < 108.0f);
-    const bool inSideMission = (mScreen.x < 340.0f && mScreen.y >= 84.0f && mScreen.y < 130.0f);
-    const bool inBottomBag = (mScreen.x < 448.0f && mScreen.y > static_cast<float>(ctx.screenHeight) - 126.0f);
-    const bool inBottomDock = (mScreen.y > static_cast<float>(ctx.screenHeight) - 64.0f &&
-                               mScreen.x > static_cast<float>(ctx.screenWidth) - 670.0f);
-    if (!inTopBar && !inSideMission && !inBottomBag && !inBottomDock) {
-        const sf::Vector2f mWorld = yit::ScreenToWorldExact(ctx, mScreen);
-        yit::TriggerInteractionAtPoint(ctx, mWorld, audio, 72.0f);
+    for (const auto& r : ctx.ui.hudExclusionRects) {
+        if (yit::math::RectContains(r, mScreen)) {
+            return;
+        }
     }
+    const sf::Vector2f mWorld = yit::ScreenToWorldExact(ctx, mScreen);
+    yit::TriggerInteractionAtPoint(ctx, mWorld, audio, 72.0f);
 }
 
 } // namespace
@@ -1976,6 +1997,83 @@ int main(int argc, char** argv) {
             ctx.minigame.cyberGrid[6] = {5, 2, 3.1f, 3.6f}; // Armored 2-HP Purple Rootkit
             capture("qa_45_v31_counterhack_emp.png");
             yit::CancelActiveMinigame(ctx);
+
+            // 46. v3.3 Unified Controls & Keybinds Guide (2-column modal)
+            ctx.world.activeScene = yit::SceneId::INTERIOR_DATACENTER;
+            ctx.ui.activeModal = yit::ActiveModal::HELP_CONTROLS;
+            ctx.ui.modalAnimTimer = 1.0f;
+            ctx.ui.returnToPauseMenu = false;
+            capture("qa_46_v33_controls_guide.png");
+
+            // 47. v3.3 Pause Menu (with Controls & Keybinds [H] + Resume [Esc])
+            ctx.ui.activeModal = yit::ActiveModal::PAUSE_MENU;
+            ctx.ui.modalAnimTimer = 1.0f;
+            capture("qa_47_v33_pause_menu.png");
+
+            // 48. v3.3 ByteMart Shop unblocked during active Helpdesk Ticket #2 (with Quick-Fix Banner + [E/Esc])
+            ctx.world.activeScene = yit::SceneId::INTERIOR_RETAIL_DINER;
+            ctx.tech.pos = {4.0f * 32.0f, 6.0f * 32.0f};
+            ctx.smoothCamTarget = {4.0f * 32.0f, 6.0f * 32.0f};
+            yit::TriggerHelpdeskTicket(ctx, 2, audio);
+            yit::DismissActiveStoryChat(ctx.progression);
+            ctx.progression.chatQueue.clear();
+            ctx.ui.marketTab = 0;
+            ctx.ui.activeModal = yit::ActiveModal::RETAIL_DINER_SHOP;
+            ctx.ui.modalAnimTimer = 1.0f;
+            capture("qa_48_v33_bytemart_helpdesk_banner.png");
+
+            // 49. v3.3 Precision Workbench unblocked during active Helpdesk Ticket #3 (with Quick-Fix Banner + [E/Esc])
+            ctx.world.activeScene = yit::SceneId::INTERIOR_DATACENTER;
+            ctx.tech.pos = {16.0f * 32.0f, 11.0f * 32.0f};
+            ctx.smoothCamTarget = {16.0f * 32.0f, 11.0f * 32.0f};
+            yit::TriggerHelpdeskTicket(ctx, 3, audio);
+            yit::DismissActiveStoryChat(ctx.progression);
+            ctx.progression.chatQueue.clear();
+            ctx.server.thermalPasteTubes = 2;
+            ctx.ui.activeModal = yit::ActiveModal::WORKBENCH_HUB;
+            ctx.ui.modalAnimTimer = 1.0f;
+            capture("qa_49_v33_workbench_helpdesk_banner.png");
+            ctx.server.helpdesk.active = false;
+            ctx.ui.activeModal = yit::ActiveModal::NONE;
+            ctx.ui.toastTimer = 0.0f;
+            ctx.ui.toastText.clear();
+
+            // 50-51. v3.3 Compact 960x600 HUD & Responsive Server Schematic Verification
+            {
+                const int savedW = ctx.screenWidth;
+                const int savedH = ctx.screenHeight;
+                const sf::View savedUiView = ctx.uiView;
+                ctx.screenWidth = 960;
+                ctx.screenHeight = 600;
+                ctx.uiView = sf::View(sf::FloatRect({0.0f, 0.0f}, {960.0f, 600.0f}));
+                sf::RenderTexture rt960({960u, 600u});
+                auto capture960 = [&](const char* name) {
+                    yit::UpdateCameraAndViewport(ctx, window, FIXED_DT);
+                    ctx.worldView.setSize({960.0f / ctx.smoothZoom, 600.0f / ctx.smoothZoom});
+                    yit::RenderWorldScene(rt960, ctx, assets);
+                    yit::UpdateAndRenderUI(rt960, window, ctx, assets, audio, FIXED_DT);
+                    rt960.display();
+                    (void)rt960.getTexture().copyToImage().saveToFile(fmt::format("{}/{}", qaDir, name));
+                };
+                ctx.world.activeScene = yit::SceneId::INTERIOR_DATACENTER;
+                ctx.tech.pos = {6.0f * 32.0f, 7.2f * 32.0f};
+                ctx.smoothCamTarget = {6.0f * 32.0f, 7.0f * 32.0f};
+                ctx.tech.heldItem = yit::HeldItemKind::HARDWARE_CRATE;
+                ctx.tech.carriedOrder = {yit::PendingUpgradeKind::CLUSTER_CORE, 0, "C1 Compute Core", 0.0f};
+                ctx.ui.activeModal = yit::ActiveModal::NONE;
+                capture960("qa_50_v33_hud_960x600.png");
+
+                ctx.tech.heldItem = yit::HeldItemKind::NONE;
+                ctx.tech.carriedOrder = yit::HardwareOrder{};
+                ctx.ui.activeModal = yit::ActiveModal::SERVER_SCHEMATIC;
+                ctx.ui.modalAnimTimer = 1.0f;
+                capture960("qa_51_v33_schematic_960x600.png");
+
+                ctx.ui.activeModal = yit::ActiveModal::NONE;
+                ctx.screenWidth = savedW;
+                ctx.screenHeight = savedH;
+                ctx.uiView = savedUiView;
+            }
         }
 
         // Verify v3.1 Comedy, Traffic Stopping, New NPC Sheets, Toy Props & Essential NPC Mechanics
@@ -2136,6 +2234,308 @@ int main(int argc, char** argv) {
                         spouseAssetsOk ? 1 : 0, spTextOk ? 1 : 0, spSaveOk ? 1 : 0, introCamFixed ? 1 : 0);
         }
 
+        // Verify v3.3 Comprehensive Polish across all 5 workstreams
+        bool v33PolishPass = false;
+        {
+            // WS1: Unified Modal Lifecycle, Pause Classification & Focus-Gated Input Hygiene
+            const bool stationModalsOk =
+                yit::IsWorldStationModal(yit::ActiveModal::ADMIN_DESK) &&
+                yit::IsWorldStationModal(yit::ActiveModal::SERVER_SCHEMATIC) &&
+                yit::IsWorldStationModal(yit::ActiveModal::HARDWARE_SHOP) &&
+                yit::IsWorldStationModal(yit::ActiveModal::RETAIL_DINER_SHOP) &&
+                yit::IsWorldStationModal(yit::ActiveModal::DINER_MENU) &&
+                yit::IsWorldStationModal(yit::ActiveModal::ESPRESSO_CAFE) &&
+                yit::IsWorldStationModal(yit::ActiveModal::VENDING_MACHINE) &&
+                yit::IsWorldStationModal(yit::ActiveModal::CLINIC_DIALOG) &&
+                yit::IsWorldStationModal(yit::ActiveModal::CLINIC_KIOSK) &&
+                yit::IsWorldStationModal(yit::ActiveModal::WORKBENCH_HUB) &&
+                yit::IsWorldStationModal(yit::ActiveModal::BOSS_OFFICE) &&
+                yit::IsWorldStationModal(yit::ActiveModal::BUS_TRANSIT) &&
+                yit::IsWorldStationModal(yit::ActiveModal::FAMILY_PHONE) &&
+                !yit::IsWorldStationModal(yit::ActiveModal::PAUSE_MENU) &&
+                !yit::IsWorldStationModal(yit::ActiveModal::SETTINGS_MENU) &&
+                !yit::IsWorldStationModal(yit::ActiveModal::HELP_CONTROLS) &&
+                !yit::IsWorldStationModal(yit::ActiveModal::DAY_SUMMARY) &&
+                !yit::IsWorldStationModal(yit::ActiveModal::NONE);
+
+            const bool pausePolicyOk =
+                !yit::DoesModalPauseSimulation(yit::ActiveModal::NONE) &&
+                !yit::DoesModalPauseSimulation(yit::ActiveModal::ADMIN_DESK) &&
+                !yit::DoesModalPauseSimulation(yit::ActiveModal::SERVER_SCHEMATIC) &&
+                yit::DoesModalPauseSimulation(yit::ActiveModal::RETAIL_DINER_SHOP) &&
+                yit::DoesModalPauseSimulation(yit::ActiveModal::WORKBENCH_HUB) &&
+                yit::DoesModalPauseSimulation(yit::ActiveModal::HELP_CONTROLS) &&
+                yit::DoesModalPauseSimulation(yit::ActiveModal::PAUSE_MENU) &&
+                yit::DoesModalPauseSimulation(yit::ActiveModal::MINIGAME) &&
+                yit::DoesModalPauseSimulation(yit::ActiveModal::DAY_SUMMARY) &&
+                yit::IsMandatoryModal(yit::ActiveModal::DAY_SUMMARY) &&
+                yit::IsMandatoryModal(yit::ActiveModal::MOD_DRAFT) &&
+                yit::IsMandatoryModal(yit::ActiveModal::DILEMMA) &&
+                yit::IsMandatoryModal(yit::ActiveModal::CHAPTER_FINALE) &&
+                !yit::IsMandatoryModal(yit::ActiveModal::ADMIN_DESK);
+
+            yit::GameContext ws1Ctx = ctx;
+            ws1Ctx.ui.activeModal = yit::ActiveModal::RETAIL_DINER_SHOP;
+            ws1Ctx.ui.returnToPauseMenu = false;
+            yit::CloseActiveModal(ws1Ctx, audio);
+            const bool closeStationOk = (ws1Ctx.ui.activeModal == yit::ActiveModal::NONE);
+            yit::SwitchActiveModal(ws1Ctx, yit::ActiveModal::SETTINGS_MENU, audio, true);
+            const bool openedFromPause = (ws1Ctx.ui.activeModal == yit::ActiveModal::SETTINGS_MENU) && ws1Ctx.ui.returnToPauseMenu;
+            yit::CloseActiveModal(ws1Ctx, audio);
+            const bool returnToPauseOk = openedFromPause && (ws1Ctx.ui.activeModal == yit::ActiveModal::PAUSE_MENU);
+
+            yit::InputState inTest{};
+            inTest.keysPressed[static_cast<size_t>(sf::Keyboard::Key::E)] = true;
+            inTest.windowFocused = false;
+            const bool unfocusedGateOk = !inTest.IsKeyPressed(sf::Keyboard::Key::E);
+            inTest.windowFocused = true;
+            const bool focusedReadOk = inTest.IsKeyPressed(sf::Keyboard::Key::E);
+            inTest.ConsumeKey(sf::Keyboard::Key::E);
+            const bool consumeKeyOk = !inTest.IsKeyPressed(sf::Keyboard::Key::E);
+            const bool ws1Ok = stationModalsOk && pausePolicyOk && closeStationOk && returnToPauseOk &&
+                               unfocusedGateOk && focusedReadOk && consumeKeyOk;
+
+            // WS2: Minigame Espresso Refund & Thermal Paste Tube Gate
+            yit::GameContext ws2Ctx = ctx;
+            ws2Ctx.ui.activeModal = yit::ActiveModal::NONE;
+            ws2Ctx.economy.personalMoney = 20.0;
+            yit::StartCookBrewMinigame(ws2Ctx, true, audio);
+            const bool espCharged = (std::abs(ws2Ctx.economy.personalMoney - 15.0) < 0.01);
+            yit::CancelActiveMinigame(ws2Ctx);
+            const bool espRefunded = espCharged && (std::abs(ws2Ctx.economy.personalMoney - 20.0) < 0.01);
+
+            ws2Ctx.server.helpdesk.active = false;
+            ws2Ctx.server.clusters[0].unlocked = true;
+            ws2Ctx.server.thermalPasteTubes = 0;
+            ws2Ctx.ui.activeModal = yit::ActiveModal::NONE;
+            yit::StartThermalPasteMinigame(ws2Ctx, 0, audio);
+            const bool pasteRejectZero = (ws2Ctx.ui.activeModal == yit::ActiveModal::NONE);
+            ws2Ctx.server.thermalPasteTubes = 1;
+            yit::StartThermalPasteMinigame(ws2Ctx, 0, audio);
+            const bool pasteOpened = (ws2Ctx.ui.activeModal == yit::ActiveModal::MINIGAME) &&
+                                     (ws2Ctx.server.thermalPasteTubes == 1);
+            const bool pasteCompleted = pasteOpened && yit::ForceCompleteMinigameForTest(ws2Ctx, 3, audio);
+            const bool pasteAcceptOne = pasteCompleted && (ws2Ctx.server.thermalPasteTubes == 0);
+            const bool ws2Ok = espRefunded && pasteRejectZero && pasteAcceptOne;
+
+            // WS3: Save/Load v6 Complete State Preservation, Sanitization & Display Settings Round-Trip
+            yit::GameContext ws3Ctx = ctx;
+            ws3Ctx.economy.dayNumber = 5;
+            ws3Ctx.economy.bossRushBillingTimer = 27.0f;
+            ws3Ctx.campaign.today.tokensProcessed = 7777.0;
+            ws3Ctx.campaign.today.sRanksEarned = 4;
+            ws3Ctx.campaign.pendingDilemmaDelaySec = 12.5f;
+            ws3Ctx.campaign.overdriveTimer = 18.0f;
+            ws3Ctx.campaign.bonds[static_cast<size_t>(yit::NpcBondId::DR_VANCE)].xp = 300; // Lv4 -> 120 maxStamina
+            ws3Ctx.tech.chronicStrain = 0.0f;
+            ws3Ctx.tech.maxStamina = 120.0f;
+            ws3Ctx.tech.stamina = 115.0f;
+            ws3Ctx.tech.caffeineStacks = 2;
+            ws3Ctx.server.shiftPowerKWhAccum = 4.25f;
+            ws3Ctx.server.helpdesk.active = true;
+            ws3Ctx.server.helpdesk.kind = 2;
+            ws3Ctx.server.helpdesk.timeLeft = 41.0f;
+            ws3Ctx.server.deliveredCrates.clear();
+            ws3Ctx.server.deliveredCrates.push_back({yit::PendingUpgradeKind::NONE, 0, "Corrupt", 0.0f});
+            ws3Ctx.server.deliveredCrates.push_back({yit::PendingUpgradeKind::PSU, 0, "PSU Rail", 0.0f});
+            ws3Ctx.world.bitMode = yit::WorldState::BitMischiefMode::LOAFING_ON_RACK;
+            ws3Ctx.world.printerJammed = true;
+
+            const std::string tmpV33 = qaDir.empty() ? "smoke_v33_tmp.json" : (qaDir + "/smoke_v33_tmp.json");
+            const std::string tmpSet = qaDir.empty() ? "smoke_v33_set.json" : (qaDir + "/smoke_v33_set.json");
+            yit::GameContext ws3Loaded{};
+            yit::InitWorld(ws3Loaded.world, ws3Loaded.tech);
+            const bool v6Saved = yit::SaveGameToDisk(ws3Ctx, tmpV33) && yit::LoadGameFromDisk(ws3Loaded, tmpV33);
+            const bool v6FieldsOk = v6Saved &&
+                                    (std::abs(ws3Loaded.campaign.today.tokensProcessed - 7777.0) < 0.1) &&
+                                    (ws3Loaded.campaign.today.sRanksEarned == 4) &&
+                                    (std::abs(ws3Loaded.campaign.pendingDilemmaDelaySec - 12.5f) < 0.1f) &&
+                                    (std::abs(ws3Loaded.campaign.overdriveTimer - 18.0f) < 0.1f) &&
+                                    (std::abs(ws3Loaded.server.shiftPowerKWhAccum - 4.25f) < 0.05f) &&
+                                    ws3Loaded.server.helpdesk.active &&
+                                    (ws3Loaded.server.helpdesk.kind == 2) &&
+                                    (ws3Loaded.world.bitMode == yit::WorldState::BitMischiefMode::LOAFING_ON_RACK) &&
+                                    ws3Loaded.world.printerJammed &&
+                                    (ws3Loaded.tech.caffeineStacks == 2) &&
+                                    (std::abs(ws3Loaded.economy.bossRushBillingTimer - 27.0f) < 0.1f) &&
+                                    (ws3Loaded.tech.maxStamina >= 119.5f) &&
+                                    (ws3Loaded.tech.stamina >= 114.5f) &&
+                                    (ws3Loaded.server.deliveredCrates.size() == 1) &&
+                                    (ws3Loaded.lastAutosaveDay == 5);
+            yit::SettingsState setOut{};
+            bool fsOut = true;
+            const bool setRoundTripOk = yit::SaveSettingsToDisk(ws3Ctx.settings, false, tmpSet) &&
+                                        yit::LoadSettingsFromDisk(setOut, fsOut, tmpSet) &&
+                                        (!fsOut);
+            std::error_code ec33;
+            std::filesystem::remove(tmpV33, ec33);
+            std::filesystem::remove(tmpSet, ec33);
+            const bool ws3Ok = v6FieldsOk && setRoundTripOk;
+
+            // WS4: Economy Anti-Soft-Lock, Bed Exploit Guard, Free Perks, Home Tier 4 & Grade Cap
+            yit::GameContext ws4Ctx = ctx;
+            ws4Ctx.economy.companyDebt = 600.0;
+            ws4Ctx.economy.companyMoney = 0.0;
+            ws4Ctx.server.breakerTripped = true;
+            ws4Ctx.server.spareFuses = 0;
+            const bool bailoutFuseOk = yit::BuySparePartPack(ws4Ctx, 0, audio) && (ws4Ctx.server.spareFuses == 1);
+
+            ws4Ctx.economy.companyDebt = 350.0;
+            ws4Ctx.economy.companyMoney = 400.0;
+            ws4Ctx.economy.dayNumber = 3;
+            ws4Ctx.server.totalRequestsIn = 600.0f;
+            ws4Ctx.server.psuLevel = 1;
+            ws4Ctx.server.uplinkLevel = 1;
+            ws4Ctx.server.inTransitOrders.clear();
+            ws4Ctx.server.deliveredCrates.clear();
+            const bool debtExemptOk = yit::CanOrderHardwareUpgrade(ws4Ctx, yit::PendingUpgradeKind::PSU, 0) &&
+                                      !yit::CanOrderHardwareUpgrade(ws4Ctx, yit::PendingUpgradeKind::UPLINK, 0);
+
+            ws4Ctx.economy.companyDebt = 0.0;
+            ws4Ctx.economy.companyMoney = 1500.0;
+            ws4Ctx.world.datacenterRoomTier = 1;
+            ws4Ctx.server.deliveredCrates.clear();
+            const bool tierCrateOk = yit::BuyRoomTierUpgrade(ws4Ctx, audio) &&
+                                     (ws4Ctx.server.deliveredCrates.size() == 1) &&
+                                     (ws4Ctx.server.deliveredCrates[0].kind == yit::PendingUpgradeKind::INSTALL_CRATE);
+
+            ws4Ctx.world.timeOfDay01 = 0.35f;
+            ws4Ctx.tech.energy = 90.0f;
+            ws4Ctx.economy.shiftTimer = 5.0f;
+            ws4Ctx.economy.shiftActionCount = 0;
+            ws4Ctx.ui.activeModal = yit::ActiveModal::NONE;
+            yit::RestInHomeBed(ws4Ctx, audio);
+            const bool bedNapOk = (ws4Ctx.ui.activeModal == yit::ActiveModal::NONE) && (ws4Ctx.world.timeOfDay01 > 0.40f);
+            ws4Ctx.world.timeOfDay01 = 0.85f;
+            yit::RestInHomeBed(ws4Ctx, audio);
+            const bool bedSleepOk = (ws4Ctx.ui.activeModal == yit::ActiveModal::DAY_SUMMARY);
+            ws4Ctx.ui.activeModal = yit::ActiveModal::NONE;
+
+            ws4Ctx.campaign.bonds[static_cast<size_t>(yit::NpcBondId::DR_VANCE)].xp = 500;
+            ws4Ctx.campaign.bonds[static_cast<size_t>(yit::NpcBondId::DR_VANCE)].heartLevel = 5;
+            ws4Ctx.campaign.freeClinicCooldownDays = 0;
+            ws4Ctx.campaign.bonds[static_cast<size_t>(yit::NpcBondId::MERCHANTS)].xp = 320;
+            ws4Ctx.campaign.bonds[static_cast<size_t>(yit::NpcBondId::MERCHANTS)].heartLevel = 4;
+            ws4Ctx.campaign.freeEspressoUsedToday = false;
+            const bool freePerksOk = (yit::GetEffectiveClinicCost(ws4Ctx, 2) <= 0.001) &&
+                                     (yit::GetEffectiveEspressoCost(ws4Ctx, 0) <= 0.001);
+
+            ws4Ctx.profile.spouseId = 1;
+            ws4Ctx.profile.spouseName = "Jordan";
+            yit::ApplySpouseNamesToWorld(ws4Ctx);
+            ws4Ctx.economy.homeUpgradeTier = 3;
+            ws4Ctx.economy.personalMoney = 5000.0;
+            ws4Ctx.progression.unlockedAchievementsMask = 0u;
+            const bool homeT4Bought = yit::BuyHomeUpgrade(ws4Ctx, audio);
+            bool spouseNamePreserved = false;
+            for (const auto& n : ws4Ctx.world.npcs) {
+                if (n.scene == yit::SceneId::INTERIOR_HOME && n.role == yit::NpcRole::FAMILY_PARTNER) {
+                    spouseNamePreserved = (n.name.find("Jordan") != std::string::npos);
+                }
+            }
+            const bool homeT4Ok = homeT4Bought &&
+                                  yit::IsAchievementUnlocked(ws4Ctx.progression, yit::AchievementId::FAMILY_FIRST) &&
+                                  spouseNamePreserved;
+
+            ws4Ctx.economy.companyMoney = 10.0;
+            const bool dilemmaGateOk = !yit::CanAffordDilemmaChoice(ws4Ctx, 1, true);
+            ws4Ctx.economy.dayNumber = 2;
+            ws4Ctx.economy.bossStandupPending = true;
+            ws4Ctx.economy.shiftActionCount = 8;
+            ws4Ctx.economy.shiftPerformanceScore = 100.0f;
+            const bool liveGradeCapOk = (yit::GetLiveShiftGrade(ws4Ctx) == 'B');
+            const bool ws4Ok = bailoutFuseOk && debtExemptOk && tierCrateOk && bedNapOk && bedSleepOk &&
+                               freePerksOk && homeT4Ok && dilemmaGateOk && liveGradeCapOk;
+
+            // WS5: Perched Bit Priority, Crate Drop [X], Vehicle Solid Threshold & 0-Collision Pedestrians
+            yit::GameContext ws5Ctx = ctx;
+            ws5Ctx.world.activeScene = yit::SceneId::INTERIOR_DATACENTER;
+            ws5Ctx.tech.heldItem = yit::HeldItemKind::NONE;
+            yit::TriggerBitMischief(ws5Ctx, yit::WorldState::BitMischiefMode::LOAFING_ON_RACK, audio);
+            // Position player directly beside perched Bit & Rack C1
+            for (const auto& n : ws5Ctx.world.npcs) {
+                if (n.scene == yit::SceneId::INTERIOR_DATACENTER && n.role == yit::NpcRole::SERVER_CAT) {
+                    ws5Ctx.tech.pos = {n.pos.x, n.pos.y + 18.0f};
+                    break;
+                }
+            }
+            const auto nearestBit = yit::FindNearestInteraction(ws5Ctx);
+            const bool perchedBitOk = nearestBit.valid && (nearestBit.action == yit::InteractAction::PET_CAT);
+
+            ws5Ctx.tech.heldItem = yit::HeldItemKind::HARDWARE_CRATE;
+            ws5Ctx.tech.carriedOrder = {yit::PendingUpgradeKind::PSU, 0, "PSU Rail", 0.0f};
+            ws5Ctx.server.deliveredCrates.clear();
+            const bool dropCrateOk = yit::DropCarriedHardwareCrate(ws5Ctx, audio) &&
+                                     (ws5Ctx.tech.heldItem == yit::HeldItemKind::NONE) &&
+                                     (ws5Ctx.server.deliveredCrates.size() == 1);
+
+            ws5Ctx.world.activeScene = yit::SceneId::EXTERIOR_CITY;
+            bool vehThreshOk = false;
+            if (!ws5Ctx.world.vehicles.empty()) {
+                auto& v = ws5Ctx.world.vehicles[0];
+                v.pos = {40.0f * 32.0f, 32.5f * 32.0f};
+                v.dir = yit::FacingDir::EAST;
+                const sf::FloatRect probeBox({v.pos.x - 4.0f, v.pos.y - 4.0f}, {8.0f, 8.0f});
+                v.currentSpeed = 10.0f;
+                const bool solidWhenSlow = yit::CheckSolidCollision(ws5Ctx.world, yit::SceneId::EXTERIOR_CITY, probeBox);
+                v.currentSpeed = 20.0f;
+                const bool passWhenMoving = !yit::CheckSolidCollision(ws5Ctx.world, yit::SceneId::EXTERIOR_CITY, probeBox);
+                vehThreshOk = solidWhenSlow && passWhenMoving;
+            }
+
+            yit::GameContext pedCtx{};
+            yit::InitWorld(pedCtx.world, pedCtx.tech);
+            yit::InitTraffic(pedCtx.world);
+            pedCtx.appScreen = yit::AppScreen::PLAYING;
+            pedCtx.world.activeScene = yit::SceneId::EXTERIOR_CITY;
+            bool pedZeroCol = !pedCtx.world.pedestrians.empty();
+            const auto& extScene = pedCtx.world.scenes[static_cast<size_t>(yit::SceneId::EXTERIOR_CITY)];
+            auto pedHitsStatic = [&](const sf::FloatRect& fb) -> bool {
+                const int minTx = static_cast<int>(std::floor(fb.position.x / 32.0f));
+                const int maxTx = static_cast<int>(std::floor((fb.position.x + fb.size.x - 0.01f) / 32.0f));
+                const int minTy = static_cast<int>(std::floor(fb.position.y / 32.0f));
+                const int maxTy = static_cast<int>(std::floor((fb.position.y + fb.size.y - 0.01f) / 32.0f));
+                for (int ty = minTy; ty <= maxTy; ++ty) {
+                    for (int tx = minTx; tx <= maxTx; ++tx) {
+                        if (extScene.IsSolidTile(tx, ty)) return true;
+                    }
+                }
+                for (const auto& pr : pedCtx.world.props) {
+                    if (pr.scene == yit::SceneId::EXTERIOR_CITY && pr.isSolid &&
+                        fb.findIntersection(pr.footCollider).has_value()) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            for (const auto& p : pedCtx.world.pedestrians) {
+                if (pedHitsStatic(p.GetFootCollider())) pedZeroCol = false;
+            }
+            for (int f = 0; f < 300 && pedZeroCol; ++f) {
+                pedCtx.simTime += static_cast<double>(FIXED_DT);
+                yit::UpdateTraffic(pedCtx, audio, FIXED_DT);
+                for (const auto& p : pedCtx.world.pedestrians) {
+                    if (pedHitsStatic(p.GetFootCollider())) {
+                        pedZeroCol = false;
+                        break;
+                    }
+                }
+            }
+            const bool ws5Ok = perchedBitOk && dropCrateOk && vehThreshOk && pedZeroCol;
+
+            v33PolishPass = ws1Ok && ws2Ok && ws3Ok && ws4Ok && ws5Ok;
+            std::printf("SMOKE_V33_POLISH: %s (ws1=%d ws2=%d ws3=%d/%d ws4=%d[%d%d%d%d%d%d%d%d%d] ws5=%d[%d%d%d%d])\n",
+                        v33PolishPass ? "PASS" : "FAIL",
+                        ws1Ok ? 1 : 0, ws2Ok ? 1 : 0,
+                        v6FieldsOk ? 1 : 0, setRoundTripOk ? 1 : 0,
+                        ws4Ok ? 1 : 0,
+                        bailoutFuseOk ? 1 : 0, debtExemptOk ? 1 : 0, tierCrateOk ? 1 : 0,
+                        bedNapOk ? 1 : 0, bedSleepOk ? 1 : 0, freePerksOk ? 1 : 0,
+                        homeT4Ok ? 1 : 0, dilemmaGateOk ? 1 : 0, liveGradeCapOk ? 1 : 0,
+                        ws5Ok ? 1 : 0,
+                        perchedBitOk ? 1 : 0, dropCrateOk ? 1 : 0, vehThreshOk ? 1 : 0, pedZeroCol ? 1 : 0);
+        }
+
         const bool allPass = assets.loaded && assets.auditErrors.empty() &&
                              blueprintsPass &&
                              facingEastPass && idlePreservePass &&
@@ -2155,9 +2555,11 @@ int main(int argc, char** argv) {
                              v29MissionsInvAudioPass &&
                              v30WorkbenchCameraPass &&
                              v31ComedyWorldToysPass &&
+                             v33PolishPass &&
                              roundTripErr < 0.01f;
         audio.Unload();
         assets.UnloadAll();
+        yit::ResetWorldRenderTarget();
         window.close();
         return allPass ? 0 : 3;
     }
@@ -2169,7 +2571,7 @@ int main(int argc, char** argv) {
 
     constexpr float FIXED_DT = 1.0f / 60.0f;
     float accum = 0.0f;
-    int lastAutosaveDay = ctx.economy.dayNumber;
+    ctx.lastAutosaveDay = ctx.economy.dayNumber;
     sf::Clock frameClock;
 
     while (window.isOpen()) {
@@ -2177,6 +2579,8 @@ int main(int argc, char** argv) {
         accum += frameDt;
 
         ctx.input.PollEvents(window);
+        ctx.input.UpdateTextKeyRepeat(frameDt);
+        yit::SyncWindowSizeIfChanged(ctx, window);
         if (ctx.input.closeRequested || ctx.quitRequested) {
             window.close();
             break;
@@ -2184,14 +2588,18 @@ int main(int argc, char** argv) {
 
         HandleHotkeys(ctx, window, assets, audio);
 
-        // Live music, breach pulse & rain ambiance sync across all AppScreens
+        // Live music, breach pulse & rain ambiance sync across all AppScreens (silences rain on pause & mutes on unfocus)
         const bool isRainingOut = (ctx.world.activeScene == yit::SceneId::EXTERIOR_CITY) &&
                                   (ctx.world.weather == yit::WorldState::WeatherKind::RAIN ||
                                    ctx.world.weather == yit::WorldState::WeatherKind::GRID_STORM);
+        const bool isPlayPaused = (ctx.appScreen == yit::AppScreen::PLAYING) &&
+                                  (yit::IsStoryReadingBlocking(ctx) || yit::DoesModalPauseSimulation(ctx.ui.activeModal));
         audio.UpdateMusic(ctx.appScreen, ctx.settings.bgmVolume, ctx.settings.sfxVolume, frameDt,
                           ctx.server.hackerBreachActive,
                           ctx.world.activeScene == yit::SceneId::INTERIOR_HOME,
-                          isRainingOut);
+                          isRainingOut,
+                          isPlayPaused,
+                          ctx.input.windowFocused);
 
         if (ctx.appScreen == yit::AppScreen::TITLE_MENU) {
             while (accum >= FIXED_DT) {
@@ -2247,26 +2655,23 @@ int main(int argc, char** argv) {
                                       false, 0.45f, frameDt);
             yit::UpdateAndRenderIntroStory(window, ctx, assets, audio, frameDt);
             yit::UpdateAndRenderScreenFade(window, ctx, audio, frameDt);
-            lastAutosaveDay = ctx.economy.dayNumber;
+            ctx.lastAutosaveDay = ctx.economy.dayNumber;
             window.display();
             continue;
         }
 
-        // PLAYING screen (pause simulation cleanly when modals OR manual-advance Story Cards are open!)
-        const bool storyReadingPause = (ctx.progression.chatActive && ctx.settings.storyWaitForConfirm &&
-                                        ctx.ui.activeModal == yit::ActiveModal::NONE);
-        const bool paused = storyReadingPause ||
-                            (ctx.ui.activeModal == yit::ActiveModal::PAUSE_MENU ||
-                             ctx.ui.activeModal == yit::ActiveModal::SETTINGS_MENU ||
-                             ctx.ui.activeModal == yit::ActiveModal::MINIGAME ||
-                             ctx.ui.activeModal == yit::ActiveModal::DAY_SUMMARY ||
-                             ctx.ui.activeModal == yit::ActiveModal::MOD_DRAFT ||
-                             ctx.ui.activeModal == yit::ActiveModal::DILEMMA ||
-                             ctx.ui.activeModal == yit::ActiveModal::CHAPTER_FINALE);
-        const sf::Vector2f moveVec = paused ? sf::Vector2f{0.0f, 0.0f} : CollectMovementVector(ctx);
-        const bool sprintHeld = !paused && ctx.input.windowFocused &&
+        // PLAYING screen (Admin PC & Server Schematic stay live; shops, reading menus & pause modals pause sim!)
+        const bool storyReadingPause = yit::IsStoryReadingBlocking(ctx);
+        const bool paused = storyReadingPause || yit::DoesModalPauseSimulation(ctx.ui.activeModal);
+        const bool canMove = !paused && (ctx.ui.activeModal == yit::ActiveModal::NONE);
+        const sf::Vector2f moveVec = canMove ? CollectMovementVector(ctx) : sf::Vector2f{0.0f, 0.0f};
+        const bool sprintHeld = canMove && ctx.input.windowFocused &&
                                 (ctx.input.IsKeyDown(sf::Keyboard::Key::LShift) ||
                                  ctx.input.IsKeyDown(sf::Keyboard::Key::RShift));
+        const bool tickStoryOverlay = (ctx.ui.activeModal != yit::ActiveModal::PAUSE_MENU &&
+                                       ctx.ui.activeModal != yit::ActiveModal::SETTINGS_MENU &&
+                                       ctx.ui.activeModal != yit::ActiveModal::MINIGAME &&
+                                       !yit::IsMandatoryModal(ctx.ui.activeModal));
 
         while (accum >= FIXED_DT) {
             if (!paused) {
@@ -2279,15 +2684,15 @@ int main(int argc, char** argv) {
                 yit::MoveTechnicianWithSlidingAABB(ctx, moveVec, 145.0f, FIXED_DT, &audio, sprintHeld);
                 yit::UpdateProgression(ctx, audio, FIXED_DT);
                 yit::UpdateCampaign(ctx, audio, FIXED_DT);
-            } else if (storyReadingPause) {
-                // Keep typewriter reveal & speaker voice blips alive while world waits calmly!
+            } else if (tickStoryOverlay) {
+                // Keep tutorial/story typewriter & grace timer alive even over paused shops/menus!
                 yit::UpdateProgression(ctx, audio, FIXED_DT);
             }
             accum -= FIXED_DT;
         }
 
-        if (ctx.economy.dayNumber != lastAutosaveDay) {
-            lastAutosaveDay = ctx.economy.dayNumber;
+        if (ctx.economy.dayNumber != ctx.lastAutosaveDay) {
+            ctx.lastAutosaveDay = ctx.economy.dayNumber;
             yit::SaveGameToDisk(ctx);
             yit::RefreshSaveSummary(ctx.saveSummary);
         }
@@ -2307,5 +2712,6 @@ int main(int argc, char** argv) {
 
     audio.Unload();
     assets.UnloadAll();
+    yit::ResetWorldRenderTarget();
     return 0;
 }

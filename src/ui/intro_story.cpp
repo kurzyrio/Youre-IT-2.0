@@ -301,9 +301,9 @@ void UpdateAndRenderIntroStory(sf::RenderTarget& target, GameContext& ctx,
         const float ease = EaseOutCubic(ctx.intro.curtainOpen01);
         ctx.targetZoom = TextureStyleSpec::DEFAULT_USER_ZOOM;
         ctx.smoothZoom = math::Lerp(2.05f, TextureStyleSpec::DEFAULT_USER_ZOOM, ease);
-        ctx.worldView.setSize({sw / (ctx.baseDisplayScale * ctx.smoothZoom),
-                               sh / (ctx.baseDisplayScale * ctx.smoothZoom)});
-        ctx.worldView.setCenter(ctx.smoothCamTarget);
+        const float zoom4 = std::max(0.5f, ctx.baseDisplayScale * ctx.smoothZoom);
+        ctx.worldView.setSize({sw / zoom4, sh / zoom4});
+        ctx.worldView.setCenter(math::RoundVec(ctx.smoothCamTarget * zoom4) / zoom4);
 
         RenderWorldScene(target, ctx, assets);
         target.setView(ctx.uiView);
@@ -485,9 +485,9 @@ void UpdateAndRenderIntroStory(sf::RenderTarget& target, GameContext& ctx,
         ctx.smoothZoom = math::Lerp(1.94f, 2.10f, pushT);
         ctx.targetZoom = ctx.smoothZoom;
         ctx.smoothCamTarget = {math::Lerp(5.8f, 5.95f, pushT) * 32.0f, 7.25f * 32.0f};
-        ctx.worldView.setSize({sw / (ctx.baseDisplayScale * ctx.smoothZoom),
-                               sh / (ctx.baseDisplayScale * ctx.smoothZoom)});
-        ctx.worldView.setCenter(ctx.smoothCamTarget);
+        const float zoom0 = std::max(0.5f, ctx.baseDisplayScale * ctx.smoothZoom);
+        ctx.worldView.setSize({sw / zoom0, sh / zoom0});
+        ctx.worldView.setCenter(math::RoundVec(ctx.smoothCamTarget * zoom0) / zoom0);
         RenderWorldScene(target, ctx, assets);
 
         target.setView(ctx.uiView);
@@ -561,9 +561,9 @@ void UpdateAndRenderIntroStory(sf::RenderTarget& target, GameContext& ctx,
         ctx.smoothCamTarget = {math::Lerp(17.2f, 19.5f, walkT) * 32.0f, 20.6f * 32.0f};
         ctx.smoothZoom = math::Lerp(1.82f, 1.92f, walkT);
         ctx.targetZoom = ctx.smoothZoom;
-        ctx.worldView.setSize({sw / (ctx.baseDisplayScale * ctx.smoothZoom),
-                               sh / (ctx.baseDisplayScale * ctx.smoothZoom)});
-        ctx.worldView.setCenter(ctx.smoothCamTarget);
+        const float zoom1 = std::max(0.5f, ctx.baseDisplayScale * ctx.smoothZoom);
+        ctx.worldView.setSize({sw / zoom1, sh / zoom1});
+        ctx.worldView.setCenter(math::RoundVec(ctx.smoothCamTarget * zoom1) / zoom1);
         RenderWorldScene(target, ctx, assets);
 
         // Draw Mr. Hale welcoming you cleanly outside the Datacenter front doors (with subtle step-in!)
@@ -592,9 +592,9 @@ void UpdateAndRenderIntroStory(sf::RenderTarget& target, GameContext& ctx,
         ctx.smoothCamTarget = {math::Lerp(8.2f, 9.6f, panT) * 32.0f, 8.1f * 32.0f};
         ctx.smoothZoom = math::Lerp(1.86f, 1.98f, panT);
         ctx.targetZoom = ctx.smoothZoom;
-        ctx.worldView.setSize({sw / (ctx.baseDisplayScale * ctx.smoothZoom),
-                               sh / (ctx.baseDisplayScale * ctx.smoothZoom)});
-        ctx.worldView.setCenter(ctx.smoothCamTarget);
+        const float zoom2 = std::max(0.5f, ctx.baseDisplayScale * ctx.smoothZoom);
+        ctx.worldView.setSize({sw / zoom2, sh / zoom2});
+        ctx.worldView.setCenter(math::RoundVec(ctx.smoothCamTarget * zoom2) / zoom2);
         RenderWorldScene(target, ctx, assets);
 
         target.setView(ctx.uiView);
@@ -663,18 +663,20 @@ void UpdateAndRenderIntroStory(sf::RenderTarget& target, GameContext& ctx,
                    (ctx.intro.beatIdx == 0) ? TextureStyleSpec::UI_INK : TextureStyleSpec::UI_PARCHMENT);
     }
 
-    // Top-Left [AUTO] Toggle + Top-Right [Skip >>] Button
+    // Top-Left [AUTO] Toggle + Top-Right [Skip Esc >>] Button
     const sf::FloatRect autoBtn{{18.0f, 10.0f}, {122.0f, 32.0f}};
     if (DrawHearthButton(target, ctx, assets, autoBtn,
                          ctx.settings.autoAdvanceStory ? "AUTO: ON" : "AUTO: OFF",
                          true, ctx.settings.autoAdvanceStory)) {
         ctx.settings.autoAdvanceStory = !ctx.settings.autoAdvanceStory;
+        SaveSettingsToDisk(ctx.settings, ctx.borderlessFullscreen);
         audio.PlayClick();
     }
 
-    const sf::FloatRect skipBtn{{sw - 122.0f, 10.0f}, {104.0f, 32.0f}};
-    if (DrawHearthButton(target, ctx, assets, skipBtn, "Skip >>", true, false) ||
+    const sf::FloatRect skipBtn{{sw - 146.0f, 10.0f}, {128.0f, 32.0f}};
+    if (DrawHearthButton(target, ctx, assets, skipBtn, "Skip [Esc] >>", true, false) ||
         ctx.input.IsKeyPressed(sf::Keyboard::Key::Escape)) {
+        ctx.input.ConsumeKey(sf::Keyboard::Key::Escape);
         ctx.intro.beatFadeDir = 0;
         ctx.intro.beatFadeAlpha = 0.0f;
         ctx.intro.beatIdx = 4;
@@ -744,7 +746,7 @@ void UpdateAndRenderIntroStory(sf::RenderTarget& target, GameContext& ctx,
         const bool fullyTyped = (curInt >= static_cast<int>(fullLen));
         if (fullyTyped) {
             const float nextFs = tallScreen ? 15.0f : 13.5f;
-            const std::string nextStr = "Next [Space / Click] v";
+            const std::string nextStr = "Next [Space / E / Click] v";
             const float nextW = MeasureUiTextW(assets, nextStr, nextFs);
             const float bounce = std::sin(ctx.ui.uiAnimTime * 5.2f) * 3.0f;
             const float nx = dlgBox.position.x + dlgBox.size.x - nextW - 22.0f;

@@ -1,4 +1,5 @@
 #include "world.hpp"
+#include "campaign.hpp"
 #include "math_utils.hpp"
 #include "sim.hpp"
 #include <fmt/format.h>
@@ -148,22 +149,22 @@ std::string PickContextualPedBanter(const GameContext& ctx, const PedestrianEnti
 }
 
 const std::array<std::array<sf::Vector2f, 4>, 8> kPedLoops = {{
-    // Loop 0: NW Tech & Hardware Campus Perimeter
-    {{ {9.0f, 8.6f}, {42.5f, 8.6f}, {42.5f, 28.5f}, {9.0f, 28.5f} }},
+    // Loop 0: NW Tech & Hardware Campus Perimeter (verified clear of streetlights, benches & hedges)
+    {{ {9.2f, 8.6f}, {43.25f, 8.6f}, {43.25f, 29.45f}, {9.2f, 29.45f} }},
     // Loop 1: NE Maplewood Residential Perimeter
-    {{ {49.0f, 8.6f}, {86.8f, 8.6f}, {86.8f, 28.5f}, {49.0f, 28.5f} }},
+    {{ {48.75f, 8.6f}, {86.8f, 8.6f}, {86.8f, 29.45f}, {48.75f, 29.45f} }},
     // Loop 2: SE Fountain Park & Hospital Perimeter
-    {{ {49.0f, 35.5f}, {86.8f, 35.5f}, {86.8f, 56.5f}, {49.0f, 56.5f} }},
+    {{ {48.75f, 34.7f}, {86.8f, 34.7f}, {86.8f, 56.6f}, {48.75f, 56.6f} }},
     // Loop 3: SW ByteMart, Cafe & Transit Perimeter
-    {{ {9.0f, 35.5f}, {42.5f, 35.5f}, {42.5f, 56.5f}, {9.0f, 56.5f} }},
+    {{ {9.2f, 34.7f}, {43.25f, 34.7f}, {43.25f, 56.6f}, {9.2f, 56.6f} }},
     // Loop 4: Central Avenue Crosswalk Plaza (aligned dead-center across all 4 zebra crosswalks!)
-    {{ {42.8f, 29.4f}, {48.6f, 29.4f}, {48.6f, 34.4f}, {42.8f, 34.4f} }},
-    // Loop 5: SE Grand Fountain & Koi Pond Promenade
-    {{ {50.8f, 45.6f}, {64.2f, 45.6f}, {64.2f, 55.6f}, {50.8f, 55.6f} }},
-    // Loop 6: SW Cafe Patio & Market Stroll
-    {{ {10.5f, 45.4f}, {39.5f, 45.4f}, {39.5f, 46.6f}, {10.5f, 46.6f} }},
-    // Loop 7: NE Maplewood Community Garden Walk
-    {{ {51.0f, 20.6f}, {83.5f, 20.6f}, {83.5f, 27.6f}, {51.0f, 27.6f} }}
+    {{ {43.25f, 29.45f}, {48.75f, 29.45f}, {48.75f, 34.7f}, {43.25f, 34.7f} }},
+    // Loop 5: SE Grand Fountain & Koi Pond Promenade (clear of benches, trees & water)
+    {{ {50.3f, 46.5f}, {65.2f, 46.5f}, {65.2f, 56.5f}, {50.3f, 56.5f} }},
+    // Loop 6: SW Cafe Patio & Market Stroll (clear of planters & umbrella tables)
+    {{ {10.5f, 46.55f}, {39.5f, 46.55f}, {39.5f, 46.85f}, {10.5f, 46.85f} }},
+    // Loop 7: NE Maplewood Community Garden Walk (clear of fences, hedges & trees)
+    {{ {50.25f, 21.85f}, {84.75f, 21.85f}, {84.75f, 26.55f}, {50.25f, 26.55f} }}
 }};
 
 int GetCrosswalkCount(const WorldState& w) {
@@ -666,7 +667,10 @@ void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
             if (playerOutdoors) {
                 const sf::FloatRect pExpanded{{playerFoot.position.x - 6.0f, playerFoot.position.y - 6.0f},
                                               {playerFoot.size.x + 12.0f, playerFoot.size.y + 12.0f}};
-                if (math::RectIntersects(bumperAhead, pExpanded) && !math::RectIntersects(myBox, playerFoot)) {
+                // Keep yielding if already braking/stopped even on a bumper graze (no stop/go flip-flop!),
+                // while still permitting high-speed unbraked collisions when walking directly into fast traffic.
+                if (math::RectIntersects(bumperAhead, pExpanded) &&
+                    (!math::RectIntersects(myBox, playerFoot) || v.braking || v.currentSpeed <= 20.0f)) {
                     mustStop = true;
                     v.yieldingCrosswalk = true;
                     playerBlocking = true;
@@ -762,7 +766,8 @@ void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
                         for (size_t j = 0; j < ctx.world.vehicles.size(); ++j) {
                             if (i == j) continue;
                             const VehicleEntity& other = ctx.world.vehicles[j];
-                            if (SameAxis(v.dir, other.dir)) continue;
+                            const bool isOncoming = SameAxis(v.dir, other.dir) && (other.dir != v.dir);
+                            if (SameAxis(v.dir, other.dir) && !(v.turnSignalLeft && isOncoming)) continue;
 
                             if (math::RectIntersects(other.GetCollider(), expanded) &&
                                 (other.currentSpeed > 12.0f || math::RectIntersects(other.GetCollider(), ib))) {
@@ -814,7 +819,7 @@ void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
                 for (size_t j = 0; j < ctx.world.vehicles.size(); ++j) {
                     if (i == j) continue;
                     const VehicleEntity& other = ctx.world.vehicles[j];
-                    if (other.dir == v.plannedTurnDir && math::Distance(snappedPos, other.pos) < 58.0f) {
+                    if (math::Distance(snappedPos, other.pos) < 58.0f) {
                         turnLaneClear = false;
                         break;
                     }
@@ -853,6 +858,19 @@ void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
         if (v.dir == FacingDir::NORTH && v.pos.y < -PORTAL_MARGIN)            { v.pos.y = WORLD_H_PX + PORTAL_MARGIN; wrapped = true; }
 
         if (wrapped) {
+            // Prevent portal-wrapped vehicles from spawning fused atop another vehicle in the same lane
+            for (int tries = 0; tries < 4; ++tries) {
+                bool occupied = false;
+                for (size_t j = 0; j < ctx.world.vehicles.size(); ++j) {
+                    if (i == j) continue;
+                    if (ctx.world.vehicles[j].dir == v.dir && math::Distance(v.pos, ctx.world.vehicles[j].pos) < 92.0f) {
+                        occupied = true;
+                        break;
+                    }
+                }
+                if (!occupied) break;
+                v.pos -= u * 96.0f;
+            }
             v.activeIntersectionId = -1;
             v.plannedTurnDir = v.dir;
             v.turnSignalLeft = false;
@@ -888,10 +906,11 @@ void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
                 audio.PlaySadTrombone();
 
                 ctx.tech.health = std::max(15.0f, ctx.tech.health - 35.0f);
-                ctx.tech.mood = std::max(0.0f, ctx.tech.mood - 18.0f);
+                const float moodFloor = (GetNpcHeartLevel(ctx, NpcBondId::MAYA) >= 5) ? 42.0f : 0.0f;
+                ctx.tech.mood = std::max(moodFloor, ctx.tech.mood - 18.0f);
                 ctx.tech.energy = std::max(5.0f, ctx.tech.energy - 12.0f);
                 ctx.tech.chronicStrain = std::min(100.0f, ctx.tech.chronicStrain + 22.0f);
-                RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
+                RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId, ctx.profile.spouseId);
 
                 const double baseCopay = GetDifficultySpec(ctx.profile.difficulty).erCopay;
                 const double clampedFee = std::min(ctx.economy.personalMoney, baseCopay);
@@ -918,7 +937,7 @@ void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
                         ? fmt::format("{} (ER Co-Pay: -${:.0f} Pers)", quip, clampedFee)
                         : fmt::format("{} (Emergency Aid waived - $0 Pers)", quip)
                 );
-                break;
+                continue;
             }
         }
     }

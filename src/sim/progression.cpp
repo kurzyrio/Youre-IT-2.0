@@ -652,8 +652,8 @@ FlowObjective GetActiveFlowObjective(const GameContext& ctx) {
     }
     if (HasDamagedHardware(ctx)) {
         return {
-            fmt::format("DAMAGED HARDWARE ({} offline): Repair at Datacenter Workbench ($45 Corp + 1 Paste)!",
-                        CountDamagedHardware(ctx)),
+            fmt::format("DAMAGED HARDWARE ({} offline): Repair at Datacenter Workbench (${:.0f} Corp + 1 Paste)!",
+                        CountDamagedHardware(ctx), GetHardwareRepairCost(ctx)),
             TextureStyleSpec::SCHEM_RED,
             true,
             false
@@ -871,10 +871,10 @@ MissionTrackerView BuildMissionTrackerView(const GameContext& ctx) {
                  ch1.goals[1].completed);
         pushStep("Launch Spotlight Surge",
                  ch1.readyForClimax ? "Press [J] Goals -> Launch Climax!" : "Reach 65+ TOK/s peak & unlock!",
-                 false);
+                 ch1.climaxCompleted || ctx.campaign.chapter > 1);
     } else {
         const auto ch = EvaluateChapterStatus(ctx);
-        mv.missionNum = std::min(6, ch.chapter + 1);
+        mv.missionNum = std::min(7, ch.chapter + 1);
         mv.missionTitle = fmt::format("Ch.{}: {}", ch.chapter, ch.careerRank);
         for (int i = 0; i < ch.goalCount && i < 3; ++i) {
             pushStep(ch.goals[static_cast<size_t>(i)].text,
@@ -917,7 +917,8 @@ MissionTrackerView BuildMissionTrackerView(const GameContext& ctx) {
     }
     if (HasDamagedHardware(ctx)) {
         pushTask(fmt::format("BURNT HARDWARE ({})", CountDamagedHardware(ctx)),
-                 "Workbench [E] -> Repair ($45+Paste)", TextureStyleSpec::SCHEM_RED, true);
+                 fmt::format("Workbench [E] -> Repair (${:.0f}+Paste)", GetHardwareRepairCost(ctx)),
+                 TextureStyleSpec::SCHEM_RED, true);
     }
     if (ctx.economy.companyDebt >= 300.0) {
         pushTask(fmt::format("DEBT FREEZE (${:.0f})", ctx.economy.companyDebt),

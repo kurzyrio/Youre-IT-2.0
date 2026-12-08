@@ -63,6 +63,16 @@ void InitIntroStory(GameContext& ctx);
 void UpdateAndRenderIntroStory(sf::RenderTarget& target, GameContext& ctx,
                                const AssetPack& assets, const AudioBank& audio, float dt);
 
+// v3.3 Unified Modal Lifecycle, Pause Classification & Story Overlay Helpers
+bool IsMandatoryModal(ActiveModal m);
+bool IsWorldStationModal(ActiveModal m);
+bool IsDismissibleModal(ActiveModal m);
+bool DoesModalPauseSimulation(ActiveModal m);
+bool IsStoryReadingBlocking(const GameContext& ctx);
+sf::FloatRect GetStoryChatCardRect(const GameContext& ctx);
+void CloseActiveModal(GameContext& ctx, const AudioBank& audio);
+void SwitchActiveModal(GameContext& ctx, ActiveModal nextModal, const AudioBank& audio, bool fromPauseMenu = false);
+
 // Full Screen-Space HUD, Modals, Dialogues, Shops & Reference Server Schematic UI
 void UpdateAndRenderUI(sf::RenderTarget& target, sf::RenderWindow& window, GameContext& ctx,
                        const AssetPack& assets, const AudioBank& audio, float dt);

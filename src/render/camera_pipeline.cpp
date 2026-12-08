@@ -1,5 +1,6 @@
 #include "render.hpp"
 #include "math_utils.hpp"
+#include "ui.hpp"
 #include <SFML/Window/VideoMode.hpp>
 #include <algorithm>
 #include <cmath>
@@ -43,17 +44,28 @@ void SyncViews(GameContext& ctx, sf::Vector2f shakeOffset) {
 void InitDisplayAndCamera(GameContext& ctx, sf::RenderWindow& window, bool hidden) {
     const sf::Vector2u desk = QueryDesktopSize();
 
-    // Native Borderless Windowed filling 100% of desktop with zero nested box offset & instant Alt+Tab
-    window.create(sf::VideoMode({desk.x, desk.y}), kWindowTitle, sf::Style::None, sf::State::Windowed);
-    if (hidden) {
-        window.setVisible(false);
-        window.setVerticalSyncEnabled(false);
-    } else {
-        window.setPosition({0, 0});
+    if (!hidden && !ctx.borderlessFullscreen) {
+        const unsigned int winW = std::min(desk.x, std::max(960u, (desk.x * 4u) / 5u));
+        const unsigned int winH = std::min(desk.y, std::max(600u, (desk.y * 4u) / 5u));
+        window.create(sf::VideoMode({winW, winH}), kWindowTitle, sf::Style::Default, sf::State::Windowed);
+        window.setPosition({
+            static_cast<int>((desk.x - winW) / 2u),
+            static_cast<int>((desk.y - winH) / 2u)
+        });
         window.setVerticalSyncEnabled(true);
+    } else {
+        // Native Borderless Windowed filling 100% of desktop with zero nested box offset & instant Alt+Tab
+        window.create(sf::VideoMode({desk.x, desk.y}), kWindowTitle, sf::Style::None, sf::State::Windowed);
+        if (hidden) {
+            window.setVisible(false);
+            window.setVerticalSyncEnabled(false);
+        } else {
+            window.setPosition({0, 0});
+            window.setVerticalSyncEnabled(true);
+        }
+        ctx.borderlessFullscreen = true;
     }
     window.setKeyRepeatEnabled(false);
-    ctx.borderlessFullscreen = true;
 
     const sf::Vector2u actual = window.getSize();
     ctx.screenWidth = static_cast<int>(actual.x > 0u ? actual.x : desk.x);
@@ -80,8 +92,8 @@ void ApplyWindowCursor(sf::RenderWindow& window, const AssetPack& assets) {
 void ToggleFullscreenMode(GameContext& ctx, sf::RenderWindow& window, const AssetPack& assets) {
     const sf::Vector2u desk = QueryDesktopSize();
     if (ctx.borderlessFullscreen) {
-        const unsigned int winW = std::max(960u, (desk.x * 4u) / 5u);
-        const unsigned int winH = std::max(600u, (desk.y * 4u) / 5u);
+        const unsigned int winW = std::min(desk.x, std::max(960u, (desk.x * 4u) / 5u));
+        const unsigned int winH = std::min(desk.y, std::max(600u, (desk.y * 4u) / 5u));
         window.create(sf::VideoMode({winW, winH}), kWindowTitle, sf::Style::Default, sf::State::Windowed);
         window.setPosition({
             static_cast<int>((desk.x - winW) / 2u),
@@ -105,21 +117,29 @@ void ToggleFullscreenMode(GameContext& ctx, sf::RenderWindow& window, const Asse
     SyncViews(ctx, {0.0f, 0.0f});
 }
 
-void UpdateCameraAndViewport(GameContext& ctx, sf::RenderWindow& window, float dt) {
-    if (window.isOpen()) {
-        const sf::Vector2u sz = window.getSize();
-        if (sz.x > 0u && sz.y > 0u &&
-            (ctx.input.windowResized ||
-             static_cast<int>(sz.x) != ctx.screenWidth ||
-             static_cast<int>(sz.y) != ctx.screenHeight)) {
-            ctx.screenWidth = static_cast<int>(std::max(320u, sz.x));
-            ctx.screenHeight = static_cast<int>(std::max(240u, sz.y));
-            ctx.baseDisplayScale = std::clamp(static_cast<float>(ctx.screenHeight) / 1080.0f, 0.75f, 2.0f);
-        }
+void SyncWindowSizeIfChanged(GameContext& ctx, const sf::RenderWindow& window) {
+    if (!window.isOpen()) return;
+    const sf::Vector2u sz = window.getSize();
+    if (sz.x > 0u && sz.y > 0u &&
+        (ctx.input.windowResized ||
+         static_cast<int>(sz.x) != ctx.screenWidth ||
+         static_cast<int>(sz.y) != ctx.screenHeight)) {
+        ctx.screenWidth = static_cast<int>(std::max(320u, sz.x));
+        ctx.screenHeight = static_cast<int>(std::max(240u, sz.y));
+        ctx.baseDisplayScale = std::clamp(static_cast<float>(ctx.screenHeight) / 1080.0f, 0.75f, 2.0f);
+        SyncViews(ctx, {0.0f, 0.0f});
     }
+}
 
-    // Smooth clamped mouse wheel zoom when no modal is open
-    if (ctx.ui.activeModal == ActiveModal::NONE && ctx.input.windowFocused) {
+void UpdateCameraAndViewport(GameContext& ctx, sf::RenderWindow& window, float dt) {
+    SyncWindowSizeIfChanged(ctx, window);
+
+    // Smooth clamped mouse wheel zoom when no modal, story pause, or transition is active
+    if (ctx.ui.activeModal == ActiveModal::NONE &&
+        !IsStoryReadingBlocking(ctx) &&
+        !ctx.transition.inputLocked &&
+        ctx.transition.phase == TransitionPhase::NONE &&
+        ctx.input.windowFocused) {
         if (std::abs(ctx.input.mouseWheelDelta) > 0.01f) {
             ctx.targetZoom = std::clamp(ctx.targetZoom + ctx.input.mouseWheelDelta * 0.16f,
                                         TextureStyleSpec::MIN_USER_ZOOM,
@@ -167,30 +187,29 @@ void UpdateCameraAndViewport(GameContext& ctx, sf::RenderWindow& window, float d
 
     ctx.smoothCamTarget = math::Lerp(ctx.smoothCamTarget, desiredTarget, damp);
 
-    // Camera shake decay
+    // Camera shake: freeze cleanly while simulation is paused, scale safely, and clamp exterior edges!
     sf::Vector2f shakeOffset{0.0f, 0.0f};
-    if (ctx.world.cameraShake > 0.01f) {
-        const float s = ctx.world.cameraShake * 7.0f;
+    const bool simPaused = IsStoryReadingBlocking(ctx) || DoesModalPauseSimulation(ctx.ui.activeModal);
+    if (!simPaused && ctx.world.cameraShake > 0.01f) {
+        const float s = std::min(16.0f, ctx.world.cameraShake * 2.5f);
         shakeOffset.x = std::sin(static_cast<float>(ctx.simTime) * 63.0f) * s;
         shakeOffset.y = std::cos(static_cast<float>(ctx.simTime) * 79.0f) * s;
         ctx.world.cameraShake = std::max(0.0f, ctx.world.cameraShake - dt * 2.8f);
+        if (!isIndoor) {
+            if (minCamX < maxCamX) {
+                shakeOffset.x = std::clamp(ctx.smoothCamTarget.x + shakeOffset.x, minCamX, maxCamX) - ctx.smoothCamTarget.x;
+            }
+            if (minCamY < maxCamY) {
+                shakeOffset.y = std::clamp(ctx.smoothCamTarget.y + shakeOffset.y, minCamY, maxCamY) - ctx.smoothCamTarget.y;
+            }
+        }
     }
 
     SyncViews(ctx, shakeOffset);
 }
 
 void UpdateDioramaCamera(GameContext& ctx, sf::RenderWindow& window, sf::Vector2f desiredCenter, float fixedZoom) {
-    if (window.isOpen()) {
-        const sf::Vector2u sz = window.getSize();
-        if (sz.x > 0u && sz.y > 0u &&
-            (ctx.input.windowResized ||
-             static_cast<int>(sz.x) != ctx.screenWidth ||
-             static_cast<int>(sz.y) != ctx.screenHeight)) {
-            ctx.screenWidth = static_cast<int>(std::max(320u, sz.x));
-            ctx.screenHeight = static_cast<int>(std::max(240u, sz.y));
-            ctx.baseDisplayScale = std::clamp(static_cast<float>(ctx.screenHeight) / 1080.0f, 0.75f, 2.0f);
-        }
-    }
+    SyncWindowSizeIfChanged(ctx, window);
 
     const float clampedZoom = std::clamp(fixedZoom, TextureStyleSpec::MIN_USER_ZOOM, TextureStyleSpec::MAX_USER_ZOOM);
     ctx.smoothZoom = clampedZoom;

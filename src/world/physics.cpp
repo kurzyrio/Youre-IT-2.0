@@ -66,11 +66,11 @@ bool CheckSolidCollision(const WorldState& world, SceneId scene, const sf::Float
         }
     }
 
-    // Stopped vehicles yielding at crosswalks/intersections are solid to walk around;
-    // moving lane vehicles remain enterable so UpdateTraffic resolves impacts accurately.
+    // Stopped vehicles yielding at crosswalks/intersections are solid to walk around (unified <= 15 px/s threshold);
+    // moving lane vehicles (> 15 px/s) remain enterable so UpdateTraffic resolves impacts accurately.
     if (scene == SceneId::EXTERIOR_CITY) {
         for (const auto& v : world.vehicles) {
-            if (v.currentSpeed <= 28.0f && math::RectIntersects(footBox, v.GetCollider())) {
+            if (v.currentSpeed <= 15.0f && math::RectIntersects(footBox, v.GetCollider())) {
                 return true;
             }
         }
@@ -207,6 +207,26 @@ void MoveTechnicianWithSlidingAABB(GameContext& ctx, sf::Vector2f moveDir, float
     }
 
     const sf::Vector2f prevPos = ctx.tech.pos;
+    // Gentle depenetration fallback if a newly spawned prop or stopping vehicle overlaps player footBox
+    if (CheckSolidCollision(ctx.world, ctx.world.activeScene, GetPlayerFootBox(ctx.tech.pos))) {
+        static constexpr sf::Vector2f kDirs[8] = {
+            {0.0f, 1.0f}, {0.0f, -1.0f}, {1.0f, 0.0f}, {-1.0f, 0.0f},
+            {0.707f, 0.707f}, {-0.707f, 0.707f}, {0.707f, -0.707f}, {-0.707f, -0.707f}
+        };
+        static constexpr float kRadii[5] = {4.0f, 8.0f, 14.0f, 22.0f, 32.0f};
+        bool rescued = false;
+        for (float rad : kRadii) {
+            for (const auto& d : kDirs) {
+                const sf::Vector2f candPos = ctx.tech.pos + d * rad;
+                if (!CheckSolidCollision(ctx.world, ctx.world.activeScene, GetPlayerFootBox(candPos))) {
+                    ctx.tech.pos = candPos;
+                    rescued = true;
+                    break;
+                }
+            }
+            if (rescued) break;
+        }
+    }
     if (std::abs(totalVel.x) > 0.001f) {
         const float nextX = ctx.tech.pos.x + totalVel.x * dt;
         const sf::FloatRect testX = GetPlayerFootBox({nextX, ctx.tech.pos.y});
@@ -268,6 +288,9 @@ void BeginSceneTransition(GameContext& ctx, SceneId destScene, sf::Vector2f spaw
     ctx.transition.medicalWarp = medicalWarp;
     ctx.transition.medicalFeeDeducted = medicalFee;
     ctx.transition.arrivalDialogue = dialogue;
+    ctx.tech.isPerformingTask = false;
+    ctx.tech.taskProgress = 0.0f;
+    ctx.tech.activeTaskAction = InteractAction::NONE;
     ctx.ui.activeModal = ActiveModal::NONE;
 }
 
@@ -280,16 +303,40 @@ void UpdateTransition(GameContext& ctx, float dt) {
         if (tr.alpha >= 1.0f) {
             tr.phase = TransitionPhase::SWAP_SCENE;
         }
-    }
-
-    if (tr.phase == TransitionPhase::SWAP_SCENE) {
+    } else if (tr.phase == TransitionPhase::SWAP_SCENE) {
         ctx.world.activeScene = tr.targetScene;
         ctx.tech.pos = tr.targetSpawnPos;
         ctx.tech.facing = tr.targetFacing;
         ctx.tech.knockbackVel = {0.0f, 0.0f};
         ctx.tech.isMoving = false;
-        ctx.smoothCamTarget = {tr.targetSpawnPos.x, tr.targetSpawnPos.y - 14.0f};
-        ctx.ui.locationBannerText = ctx.world.scenes[static_cast<size_t>(tr.targetScene)].displayName;
+        ctx.tech.isPerformingTask = false;
+        ctx.tech.taskProgress = 0.0f;
+        ctx.tech.activeTaskAction = InteractAction::NONE;
+
+        // Clamp camera target cleanly inside destination scene bounds on swap (no single-frame off-edge snap)
+        sf::Vector2f camT = {tr.targetSpawnPos.x, tr.targetSpawnPos.y - 14.0f};
+        const SceneMap& map = ctx.world.scenes[static_cast<size_t>(tr.targetScene)];
+        const float worldW = static_cast<float>(map.cols * TextureStyleSpec::TILE_SIZE);
+        const float worldH = static_cast<float>(map.rows * TextureStyleSpec::TILE_SIZE);
+        const float curZoom = std::max(0.5f, ctx.baseDisplayScale * ctx.smoothZoom);
+        const float halfW = static_cast<float>(ctx.screenWidth) / (2.0f * curZoom);
+        const float halfH = static_cast<float>(ctx.screenHeight) / (2.0f * curZoom);
+        const bool isIndoor = (tr.targetScene != SceneId::EXTERIOR_CITY);
+        const float topPad = isIndoor ? (136.0f / curZoom) : 0.0f;
+        const float botPad = isIndoor ? (116.0f / curZoom) : 0.0f;
+        const float sidePad = isIndoor ? (64.0f / curZoom) : 0.0f;
+        if (halfW - sidePad < worldW - halfW + sidePad) {
+            camT.x = std::clamp(camT.x, halfW - sidePad, worldW - halfW + sidePad);
+        } else {
+            camT.x = worldW * 0.5f;
+        }
+        if (halfH - topPad < worldH - halfH + botPad) {
+            camT.y = std::clamp(camT.y, halfH - topPad, worldH - halfH + botPad);
+        } else {
+            camT.y = worldH * 0.5f - (topPad - botPad) * 0.5f;
+        }
+        ctx.smoothCamTarget = camT;
+        ctx.ui.locationBannerText = map.displayName;
         ctx.ui.locationBannerTimer = 2.6f;
 
         if (!tr.arrivalDialogue.empty()) {
@@ -300,9 +347,7 @@ void UpdateTransition(GameContext& ctx, float dt) {
             ctx.ui.dialogueTimer = tr.medicalWarp ? 6.5f : 3.0f;
         }
         tr.phase = TransitionPhase::FADE_IN;
-    }
-
-    if (tr.phase == TransitionPhase::FADE_IN) {
+    } else if (tr.phase == TransitionPhase::FADE_IN) {
         tr.alpha = std::max(0.0f, tr.alpha - tr.speed * dt);
         if (tr.alpha <= 0.0f) {
             tr.alpha = 0.0f;
@@ -338,19 +383,25 @@ InteractionCandidate FindNearestInteraction(const GameContext& ctx, float maxDis
 
     for (const auto& n : ctx.world.npcs) {
         if (n.scene != scene) continue;
+        const bool bitPerched = (n.role == NpcRole::SERVER_CAT &&
+                                 ctx.world.bitMode != WorldState::BitMischiefMode::LOUNGE);
         const float dist = math::Distance(probe, {n.pos.x, n.pos.y - 10.0f});
-        if (dist <= bestDist) {
-            bestDist = dist;
+        // Give perched Bit clear priority over the Rack C1 / NOC Desk underneath him!
+        // Use a strictly negative score within reach so a 0px-distance prop footCollider can never steal [E].
+        const float reachLimit = bitPerched ? (maxDistPx + 14.0f) : maxDistPx;
+        const float scoreDist = bitPerched ? (dist - 64.0f) : dist;
+        if (dist <= reachLimit && scoreDist <= bestDist) {
+            bestDist = scoreDist;
             best.valid = true;
             best.isDoor = false;
             best.isNpc = true;
             best.entityId = n.id;
             best.action = n.action;
-            best.worldPos = {n.pos.x, n.pos.y - 42.0f};
+            best.worldPos = {n.pos.x, n.pos.y - (bitPerched ? 24.0f : 14.0f)};
             best.label = n.promptText;
             if (n.role == NpcRole::SERVER_CAT) {
                 if (ctx.world.bitMode == WorldState::BitMischiefMode::LOAFING_ON_RACK) {
-                    best.label = "Shoo Bit Off Hot Rack [E] (Or Treats [1-5])";
+                    best.label = "Shoo Bit Off Rack [E] / Treats [1-5]";
                 } else if (ctx.world.bitMode == WorldState::BitMischiefMode::TYPING_ON_KEYBOARD) {
                     best.label = "Scoop Bit Off Keyboard [E]";
                 }
@@ -387,9 +438,16 @@ InteractionCandidate FindNearestInteraction(const GameContext& ctx, float maxDis
                              ? fmt::format("Pick Up: {} (+{}) [E]", front.label, ctx.server.deliveredCrates.size() - 1)
                              : fmt::format("Pick Up: {} [E]", front.label);
             } else if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE &&
-                       ctx.tech.carriedOrder.kind != PendingUpgradeKind::NONE &&
-                       IsStationValidForOrder(p.action, ctx.tech.carriedOrder.kind)) {
-                best.label = fmt::format("Tune: {} [E] | Quick Bolt [Q]", ctx.tech.carriedOrder.label);
+                       ctx.tech.carriedOrder.kind != PendingUpgradeKind::NONE) {
+                if (IsStationValidForOrder(p.action, ctx.tech.carriedOrder.kind)) {
+                    best.label = fmt::format("Tune: {} [E] | Quick Bolt [Q]", ctx.tech.carriedOrder.label);
+                } else if ((p.action == InteractAction::INSPECT_RACK ||
+                            (p.action == InteractAction::RESET_BREAKER && !ctx.server.breakerTripped) ||
+                            (p.action == InteractAction::CLEAN_RADIATOR && ctx.server.dustLevel < 0.06f) ||
+                            (p.action == InteractAction::CRIMP_FIBER && !ctx.server.fiberLoose) ||
+                            p.action == InteractAction::USE_WORKBENCH)) {
+                    best.label = fmt::format("Requires {} ([X] Drop Crate)", GetInstallStationName(ctx.tech.carriedOrder.kind));
+                }
             } else if (p.kind == PropKind::OFFICE_PRINTER) {
                 best.label = ctx.world.printerJammed
                              ? "SMACK Haunted Printer! (PC LOAD LETTER) [E]"
@@ -454,11 +512,11 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
             return true;
         }
         audio.PlayAlert();
-        ctx.ui.toastText = fmt::format("Carry [{}] to the {} [E] to install!",
+        ctx.ui.toastText = fmt::format("Carry [{}] to {} [E] (or press [X] to return crate to Drop Mat)!",
                                        ctx.tech.carriedOrder.label,
                                        GetInstallStationName(ctx.tech.carriedOrder.kind));
         ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
-        ctx.ui.toastTimer = 3.0f;
+        ctx.ui.toastTimer = 3.2f;
         return true;
     };
 
@@ -466,7 +524,13 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
         case InteractAction::INSPECT_RACK:
             if (tryInstallCarriedHere(InteractAction::INSPECT_RACK)) break;
             ctx.ui.activeModal = ActiveModal::SERVER_SCHEMATIC;
-            RecordPlayerAction(ctx, 5.0f);
+            {
+                static double sLastRackInspectSimTime = -100.0;
+                if (ctx.simTime < sLastRackInspectSimTime || (ctx.simTime - sLastRackInspectSimTime) >= 15.0) {
+                    RecordPlayerAction(ctx, 5.0f);
+                    sLastRackInspectSimTime = ctx.simTime;
+                }
+            }
             audio.PlayRackOpen();
             NotifyModalOpened(ctx, ctx.ui.activeModal, audio);
             break;
@@ -514,7 +578,11 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
             break;
 
         case InteractAction::RESET_BREAKER:
-            if (tryInstallCarriedHere(InteractAction::RESET_BREAKER)) break;
+            // Allow emergency Breaker Reset even while carrying an unrelated hardware crate!
+            if (!(ctx.server.breakerTripped && ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE &&
+                  !IsStationValidForOrder(InteractAction::RESET_BREAKER, ctx.tech.carriedOrder.kind))) {
+                if (tryInstallCarriedHere(InteractAction::RESET_BREAKER)) break;
+            }
             if (ctx.server.breakerTripped) {
                 if (ctx.server.spareFuses <= 0) {
                     audio.PlayAlert();
@@ -534,7 +602,10 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
             break;
 
         case InteractAction::CLEAN_RADIATOR:
-            if (tryInstallCarriedHere(InteractAction::CLEAN_RADIATOR)) break;
+            if (!(ctx.server.dustLevel >= 0.06f && ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE &&
+                  !IsStationValidForOrder(InteractAction::CLEAN_RADIATOR, ctx.tech.carriedOrder.kind))) {
+                if (tryInstallCarriedHere(InteractAction::CLEAN_RADIATOR)) break;
+            }
             if (ctx.server.dustLevel >= 0.06f) {
                 StartFanCleanMinigame(ctx, audio);
             } else {
@@ -546,7 +617,10 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
             break;
 
         case InteractAction::CRIMP_FIBER:
-            if (tryInstallCarriedHere(InteractAction::CRIMP_FIBER)) break;
+            if (!(ctx.server.fiberLoose && ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE &&
+                  !IsStationValidForOrder(InteractAction::CRIMP_FIBER, ctx.tech.carriedOrder.kind))) {
+                if (tryInstallCarriedHere(InteractAction::CRIMP_FIBER)) break;
+            }
             if (ctx.server.fiberLoose) {
                 if (ctx.server.fiberPatchKits <= 0) {
                     audio.PlayAlert();
@@ -564,13 +638,37 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
             }
             break;
 
-        case InteractAction::USE_COFFEE_BREAK:
-            if (ctx.world.activeScene == SceneId::INTERIOR_HOME) {
+        case InteractAction::USE_COFFEE_BREAK: {
+            bool isWaterCooler = false;
+            if (!cand.isNpc) {
+                for (const auto& p : ctx.world.props) {
+                    if (p.id == cand.entityId && p.kind == PropKind::WATER_COOLER) {
+                        isWaterCooler = true;
+                        break;
+                    }
+                }
+            }
+            if (isWaterCooler) {
+                // Tier-3 Home Water Cooler hydrates calmly WITHOUT triggering caffeine stacks/jitters!
+                ctx.tech.energy = std::min(100.0f, ctx.tech.energy + 16.0f);
+                ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 8.0f);
+                ctx.tech.stressNoise = std::max(0.0f, ctx.tech.stressNoise - 14.0f);
+                ctx.tech.stamina = ctx.tech.maxStamina;
+                RecordHomeVisitHarmony(ctx, audio, true);
+                RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId, ctx.profile.spouseId);
+                ctx.ui.toastText = "Fresh Infused Water! +16 Energy, -14 Stress & Full Stamina (zero jitters).";
+                ctx.ui.toastColor = TextureStyleSpec::SCHEM_TAB_CYAN;
+                ctx.ui.toastTimer = 2.8f;
+                SpawnFloatingParticles(ctx.world, ctx.world.activeScene,
+                                       {ctx.tech.pos.x, ctx.tech.pos.y - 34.0f},
+                                       WorldState::ParticleKind::SPARKLE, 4);
+                audio.PlayDrinkSip();
+            } else if (ctx.world.activeScene == SceneId::INTERIOR_HOME) {
                 ctx.tech.energy = std::min(100.0f, ctx.tech.energy + 20.0f);
                 ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 8.0f);
                 RegisterCaffeineIntake(ctx, 30.0f, audio);
                 RecordHomeVisitHarmony(ctx, audio, true);
-                RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
+                RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId, ctx.profile.spouseId);
                 ctx.ui.toastText = (ctx.tech.caffeineStacks >= 2)
                     ? "HOME DOUBLE ESPRESSO! TURBO JITTERS ACTIVATED (+20% Speed)!"
                     : "Home brewed espresso! +20 Energy & Work Speed Boost.";
@@ -586,6 +684,7 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
                 NotifyModalOpened(ctx, ctx.ui.activeModal, audio);
             }
             break;
+        }
 
         case InteractAction::BUY_VENDING_DRINK:
             ctx.ui.activeModal = ActiveModal::VENDING_MACHINE;
@@ -617,13 +716,10 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
             break;
 
         case InteractAction::BUY_FOOD_STORE:
-            if (ctx.server.helpdesk.active && ctx.server.helpdesk.kind == 2) {
-                StartCableRoutingMinigame(ctx, true, audio);
-            } else {
-                ctx.ui.activeModal = ActiveModal::RETAIL_DINER_SHOP;
-                audio.PlayClick();
-                NotifyModalOpened(ctx, ctx.ui.activeModal, audio);
-            }
+            // Always open ByteMart normally; active Ticket #2 appears as an in-modal banner button!
+            ctx.ui.activeModal = ActiveModal::RETAIL_DINER_SHOP;
+            audio.PlayClick();
+            NotifyModalOpened(ctx, ctx.ui.activeModal, audio);
             break;
 
         case InteractAction::EAT_DINER:
@@ -659,18 +755,15 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
             if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE) {
                 audio.PlayErrorBuzz();
                 const char* destName = GetInstallStationName(ctx.tech.carriedOrder.kind);
-                ctx.ui.toastText = fmt::format("Workbench is for Repairs & Thermal Prep! Carry [{}] to {} [E].",
+                ctx.ui.toastText = fmt::format("Workbench is for Repairs & Prep! Carry [{}] to {} [E] or press [X] to drop.",
                                                ctx.tech.carriedOrder.label, destName);
                 ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
                 ctx.ui.toastTimer = 3.4f;
                 break;
             }
-            if (ctx.server.helpdesk.active && ctx.server.helpdesk.kind == 3) {
-                StartThermalPasteMinigame(ctx, ctx.server.selectedClusterIdx, audio);
-            } else {
-                ctx.ui.activeModal = ActiveModal::WORKBENCH_HUB;
-                audio.PlayModalWhoosh(true);
-            }
+            // Always open Workbench Hub; active Ticket #3 appears as an in-modal banner button!
+            ctx.ui.activeModal = ActiveModal::WORKBENCH_HUB;
+            audio.PlayModalWhoosh(true);
             break;
 
         case InteractAction::SERVICE_OUTDOOR_FIBER:
@@ -696,7 +789,7 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
                 StartCookBrewMinigame(ctx, false, audio);
             } else {
                 audio.PlayAlert();
-                ctx.ui.toastText = "Pantry empty! Pick up Fresh Groceries at ByteMart ($18 Pers) to cook.";
+                ctx.ui.toastText = "Pantry empty! Pick up Fresh Groceries at ByteMart ($22 Pers) to cook.";
                 ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
                 ctx.ui.toastTimer = 3.2f;
             }
@@ -733,23 +826,39 @@ bool TriggerQuickBoltInstall(GameContext& ctx, const AudioBank& audio) {
     if (ctx.tech.isPerformingTask) return false;
     if (ctx.tech.heldItem != HeldItemKind::HARDWARE_CRATE) return false;
 
-    const InteractionCandidate cand = FindNearestInteraction(ctx, 46.0f);
-    if (!cand.valid || cand.isDoor || cand.isNpc) return false;
     if (ctx.tech.carriedOrder.kind == PendingUpgradeKind::NONE) {
         ctx.tech.carriedOrder = {PendingUpgradeKind::INSTALL_CRATE, ctx.server.selectedClusterIdx, "Server Core Crate", 0.0f};
     }
 
-    // Track cluster ref if bolting directly onto a rack prop
+    // Search station props directly so nearby doors or Bit the Cat never steal Quick Bolt [Q]!
+    const SceneId scene = ctx.world.activeScene;
+    const sf::Vector2f probe = {ctx.tech.pos.x, ctx.tech.pos.y - 6.0f};
+    const PropEntity* bestProp = nullptr;
+    float bestDist = 52.0f;
     for (const auto& p : ctx.world.props) {
-        if (p.id == cand.entityId && p.clusterRef >= 0 && p.clusterRef < 3) {
-            ctx.server.selectedClusterIdx = p.clusterRef;
-            break;
+        if (p.scene != scene || p.action == InteractAction::NONE) continue;
+        if (p.kind == PropKind::HARDWARE_CRATE) continue;
+        const sf::FloatRect hitRect = (p.isSolid && p.footCollider.size.x > 0.0f)
+                                    ? p.footCollider
+                                    : sf::FloatRect{{p.visualRect.position.x + 14.0f, p.visualRect.position.y + 24.0f},
+                                                    {36.0f, 34.0f}};
+        const float dist = math::DistPointToRect(probe, hitRect);
+        const bool isMatch = IsStationValidForOrder(p.action, ctx.tech.carriedOrder.kind);
+        const float effDist = isMatch ? std::max(0.0f, dist - 14.0f) : dist;
+        if (dist <= 52.0f && effDist <= bestDist) {
+            bestDist = effDist;
+            bestProp = &p;
         }
     }
+    if (!bestProp) return false;
 
-    if (!IsStationValidForOrder(cand.action, ctx.tech.carriedOrder.kind)) {
+    if (bestProp->clusterRef >= 0 && bestProp->clusterRef < 3) {
+        ctx.server.selectedClusterIdx = bestProp->clusterRef;
+    }
+
+    if (!IsStationValidForOrder(bestProp->action, ctx.tech.carriedOrder.kind)) {
         audio.PlayAlert();
-        ctx.ui.toastText = fmt::format("Carry [{}] to {} to Quick Bolt [Q] or Tune [E]!",
+        ctx.ui.toastText = fmt::format("Carry [{}] to {} to Quick Bolt [Q] or Tune [E] (or [X] Drop)!",
                                        ctx.tech.carriedOrder.label,
                                        GetInstallStationName(ctx.tech.carriedOrder.kind));
         ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
@@ -760,8 +869,29 @@ bool TriggerQuickBoltInstall(GameContext& ctx, const AudioBank& audio) {
     if (ctx.tech.carriedOrder.kind == PendingUpgradeKind::INSTALL_CRATE) {
         ctx.tech.carriedOrder.clusterIdx = std::clamp(ctx.server.selectedClusterIdx, 0, 2);
     }
-    StartPhysicalTask(ctx, InteractAction::QUICK_INSTALL_CRATE, cand.entityId, 0.95f);
+    StartPhysicalTask(ctx, InteractAction::QUICK_INSTALL_CRATE, bestProp->id, 0.95f);
     audio.PlayRepair();
+    return true;
+}
+
+bool DropCarriedHardwareCrate(GameContext& ctx, const AudioBank& audio) {
+    if (ctx.transition.phase != TransitionPhase::NONE || ctx.transition.inputLocked) return false;
+    if (ctx.tech.isPerformingTask) return false;
+    if (ctx.tech.heldItem != HeldItemKind::HARDWARE_CRATE) return false;
+
+    HardwareOrder ord = ctx.tech.carriedOrder;
+    if (ord.kind == PendingUpgradeKind::NONE) {
+        ord = {PendingUpgradeKind::INSTALL_CRATE, std::clamp(ctx.server.selectedClusterIdx, 0, 2), "Server Core Crate", 0.0f};
+    }
+    ord.etaSec = 0.0f;
+    ctx.server.deliveredCrates.push_front(ord);
+    ctx.server.pendingDeliveryCrates = static_cast<int>(ctx.server.deliveredCrates.size());
+    ctx.tech.heldItem = HeldItemKind::NONE;
+    ctx.tech.carriedOrder = HardwareOrder{};
+    audio.PlaySlotSwitch();
+    ctx.ui.toastText = fmt::format("Returned [{}] to the Datacenter Drop Mat!", ord.label);
+    ctx.ui.toastColor = TextureStyleSpec::SCHEM_TAB_CYAN;
+    ctx.ui.toastTimer = 2.8f;
     return true;
 }
 
@@ -774,54 +904,75 @@ bool TriggerInteractionAtPoint(GameContext& ctx, sf::Vector2f worldPt, const Aud
     InteractionCandidate clicked;
     float reachDist = 1e6f;
 
-    for (const auto& d : ctx.world.doors) {
-        if (d.scene != scene) continue;
-        const sf::FloatRect b = d.GetBounds();
-        const sf::FloatRect clickPad{{b.position.x - 4.0f, b.position.y - 6.0f},
-                                     {b.size.x + 8.0f, b.size.y + 10.0f}};
-        if (math::RectContains(clickPad, worldPt)) {
+    // 1. Check perched Bit first so clicking Bit atop a Server Rack / NOC Desk always hits Bit!
+    for (const auto& n : ctx.world.npcs) {
+        if (n.scene != scene) continue;
+        const bool bitPerched = (n.role == NpcRole::SERVER_CAT &&
+                                 ctx.world.bitMode != WorldState::BitMischiefMode::LOUNGE);
+        const sf::FloatRect npcBox = bitPerched
+            ? sf::FloatRect{{n.pos.x - 18.0f, n.pos.y - 62.0f}, {36.0f, 50.0f}}
+            : sf::FloatRect{{n.pos.x - 16.0f, n.pos.y - 44.0f}, {32.0f, 46.0f}};
+        if (math::RectContains(npcBox, worldPt)) {
             clicked.valid = true;
-            clicked.isDoor = true;
-            clicked.isNpc = false;
-            clicked.entityId = d.id;
-            clicked.label = d.label;
-            reachDist = math::DistPointToRect(probe, b);
+            clicked.isNpc = true;
+            clicked.entityId = n.id;
+            clicked.action = n.action;
+            clicked.worldPos = {n.pos.x, n.pos.y - (bitPerched ? 24.0f : 14.0f)};
+            clicked.label = n.name;
+            if (bitPerched) {
+                clicked.label = (ctx.world.bitMode == WorldState::BitMischiefMode::LOAFING_ON_RACK)
+                    ? "Bit on Server Rack"
+                    : "Bit on NOC Keyboard";
+            }
+            reachDist = math::Distance(probe, {n.pos.x, n.pos.y - 10.0f});
+            if (bitPerched) reachDist = std::max(0.0f, reachDist - 12.0f);
             break;
         }
     }
 
     if (!clicked.valid) {
-        for (const auto& n : ctx.world.npcs) {
-            if (n.scene != scene) continue;
-            const sf::FloatRect npcBox{{n.pos.x - 16.0f, n.pos.y - 44.0f}, {32.0f, 46.0f}};
-            if (math::RectContains(npcBox, worldPt)) {
+        for (const auto& d : ctx.world.doors) {
+            if (d.scene != scene) continue;
+            const sf::FloatRect b = d.GetBounds();
+            const sf::FloatRect clickPad{{b.position.x - 4.0f, b.position.y - 6.0f},
+                                         {b.size.x + 8.0f, b.size.y + 10.0f}};
+            if (math::RectContains(clickPad, worldPt)) {
                 clicked.valid = true;
-                clicked.isNpc = true;
-                clicked.entityId = n.id;
-                clicked.action = n.action;
-                clicked.label = n.name;
-                reachDist = math::Distance(probe, {n.pos.x, n.pos.y - 10.0f});
+                clicked.isDoor = true;
+                clicked.isNpc = false;
+                clicked.entityId = d.id;
+                clicked.worldPos = {b.position.x + b.size.x * 0.5f, b.position.y + 4.0f};
+                clicked.label = d.label;
+                reachDist = math::DistPointToRect(probe, b);
                 break;
             }
         }
     }
 
     if (!clicked.valid) {
+        // Pick frontmost (highest footY) overlapping prop so foreground props never get stolen by background ones
+        float bestFootY = -1e6f;
         for (const auto& p : ctx.world.props) {
             if (p.scene != scene || p.action == InteractAction::NONE) continue;
             if (p.kind == PropKind::HARDWARE_CRATE &&
                 ctx.server.deliveredCrates.empty() && ctx.server.pendingDeliveryCrates <= 0) continue;
-            if (math::RectContains(p.visualRect, worldPt)) {
+            if (math::RectContains(p.visualRect, worldPt) && p.footY() >= bestFootY) {
+                bestFootY = p.footY();
                 const sf::FloatRect hitRect = (p.isSolid && p.footCollider.size.x > 0.0f)
                                             ? p.footCollider
-                                            : sf::FloatRect{{p.visualRect.position.x + 12.0f, p.visualRect.position.y + 20.0f},
-                                                            {40.0f, 38.0f}};
+                                            : sf::FloatRect{{p.visualRect.position.x + 14.0f, p.visualRect.position.y + 24.0f},
+                                                            {36.0f, 34.0f}};
                 clicked.valid = true;
                 clicked.entityId = p.id;
                 clicked.action = p.action;
+                clicked.worldPos = {p.visualRect.position.x + p.visualRect.size.x * 0.5f, p.visualRect.position.y + 6.0f};
                 clicked.label = p.promptText;
+                if (p.kind == PropKind::HARDWARE_CRATE && !ctx.server.deliveredCrates.empty()) {
+                    clicked.label = ctx.server.deliveredCrates.front().label;
+                } else if (p.kind == PropKind::OFFICE_PRINTER) {
+                    clicked.label = ctx.world.printerJammed ? "Jammed Office Printer" : "Office Printer";
+                }
                 reachDist = math::DistPointToRect(probe, hitRect);
-                break;
             }
         }
     }
@@ -831,7 +982,11 @@ bool TriggerInteractionAtPoint(GameContext& ctx, sf::Vector2f worldPt, const Aud
             ExecuteInteractionCandidate(ctx, clicked, audio);
             return true;
         }
-        ctx.ui.toastText = fmt::format("Walk closer to interact with {}!", clicked.label);
+        std::string cleanLbl = clicked.label;
+        if (cleanLbl.size() >= 4 && cleanLbl.compare(cleanLbl.size() - 4, 4, " [E]") == 0) {
+            cleanLbl.resize(cleanLbl.size() - 4);
+        }
+        ctx.ui.toastText = fmt::format("Walk closer to interact with {}!", cleanLbl);
         ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
         ctx.ui.toastTimer = 2.0f;
         return false;

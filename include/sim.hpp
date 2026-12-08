@@ -47,6 +47,7 @@ bool SelectContract(GameContext& ctx, int contractIdx, const AudioBank& audio);
 
 // Hardcore Engineering Challenge: Fines, Overdraft Debt, Burnout Repair & Spare Parts (v2.7)
 void ChargeCompanyPenaltyOrBill(GameContext& ctx, double amount, bool isPowerBill);
+double GetHardwareRepairCost(const GameContext& ctx);
 bool HasDamagedHardware(const GameContext& ctx);
 int CountDamagedHardware(const GameContext& ctx);
 bool RepairDamagedHardware(GameContext& ctx, const AudioBank& audio);
@@ -63,6 +64,7 @@ SupplyShortageKind RollDailySupplyShortage(int dayNumber, int chapter);
 // Performance-driven personal income, Interactive Upgrades & Cyber-Intrusion Defense (v2.3)
 void RecordPlayerAction(GameContext& ctx, float perfPoints);
 char ComputeShiftGrade(int actionCount, float perfScore);
+char GetLiveShiftGrade(const GameContext& ctx);
 double GetShiftGradeMultiplier(char grade);
 void TriggerHackerBreach(GameContext& ctx, const AudioBank& audio);
 void ResolveHackerBreach(GameContext& ctx, int rank, const AudioBank& audio);
@@ -81,9 +83,16 @@ bool CompleteCarriedHardwareInstall(GameContext& ctx, int rank, const AudioBank&
 
 // Life-sim & Dual-Currency Economy (Mood state machine + Personal Money purchases)
 void InitLifeSim(TechnicianState& tech, EconomyState& econ);
+void ApplySpouseNamesToWorld(GameContext& ctx);
 void ApplyCharacterStartingPerk(GameContext& ctx);
 void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt);
-void RecomputeMoodAndModifiers(TechnicianState& tech, const EconomyState& econ, int characterId = 0);
+void RecomputeMoodAndModifiers(TechnicianState& tech, const EconomyState& econ, int characterId = 0, int spouseId = 0);
+
+// Effective discount/perk-aware pricing helpers (shared by UI modals and sim)
+double GetEffectiveClinicCost(const GameContext& ctx, int optionId);
+double GetEffectiveEspressoCost(const GameContext& ctx, int itemId);
+double GetEffectiveDinerCost(const GameContext& ctx, int itemId);
+double GetEffectiveRetailCost(const GameContext& ctx, double basePrice);
 
 // 5-Slot Player Backpack Inventory ([1]-[5] Hotbar)
 struct InventoryItemSpec {

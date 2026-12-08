@@ -175,9 +175,14 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
     }
     srv.pendingDeliveryCrates = static_cast<int>(srv.deliveredCrates.size());
 
-    // Live On-Call City IT Helpdesk Ticket dispatch & countdown (calm Day-1 ramp!)
+    // Live On-Call City IT Helpdesk Ticket dispatch & countdown (calm Day-1 ramp + broke/debt emergency rescue!)
     if (!srv.helpdesk.active) {
-        if (srv.totalRequestsIn >= 420.0f && !srv.hackerBreachActive) {
+        const bool emergencyRescue = (ctx.economy.companyMoney < 30.0 && srv.breakerTripped) ||
+                                     (ctx.economy.companyDebt >= 300.0);
+        if ((srv.totalRequestsIn >= 420.0f || emergencyRescue) && !srv.hackerBreachActive) {
+            if (emergencyRescue && srv.helpdeskCooldown > 20.0f) {
+                srv.helpdeskCooldown = 20.0f;
+            }
             srv.helpdeskCooldown -= dt;
             if (srv.helpdeskCooldown <= 0.0f) {
                 TriggerHelpdeskTicket(ctx, -1, audio);
@@ -251,6 +256,8 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
                         "Good news! Our supplier cleared your account for Cooling Fan Banks. You can now order extra fans on the Admin PC to tame heavy loads!");
         checkUnlockBeat(PendingUpgradeKind::HBM, 1u << 1, "HBM Memory Modules",
                         "HBM Memory allocation just opened up! Order HBM Modules on the Admin PC whenever your Compute Cores hit a Memory Bound ceiling.");
+        checkUnlockBeat(PendingUpgradeKind::BATCH_SLOTS, 1u << 2, "Batch Queue Arrays",
+                        "Larger Batch Queue Arrays are now unlocked! Upgrade Batch Slots on the Admin PC to absorb traffic bursts without dropping requests.");
         checkUnlockBeat(PendingUpgradeKind::CLOCK, 1u << 3, "Core Clock Overclocking",
                         "Precision Clock Oscillators are now approved for your lab! Push Core GHz higher - just watch PSU wattage (~Clk^1.5) and 88C silicon heat!");
     }
@@ -292,9 +299,8 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
         srv.bufferTokens -= acceptedReqs;
         droppedReqs = std::max(0.0f, demandedReqs - acceptedReqs);
     } else {
-        const float absorb = std::min(demandedReqs * 0.25f, std::max(0.0f, srv.bufferCapacity - srv.bufferTokens));
-        srv.bufferTokens += absorb;
-        droppedReqs = std::max(0.0f, demandedReqs - absorb);
+        // Downstream queues are saturated or Main Breaker is tripped: all arriving requests are turned away.
+        droppedReqs = demandedReqs;
     }
 
     if (srv.cableBoostTimer > 0.0f) {
@@ -335,8 +341,8 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
     float totalLoadKW = 0.16f + static_cast<float>(activeFans) * 0.024f;
     for (const auto& cl : srv.clusters) {
         if (!cl.unlocked) continue;
-        const int workCores = std::max(1, cl.installedCores - cl.damagedCores);
-        const float busyFactor = (cl.queueTokens > 0.2f) ? 1.0f : 0.35f;
+        const int workCores = std::max(0, cl.installedCores - cl.damagedCores);
+        const float busyFactor = (cl.queueTokens > 0.2f && workCores > 0) ? 1.0f : 0.35f;
         const float ocWattMult = (srv.manualOverclockTimer > 0.0f) ? 1.28f : 1.0f;
         const float clockScale = std::pow(cl.clockGHz / 2.0f, 1.5f);
         totalLoadKW += 0.07f + static_cast<float>(workCores) * 0.072f * clockScale * busyFactor * ocWattMult;
@@ -414,17 +420,23 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
         if (srv.overheatDamageTimer >= 10.0f) {
             srv.overheatDamageTimer = 0.0f;
             bool damagedCore = false;
+            bool burntFan = false;
+            const double repCost = GetHardwareRepairCost(ctx);
             for (auto& cl : srv.clusters) {
                 if (cl.unlocked && (cl.installedCores - cl.damagedCores) > 1) {
                     cl.damagedCores += 1;
                     damagedCore = true;
-                    ctx.ui.toastText = fmt::format("SILICON BURNOUT (>88C)! Core damaged on {} - Repair at Workbench ($45 Corp + 1 Paste)!", cl.id);
+                    ctx.ui.toastText = fmt::format("SILICON BURNOUT (>88C)! Core damaged on {} - Repair at Workbench (${:.0f} Corp + 1 Paste)!", cl.id, repCost);
                     break;
                 }
             }
             if (!damagedCore && (srv.coolingFansInstalled - srv.burntFans) > 1) {
                 srv.burntFans += 1;
-                ctx.ui.toastText = "THERMAL SEIZURE (>88C)! Cooling Fan burnt out - Repair at Workbench ($45 Corp + 1 Paste)!";
+                burntFan = true;
+                ctx.ui.toastText = fmt::format("THERMAL SEIZURE (>88C)! Cooling Fan burnt out - Repair at Workbench (${:.0f} Corp + 1 Paste)!", repCost);
+            }
+            if (!damagedCore && !burntFan) {
+                ctx.ui.toastText = "CRITICAL THERMAL OVERLOAD (>88C)! Clean Radiator or Repaste GPU immediately!";
             }
             ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
             ctx.ui.toastTimer = 5.2f;
@@ -481,7 +493,7 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
             continue;
         }
 
-        const int workCores = std::max(1, cl.installedCores - cl.damagedCores);
+        const int workCores = std::max(0, cl.installedCores - cl.damagedCores);
         cl.rawCoreTokPerSec = static_cast<float>(workCores) * srv.baseCoreRateTokPerGHz * cl.clockGHz;
         const float effHbm = cl.hbmMaxTokPerSec * rdmaHbmMult;
         const float ceiling = std::min(cl.rawCoreTokPerSec, effHbm);
@@ -631,14 +643,23 @@ void UpdateServerSim(GameContext& ctx, const AudioBank& audio, float dt) {
         AddNpcBondXp(ctx, NpcBondId::MAYA, 12, audio, true);
 
         const int nextIdx = (srv.currentJobIndex + 1) % static_cast<int>(GetContracts().size());
-        if (nextIdx == 0) {
-            ctx.campaign.endlessContractCycle += 1;
+        std::string nextLockReason;
+        const bool canAdvance = (nextIdx == 0) || CanSelectContract(ctx, nextIdx, &nextLockReason);
+        if (canAdvance) {
+            if (nextIdx == 0) {
+                ctx.campaign.endlessContractCycle += 1;
+            }
+            ApplyJobSpec(srv, nextIdx);
+            ctx.ui.toastText = fmt::format("{}CONTRACT COMPLETE! +${:.0f} Corp & +${:.0f} Pers -> Next: {}",
+                                           goldSla ? "GOLD SLA (1.5x)! " : "",
+                                           bonusCompany, bonusPersonal, srv.jobName);
+        } else {
+            // Stay on current contract until prerequisites for the next tier are satisfied
+            ctx.ui.toastText = fmt::format("{}CONTRACT COMPLETE! +${:.0f} Corp & +${:.0f} Pers (Next locked: {})",
+                                           goldSla ? "GOLD SLA (1.5x)! " : "",
+                                           bonusCompany, bonusPersonal, nextLockReason);
         }
-        ApplyJobSpec(srv, nextIdx);
         audio.PlayCoin();
-        ctx.ui.toastText = fmt::format("{}CONTRACT COMPLETE! +${:.0f} Corp & +${:.0f} Pers -> Next: {}",
-                                       goldSla ? "GOLD SLA (1.5x)! " : "",
-                                       bonusCompany, bonusPersonal, srv.jobName);
         ctx.ui.toastColor = goldSla ? TextureStyleSpec::SCHEM_AMBER : TextureStyleSpec::SCHEM_GREEN;
         ctx.ui.toastTimer = 4.8f;
         NotifyContractCompleted(ctx, audio);
@@ -885,7 +906,10 @@ bool BuyRoomTierUpgrade(GameContext& ctx, const AudioBank& audio) {
     if (!SpendCompany(ctx, cost, audio)) return false;
     const int nextTier = ctx.world.datacenterRoomTier + 1;
     RebuildDatacenterTier(ctx.world, nextTier, &ctx.server);
-    ctx.server.pendingDeliveryCrates += 1;
+    ctx.server.deliveredCrates.push_back({
+        PendingUpgradeKind::INSTALL_CRATE, 0, "Bonus Tier Expansion Core Crate", 0.0f
+    });
+    ctx.server.pendingDeliveryCrates = static_cast<int>(ctx.server.deliveredCrates.size());
     ctx.ui.toastText = fmt::format("Datacenter Expanded to Tier {}! Hardware Crate delivered on mat.", nextTier);
     ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
     ctx.ui.toastTimer = 3.5f;
@@ -944,10 +968,16 @@ bool SelectContract(GameContext& ctx, int contractIdx, const AudioBank& audio) {
         ctx.ui.toastTimer = 3.2f;
         return false;
     }
+    const int prevIdx = ctx.server.currentJobIndex;
     ApplyJobSpec(ctx.server, contractIdx);
     ctx.server.jobRequestsCompleted = 0.0f;
     ctx.campaign.contractSla01 = 1.0f;
-    RecordPlayerAction(ctx, 8.0f);
+    static double sLastContractActionSimTime = -100.0;
+    if (contractIdx != prevIdx &&
+        (ctx.simTime < sLastContractActionSimTime || (ctx.simTime - sLastContractActionSimTime) >= 15.0)) {
+        RecordPlayerAction(ctx, 8.0f);
+        sLastContractActionSimTime = ctx.simTime;
+    }
     audio.PlayClick();
     ctx.ui.toastText = fmt::format("Switched Contract -> {} (${:.3f} /TOK)",
                                    ctx.server.jobName, ctx.server.billingRatePerTok);
@@ -968,6 +998,10 @@ void ChargeCompanyPenaltyOrBill(GameContext& ctx, double amount, bool isPowerBil
         ctx.economy.companyMoney = 0.0;
         ctx.economy.companyDebt = std::min(800.0, ctx.economy.companyDebt + shortfall);
     }
+}
+
+double GetHardwareRepairCost(const GameContext& ctx) {
+    return std::round(45.0 * static_cast<double>(GetDifficultySpec(ctx.profile.difficulty).upgradeCostMult));
 }
 
 bool HasDamagedHardware(const GameContext& ctx) {
@@ -997,7 +1031,7 @@ bool RepairDamagedHardware(GameContext& ctx, const AudioBank& audio) {
         ctx.ui.toastTimer = 3.8f;
         return false;
     }
-    const double repairCost = std::round(45.0 * static_cast<double>(GetDifficultySpec(ctx.profile.difficulty).upgradeCostMult));
+    const double repairCost = GetHardwareRepairCost(ctx);
     if (ctx.economy.companyMoney + 0.001 < repairCost) {
         audio.PlayAlert();
         ctx.ui.toastText = fmt::format("Need ${:.0f} Corp to replace burnt silicon/fan (or take Emergency Credit on Admin PC)!", repairCost);
@@ -1045,6 +1079,15 @@ bool BuySparePartPack(GameContext& ctx, int partKind, const AudioBank& audio) {
         ctx.economy.companyMoney = 0.0;
         ctx.economy.companyDebt += shortAmt;
         onCredit = true;
+    } else if (partKind == 0 && ctx.server.breakerTripped && ctx.server.spareFuses == 0) {
+        // Last-resort soft-lock bailout: Marcus fronts 1 single emergency fuse so the player can always restart the breaker!
+        ctx.server.spareFuses += 1;
+        ctx.economy.companyDebt = std::min(800.0, ctx.economy.companyDebt + 10.0);
+        audio.PlayCashRegister();
+        ctx.ui.toastText = "EMERGENCY BAILOUT: Marcus fronted +1 Breaker Fuse (+$10 Debt) so you can reboot!";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
+        ctx.ui.toastTimer = 4.2f;
+        return true;
     } else {
         audio.PlayAlert();
         ctx.ui.toastText = fmt::format("Need ${:.0f} Corp (Credit Limit $500 reached)!", price);
@@ -1205,26 +1248,30 @@ float GetPendingUpgradeCost(const GameContext& ctx, PendingUpgradeKind kind, int
     const auto& cl = ctx.server.clusters[static_cast<size_t>(ci)];
     const auto diff = ctx.profile.difficulty;
     const float saleMult = GetFinalUpgradeCostMultiplier(ctx);
+    const int qAll = CountQueuedOrdersOfKind(ctx, kind);
+    const int qCl = CountQueuedOrdersOfKind(ctx, kind, ci);
     float base = 0.0f;
     switch (kind) {
-        case PendingUpgradeKind::UPLINK:         base = GetEffectiveUpgradeCost(GetUplinkUpgradeCost(ctx.server.uplinkLevel), diff); break;
-        case PendingUpgradeKind::TOKENIZER:      base = GetEffectiveUpgradeCost(GetTokenizerUpgradeCost(ctx.server.tokenizerLevel), diff); break;
-        case PendingUpgradeKind::BATCH_SLOTS:    base = GetEffectiveUpgradeCost(GetBatchSlotsUpgradeCost(ctx.server.batchSlotLevel), diff); break;
+        case PendingUpgradeKind::UPLINK:         base = GetEffectiveUpgradeCost(GetUplinkUpgradeCost(ctx.server.uplinkLevel + qAll), diff); break;
+        case PendingUpgradeKind::TOKENIZER:      base = GetEffectiveUpgradeCost(GetTokenizerUpgradeCost(ctx.server.tokenizerLevel + qAll), diff); break;
+        case PendingUpgradeKind::BATCH_SLOTS:    base = GetEffectiveUpgradeCost(GetBatchSlotsUpgradeCost(ctx.server.batchSlotLevel + qAll), diff); break;
         case PendingUpgradeKind::UNLOCK_CLUSTER: base = GetEffectiveUpgradeCost(GetClusterUnlockCost(ci), diff); break;
         case PendingUpgradeKind::CLUSTER_CORE:
             base = cl.unlocked
-                   ? GetEffectiveUpgradeCost(GetCoreUpgradeCost(cl.installedCores), diff)
+                   ? GetEffectiveUpgradeCost(GetCoreUpgradeCost(cl.installedCores + qCl), diff)
                    : GetEffectiveUpgradeCost(GetClusterUnlockCost(ci), diff);
             break;
-        case PendingUpgradeKind::HBM:            base = GetEffectiveUpgradeCost(GetHbmUpgradeCost(cl.hbmLevel), diff); break;
-        case PendingUpgradeKind::CLOCK:          base = GetEffectiveUpgradeCost(GetClockUpgradeCost(cl.clockLevel), diff); break;
-        case PendingUpgradeKind::PSU:            base = GetEffectiveUpgradeCost(GetPsuUpgradeCost(ctx.server.psuLevel), diff); break;
-        case PendingUpgradeKind::COOLING_FAN:
-            base = (ctx.server.coolingFansInstalled >= 8)
-                   ? GetEffectiveUpgradeCost(GetFanUpgradeCost(ctx.server.coolingFansInstalled + ctx.server.radiatorLevel), diff)
-                   : GetEffectiveUpgradeCost(GetFanUpgradeCost(ctx.server.coolingFansInstalled), diff);
+        case PendingUpgradeKind::HBM:            base = GetEffectiveUpgradeCost(GetHbmUpgradeCost(cl.hbmLevel + qCl), diff); break;
+        case PendingUpgradeKind::CLOCK:          base = GetEffectiveUpgradeCost(GetClockUpgradeCost(cl.clockLevel + qCl), diff); break;
+        case PendingUpgradeKind::PSU:            base = GetEffectiveUpgradeCost(GetPsuUpgradeCost(ctx.server.psuLevel + qAll), diff); break;
+        case PendingUpgradeKind::COOLING_FAN: {
+            const int effFans = ctx.server.coolingFansInstalled + qAll;
+            base = (effFans >= 8)
+                   ? GetEffectiveUpgradeCost(GetFanUpgradeCost(effFans + ctx.server.radiatorLevel), diff)
+                   : GetEffectiveUpgradeCost(GetFanUpgradeCost(effFans), diff);
             break;
-        case PendingUpgradeKind::ROOM_TIER:      base = GetEffectiveUpgradeCost(GetRoomTierCost(ctx.world.datacenterRoomTier), diff); break;
+        }
+        case PendingUpgradeKind::ROOM_TIER:      base = GetEffectiveUpgradeCost(GetRoomTierCost(ctx.world.datacenterRoomTier + qAll), diff); break;
         case PendingUpgradeKind::INSTALL_CRATE:  return 0.0f;
         default:                                 return 0.0f;
     }
@@ -1279,17 +1326,20 @@ bool ApplyPendingHardwareUpgrade(GameContext& ctx, PendingUpgradeKind kind, int 
     if (kind == PendingUpgradeKind::INSTALL_CRATE) {
         if (ctx.tech.heldItem != HeldItemKind::HARDWARE_CRATE) return false;
         ctx.tech.heldItem = HeldItemKind::NONE;
-        auto& cl = ctx.server.clusters[static_cast<size_t>(ci)];
+        int targetCi = ci;
+        if (!ctx.server.clusters[static_cast<size_t>(targetCi)].unlocked) {
+            targetCi = 0;
+        }
+        auto& cl = ctx.server.clusters[static_cast<size_t>(targetCi)];
+        const int tierCoreCap = (ctx.world.datacenterRoomTier >= 4) ? 12 : (ctx.world.datacenterRoomTier >= 3 ? 9 : 6);
+        const int maxAllowed = std::min(cl.maxCores, tierCoreCap);
         bool rackTopologyChanged = false;
-        if (!cl.unlocked) {
-            cl.unlocked = true;
-            cl.installedCores = 2;
-            rackTopologyChanged = true;
-        } else if (cl.installedCores < cl.maxCores) {
+        if (cl.unlocked && cl.installedCores < maxAllowed) {
             cl.installedCores += 1;
             if (cl.installedCores == 6) rackTopologyChanged = true;
         } else {
             cl.hbmMaxTokPerSec += 55.0f;
+            ctx.server.currentTempC = std::max(ctx.server.ambientTempC + 4.0f, ctx.server.currentTempC - 5.0f);
         }
         if (rackTopologyChanged) {
             RebuildDatacenterTier(ctx.world, ctx.world.datacenterRoomTier, &ctx.server);
@@ -1476,8 +1526,9 @@ bool CanOrderHardwareUpgrade(const GameContext& ctx, PendingUpgradeKind kind, in
     const int ci = std::clamp(clusterIdx, 0, 2);
     const auto& cl = ctx.server.clusters[static_cast<size_t>(ci)];
 
-    // 1. Overdraft Debt Freeze: Heavy unpaid debt blocks new expansion until paid down!
-    if (ctx.economy.companyDebt >= 300.0) {
+    // 1. Overdraft Debt Freeze: Heavy unpaid debt blocks expansion until paid down (PSU & Cooling exempt so you can stabilize!)
+    const bool exemptSafety = (kind == PendingUpgradeKind::PSU || kind == PendingUpgradeKind::COOLING_FAN);
+    if (ctx.economy.companyDebt >= 300.0 && !exemptSafety) {
         if (outReason) *outReason = "DEBT FREEZE ($300+): Repay Debt on Tab 3 first!";
         return false;
     }
@@ -1559,8 +1610,23 @@ bool CanOrderHardwareUpgrade(const GameContext& ctx, PendingUpgradeKind kind, in
 
     if (!CanAffordPendingUpgrade(ctx, kind, clusterIdx, outReason)) return false;
 
-    if (kind == PendingUpgradeKind::UNLOCK_CLUSTER && CountQueuedOrdersOfKind(ctx, kind, ci) > 0) {
+    if (kind == PendingUpgradeKind::UNLOCK_CLUSTER &&
+        (cl.unlocked || CountQueuedOrdersOfKind(ctx, PendingUpgradeKind::UNLOCK_CLUSTER, ci) > 0 ||
+         CountQueuedOrdersOfKind(ctx, PendingUpgradeKind::CLUSTER_CORE, ci) > 0)) {
+        if (outReason) *outReason = cl.unlocked
+            ? fmt::format("Cluster {} is already unlocked!", cl.id)
+            : fmt::format("Cluster {} Unlock Crate is already ordered / waiting!", cl.id);
+        return false;
+    }
+    if (kind == PendingUpgradeKind::CLUSTER_CORE && !cl.unlocked &&
+        (CountQueuedOrdersOfKind(ctx, PendingUpgradeKind::UNLOCK_CLUSTER, ci) > 0 ||
+         CountQueuedOrdersOfKind(ctx, PendingUpgradeKind::CLUSTER_CORE, ci) > 0)) {
         if (outReason) *outReason = fmt::format("Cluster {} Unlock Crate is already ordered / waiting!", cl.id);
+        return false;
+    }
+    if (kind == PendingUpgradeKind::COOLING_FAN &&
+        (ctx.server.coolingFansInstalled + std::max(0, ctx.server.radiatorLevel - 1) + CountQueuedOrdersOfKind(ctx, kind) >= 14)) {
+        if (outReason) *outReason = "Cooling Fan & Liquid Radiator bank already queued to Max!";
         return false;
     }
     if (kind == PendingUpgradeKind::TOKENIZER &&
@@ -1729,22 +1795,26 @@ bool CompleteCarriedHardwareInstall(GameContext& ctx, int rank, const AudioBank&
             appliedMsg = fmt::format("Datacenter Tier {}", ctx.world.datacenterRoomTier);
             break;
         case PendingUpgradeKind::INSTALL_CRATE: {
-            const int targetCi = std::clamp(ctx.server.selectedClusterIdx, 0, 2);
+            // Respect order target cluster, fall back to unlocked C1 if locked, and enforce Room Tier core cap!
+            int targetCi = std::clamp(ord.clusterIdx, 0, 2);
+            if (!ctx.server.clusters[static_cast<size_t>(targetCi)].unlocked) {
+                targetCi = 0;
+            }
             auto& cl = ctx.server.clusters[static_cast<size_t>(targetCi)];
+            const int tierCoreCap = (ctx.world.datacenterRoomTier >= 4) ? 12 : (ctx.world.datacenterRoomTier >= 3 ? 9 : 6);
+            const int maxAllowed = std::min(cl.maxCores, tierCoreCap);
             bool topoChanged = false;
-            if (!cl.unlocked) {
-                cl.unlocked = true;
-                cl.installedCores = 2;
-                topoChanged = true;
-            } else if (cl.installedCores < cl.maxCores) {
+            if (cl.unlocked && cl.installedCores < maxAllowed) {
                 cl.installedCores += 1;
                 if (cl.installedCores == 6) topoChanged = true;
+                appliedMsg = fmt::format("Core Crate -> {} ({}/{} Cores)", cl.id, cl.installedCores, cl.maxCores);
             } else {
                 cl.hbmMaxTokPerSec += 55.0f;
+                ctx.server.currentTempC = std::max(ctx.server.ambientTempC + 4.0f, ctx.server.currentTempC - 5.0f);
+                appliedMsg = fmt::format("{} Cap Full -> +55 TOK/s HBM Module", cl.id);
             }
             if (topoChanged) RebuildDatacenterTier(ctx.world, ctx.world.datacenterRoomTier, &ctx.server);
             ctx.economy.personalMoney += 25.0;
-            appliedMsg = fmt::format("Core Crate -> {}", cl.id);
             notifyCrate = true;
             break;
         }

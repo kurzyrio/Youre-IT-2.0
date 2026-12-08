@@ -99,6 +99,10 @@ void UpdateAndRenderScreenFade(sf::RenderTarget& target, GameContext& ctx, const
                 ctx.appScreen = ui.pendingAppScreen;
                 ctx.ui.modalAnimTimer = 0.0f;
                 ctx.ui.tabAnimTimer = 0.0f;
+                if (ctx.appScreen == AppScreen::PLAYING) {
+                    ctx.smoothCamTarget = {ctx.tech.pos.x, ctx.tech.pos.y - 14.0f};
+                    ctx.smoothZoom = ctx.targetZoom;
+                }
             }
             ui.screenFadeDir = -1;
         }
@@ -180,9 +184,10 @@ bool DrawHearthButton(sf::RenderTarget& target, GameContext& ctx, const AssetPac
                       const sf::FloatRect& bounds, const std::string& label,
                       bool enabled, bool highlighted) {
     const sf::Vector2f mouse = ctx.input.mouseScreenPos;
-    const bool hovered = enabled && math::RectContains(bounds, mouse);
+    const bool interactive = enabled && !ctx.ui.blockModalInputThisFrame;
+    const bool hovered = interactive && math::RectContains(bounds, mouse);
     const bool down = hovered && ctx.input.mouseLeftDown;
-    const bool clicked = hovered && ctx.input.mouseLeftReleased;
+    const bool clicked = hovered && ctx.input.mouseLeftReleased && !ctx.input.uiConsumedClick;
 
     const sf::Texture* tex = &assets.uiBtnNormal;
     sf::Color textCol = TextureStyleSpec::UI_INK;
@@ -400,30 +405,37 @@ void DrawWorldSpeechBubble(sf::RenderTarget& target, const AssetPack& assets,
 void DrawPixelTextInput(sf::RenderTarget& target, GameContext& ctx, const AssetPack& assets,
                         const AudioBank& audio, const sf::FloatRect& bounds,
                         std::string& value, size_t maxLen, int fieldId, const std::string& placeholder) {
-    const bool hovered = math::RectContains(bounds, ctx.input.mouseScreenPos);
-    if (hovered && ctx.input.mouseLeftReleased) {
+    const bool hovered = !ctx.ui.blockModalInputThisFrame && math::RectContains(bounds, ctx.input.mouseScreenPos);
+    if (hovered && ctx.input.mouseLeftReleased && !ctx.input.uiConsumedClick) {
         ctx.ui.activeTextField = fieldId;
         ctx.input.uiConsumedClick = true;
         audio.PlayClick();
     }
     const bool focused = (ctx.ui.activeTextField == fieldId);
     if (focused) {
-        if (ctx.input.backspacePressed && !value.empty()) {
-            value.pop_back();
-            audio.PlayTypeBlip();
-        }
-        for (char ch : ctx.input.textEntered) {
-            if (value.size() < maxLen) {
-                if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
-                    (ch >= '0' && ch <= '9') || ch == ' ' || ch == '-' || ch == '_' || ch == '.' || ch == '!') {
-                    value.push_back(ch);
-                    audio.PlayTypeBlip();
+        if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Escape)) {
+            ctx.ui.activeTextField = -1;
+            ctx.input.ConsumeKey(sf::Keyboard::Key::Escape);
+            audio.PlayClick();
+        } else {
+            if (ctx.input.backspacePressed && !value.empty()) {
+                value.pop_back();
+                audio.PlayTypeBlip();
+            }
+            for (char ch : ctx.input.textEntered) {
+                if (value.size() < maxLen) {
+                    if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                        (ch >= '0' && ch <= '9') || ch == ' ' || ch == '-' || ch == '_' || ch == '.' || ch == '!') {
+                        value.push_back(ch);
+                        audio.PlayTypeBlip();
+                    }
                 }
             }
-        }
-        if (ctx.input.enterPressed) {
-            ctx.ui.activeTextField = -1;
-            audio.PlayClick();
+            if (ctx.input.enterPressed) {
+                ctx.ui.activeTextField = -1;
+                ctx.input.ConsumeKey(sf::Keyboard::Key::Enter);
+                audio.PlayClick();
+            }
         }
     }
 
@@ -431,13 +443,29 @@ void DrawPixelTextInput(sf::RenderTarget& target, GameContext& ctx, const AssetP
     DrawRectOutline(target, bounds, 2.0f,
                     focused ? TextureStyleSpec::SCHEM_AMBER : TextureStyleSpec::UI_MAHOGANY);
 
-    const std::string display = value.empty() ? placeholder : value;
+    const float maxTextW = std::max(20.0f, bounds.size.x - 24.0f);
+    std::string display = value.empty() ? placeholder : value;
+    if (!value.empty() && MeasureUiTextW(assets, display, 16.0f) > maxTextW) {
+        // Trim left characters while focused (scroll tail) or right characters with "..." when unfocused
+        if (focused) {
+            size_t start = 1;
+            while (start < display.size() && MeasureUiTextW(assets, display.substr(start), 16.0f) > maxTextW) {
+                ++start;
+            }
+            display = display.substr(start);
+        } else {
+            while (display.size() > 1 && MeasureUiTextW(assets, display + ".", 16.0f) > maxTextW) {
+                display.pop_back();
+            }
+            display += ".";
+        }
+    }
     const sf::Color textCol = value.empty() ? sf::Color{156, 128, 104, 255} : TextureStyleSpec::UI_INK;
     DrawUiText(target, assets, display, bounds.position.x + 12.0f,
                bounds.position.y + (bounds.size.y - 16.0f) * 0.5f, 16.0f, textCol);
 
     if (focused && (static_cast<int>(ctx.ui.uiAnimTime * 2.4f) % 2 == 0)) {
-        const float cx = bounds.position.x + 13.0f + MeasureUiTextW(assets, value, 16.0f);
+        const float cx = bounds.position.x + 13.0f + (value.empty() ? 0.0f : MeasureUiTextW(assets, display, 16.0f));
         DrawFilledRect(target,
                        {{std::min(bounds.position.x + bounds.size.x - 10.0f, cx), bounds.position.y + 8.0f},
                         {2.0f, bounds.size.y - 16.0f}},

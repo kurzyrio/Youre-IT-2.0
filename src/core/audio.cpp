@@ -1062,10 +1062,15 @@ float AudioBank::NextPitchJitter(float minP, float maxP) const {
 }
 
 void AudioBank::PlayBuffer(const sf::SoundBuffer& buf, float pitch, float volume01) const {
-    if (!initialized || buf.getSampleCount() == 0u) return;
+    if (!initialized || buf.getSampleCount() == 0u || sfxGain <= 0.001f) return;
 
-    while (!activeVoices.empty() && activeVoices.front().getStatus() == sf::Sound::Status::Stopped) {
-        activeVoices.pop_front();
+    // Reap ALL stopped voices so one long fanfare never blocks short footsteps/clicks from freeing slots
+    for (auto it = activeVoices.begin(); it != activeVoices.end();) {
+        if (it->getStatus() == sf::Sound::Status::Stopped) {
+            it = activeVoices.erase(it);
+        } else {
+            ++it;
+        }
     }
     if (activeVoices.size() >= kMaxPolyVoices) {
         activeVoices.front().stop();
@@ -1240,7 +1245,7 @@ void AudioBank::PlayVoiceBlip(int portraitId, int spouseId) const {
     else if (portraitId == 12) basePitch = 1.10f; // Dr. Vance (crisp clear)
     else if (portraitId == 13) basePitch = 0.94f; // Sam / Marcus (friendly mid)
     else if (portraitId == 14) basePitch = 1.38f; // Zero-Day Vex (sharp glitch)
-    else if (portraitId < 0)   basePitch = 1.54f; // Bit the Server Cat (chirp!)
+    else if (portraitId == -2) basePitch = 1.54f; // Bit the Server Cat (chirp!)
     PlayBuffer(bufTypeBlip, basePitch * NextPitchJitter(0.94f, 1.08f), 0.64f);
 }
 
@@ -1277,7 +1282,11 @@ void AudioBank::UpdateDatacenterHum(bool inDatacenter, bool breakerTripped, floa
     const float targetVol = (inDatacenter && !breakerTripped)
                             ? (0.045f + 0.085f * std::clamp(fanRpmRatio, 0.1f, 1.2f)) * sfxGain
                             : 0.0f;
-    fanHumVol = math::Lerp(fanHumVol, targetVol, std::clamp(dt * 4.0f, 0.0f, 1.0f));
+    if (sfxGain <= 0.001f) {
+        fanHumVol = 0.0f;
+    } else {
+        fanHumVol = math::Lerp(fanHumVol, targetVol, std::clamp(dt * 4.0f, 0.0f, 1.0f));
+    }
     if (fanHumVol > 0.008f) {
         if (fanHumVoice->getStatus() != sf::Sound::Status::Playing) {
             fanHumVoice->play();
@@ -1290,10 +1299,21 @@ void AudioBank::UpdateDatacenterHum(bool inDatacenter, bool breakerTripped, floa
 }
 
 void AudioBank::UpdateMusic(AppScreen screen, float bgmVolume01, float sfxVolume01, float dt,
-                            bool breachActive, bool inHome, bool isRaining) {
-    bgmGain = std::clamp(bgmVolume01, 0.0f, 1.0f);
-    sfxGain = std::clamp(sfxVolume01, 0.0f, 1.0f);
+                            bool breachActive, bool inHome, bool isRaining,
+                            bool paused, bool windowFocused) {
+    const float focusMult = windowFocused ? 1.0f : 0.0f;
+    bgmGain = std::clamp(bgmVolume01, 0.0f, 1.0f) * focusMult;
+    sfxGain = std::clamp(sfxVolume01, 0.0f, 1.0f) * focusMult;
     if (!initialized) return;
+
+    // Instantly silence playing SFX voices when SFX is muted or window loses focus
+    if (sfxGain <= 0.001f) {
+        for (auto& v : activeVoices) {
+            if (v.getStatus() == sf::Sound::Status::Playing) {
+                v.setVolume(0.0f);
+            }
+        }
+    }
 
     const bool playing = (screen == AppScreen::PLAYING);
     const float targetTitle  = (screen == AppScreen::TITLE_MENU || screen == AppScreen::CHAR_SELECT)
@@ -1302,12 +1322,16 @@ void AudioBank::UpdateMusic(AppScreen screen, float bgmVolume01, float sfxVolume
                              ? ((screen == AppScreen::INTRO_STORY ? 0.32f : 0.22f) * bgmGain) : 0.0f;
     const float targetPlay   = (playing && !inHome && !breachActive) ? (0.24f * bgmGain) : 0.0f;
     const float targetBreach = (playing && breachActive) ? (0.30f * bgmGain) : 0.0f;
-    const float targetRain   = (playing && isRaining) ? (0.14f * sfxGain) : 0.0f;
+    const float targetRain   = (playing && isRaining && !paused) ? (0.14f * sfxGain) : 0.0f;
     const float k = std::clamp(dt * 3.5f, 0.0f, 1.0f);
 
-    auto fadeLoop = [&](std::optional<sf::Sound>& voice, float& curVol, float targetVol) {
+    auto fadeLoop = [&](std::optional<sf::Sound>& voice, float& curVol, float targetVol, bool snapMute) {
         if (!voice.has_value()) return;
-        curVol = math::Lerp(curVol, targetVol, k);
+        if (snapMute) {
+            curVol = 0.0f;
+        } else {
+            curVol = math::Lerp(curVol, targetVol, k);
+        }
         if (curVol > 0.006f) {
             if (voice->getStatus() != sf::Sound::Status::Playing) voice->play();
             voice->setVolume(std::clamp(curVol, 0.0f, 1.0f) * 100.0f);
@@ -1315,11 +1339,13 @@ void AudioBank::UpdateMusic(AppScreen screen, float bgmVolume01, float sfxVolume
             voice->stop();
         }
     };
-    fadeLoop(titleBgmVoice, titleBgmCurVol, targetTitle);
-    fadeLoop(introBgmVoice, introBgmCurVol, targetIntro);
-    fadeLoop(playBgmVoice, playBgmCurVol, targetPlay);
-    fadeLoop(breachBgmVoice, breachBgmCurVol, targetBreach);
-    fadeLoop(rainVoice, rainCurVol, targetRain);
+    const bool snapBgm = (bgmGain <= 0.001f);
+    const bool snapSfx = (sfxGain <= 0.001f);
+    fadeLoop(titleBgmVoice, titleBgmCurVol, targetTitle, snapBgm);
+    fadeLoop(introBgmVoice, introBgmCurVol, targetIntro, snapBgm);
+    fadeLoop(playBgmVoice, playBgmCurVol, targetPlay, snapBgm);
+    fadeLoop(breachBgmVoice, breachBgmCurVol, targetBreach, snapBgm);
+    fadeLoop(rainVoice, rainCurVol, targetRain, snapSfx);
 }
 
 } // namespace yit

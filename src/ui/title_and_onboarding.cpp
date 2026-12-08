@@ -205,6 +205,7 @@ void StartFreshGameAndIntro(GameContext& ctx, const AudioBank& audio, bool skipI
     ctx.ui.activeModal = ActiveModal::NONE;
     ctx.ui.activeTextField = -1;
     ctx.transition = TransitionState{};
+    ctx.lastAutosaveDay = ctx.economy.dayNumber;
 
     if (skipIntro) {
         ctx.world.activeScene = SceneId::EXTERIOR_CITY;
@@ -241,11 +242,17 @@ void RenderSettingsModal(sf::RenderTarget& target, sf::RenderWindow& window, Gam
     DrawNineSlice(target, assets.uiNameplate, plate, 6.0f, 4.0f, 6.0f, 4.0f);
     DrawUiText(target, assets, "Settings", plate.position.x + 16.0f, plate.position.y + 6.0f, 17.0f, sf::Color::White);
 
-    const sf::FloatRect closeBtn{{box.position.x + box.size.x - 86.0f, box.position.y + 12.0f}, {70.0f, 28.0f}};
-    if (DrawHearthButton(target, ctx, assets, closeBtn, "Done", true, false)) {
-        SaveSettingsToDisk(ctx.settings, ctx.borderlessFullscreen);
-        ctx.ui.activeModal = ActiveModal::NONE;
-        audio.PlayClick();
+    const char* doneLbl = ctx.ui.returnToPauseMenu ? "Back [Esc]" : "Done [Esc]";
+    const sf::FloatRect closeBtn{{box.position.x + box.size.x - 110.0f, box.position.y + 12.0f}, {96.0f, 28.0f}};
+    if (DrawHearthButton(target, ctx, assets, closeBtn, doneLbl, true, false)) {
+        CloseActiveModal(ctx, audio);
+        return;
+    }
+    if (!ctx.ui.blockModalInputThisFrame && ctx.ui.modalAnimTimer >= 0.15f &&
+        ctx.input.mouseLeftReleased && !ctx.input.uiConsumedClick &&
+        !math::RectContains(box, ctx.input.mouseScreenPos)) {
+        CloseActiveModal(ctx, audio);
+        return;
     }
 
     const float x0 = box.position.x + 26.0f;
@@ -360,10 +367,24 @@ void UpdateAndRenderTitleMenu(sf::RenderTarget& target, sf::RenderWindow& window
     DrawNineSlice(target, assets.uiPanelFrame, card, 12.0f, 12.0f, 12.0f, 12.0f);
 
     const bool modalOpen = (ctx.ui.activeModal == ActiveModal::SETTINGS_MENU);
+    const bool titleInteractive = !modalOpen && (ctx.ui.screenFadeDir == 0);
     float by = cardY + 22.0f;
     const float bx = cardX + 24.0f;
     const float bw = cardW - 48.0f;
 
+    auto enterCharSelectClean = [&]() {
+        const auto& arch = GetCharacterArchetypes()[static_cast<size_t>(std::clamp(ctx.profile.characterId, 0, 5))];
+        if (ctx.profile.playerName.empty()) ctx.profile.playerName = arch.defaultName;
+        if (ctx.profile.datacenterName.empty()) ctx.profile.datacenterName = "NEXUS LABS";
+        ctx.profile.spouseId = std::clamp(ctx.profile.spouseId, 0, 3);
+        if (ctx.profile.spouseName.empty()) ctx.profile.spouseName = GetSpouseArchetype(ctx.profile.spouseId).defaultName;
+        ctx.ui.charSelectTab = 0;
+        ctx.ui.activeTextField = -1;
+        RequestAppScreenTransition(ctx, AppScreen::CHAR_SELECT, false, false);
+        audio.PlayClick();
+    };
+
+    ctx.ui.blockModalInputThisFrame = !titleInteractive;
     if (hasSave) {
         // Compact saved-shift identity strip above Continue button
         const sf::FloatRect saveStrip{{bx, by}, {bw, 56.0f}};
@@ -381,7 +402,8 @@ void UpdateAndRenderTitleMenu(sf::RenderTarget& target, sf::RenderWindow& window
                    saveStrip.position.x + 60.0f, saveStrip.position.y + 30.0f, 12.0f, {238, 208, 170, 255});
         by += 66.0f;
 
-        if (!modalOpen && DrawHearthButton(target, ctx, assets, {{bx, by}, {bw, 46.0f}}, "Continue Shift", true, true)) {
+        if (DrawHearthButton(target, ctx, assets, {{bx, by}, {bw, 46.0f}}, "Continue Shift", true, true)) {
+            ctx.ui.blockModalInputThisFrame = false;
             if (LoadGameFromDisk(ctx)) {
                 ctx.ui.toastText = fmt::format("Welcome back, {}! Shift resumed at {}.",
                                                ctx.profile.playerName, ctx.profile.datacenterName);
@@ -395,49 +417,43 @@ void UpdateAndRenderTitleMenu(sf::RenderTarget& target, sf::RenderWindow& window
         by += 56.0f;
     }
 
-    if (!modalOpen && DrawHearthButton(target, ctx, assets, {{bx, by}, {bw, 46.0f}}, "New Game", true, !hasSave)) {
-        const auto& arch = GetCharacterArchetypes()[static_cast<size_t>(std::clamp(ctx.profile.characterId, 0, 5))];
-        if (ctx.profile.playerName.empty()) ctx.profile.playerName = arch.defaultName;
-        if (ctx.profile.datacenterName.empty()) ctx.profile.datacenterName = "NEXUS LABS";
-        ctx.profile.spouseId = std::clamp(ctx.profile.spouseId, 0, 3);
-        if (ctx.profile.spouseName.empty()) ctx.profile.spouseName = GetSpouseArchetype(ctx.profile.spouseId).defaultName;
-        ctx.ui.charSelectTab = 0;
-        ctx.ui.activeTextField = -1;
-        RequestAppScreenTransition(ctx, AppScreen::CHAR_SELECT, false, false);
-        audio.PlayClick();
+    if (DrawHearthButton(target, ctx, assets, {{bx, by}, {bw, 46.0f}}, "New Game", true, !hasSave)) {
+        ctx.ui.blockModalInputThisFrame = false;
+        enterCharSelectClean();
         return;
     }
     by += 56.0f;
 
-    if (!modalOpen && DrawHearthButton(target, ctx, assets, {{bx, by}, {bw, 42.0f}}, "Settings", true, false)) {
-        ctx.ui.activeModal = ActiveModal::SETTINGS_MENU;
-        ctx.ui.modalAnimTimer = 0.0f;
-        audio.PlayModalWhoosh(true);
+    if (DrawHearthButton(target, ctx, assets, {{bx, by}, {bw, 42.0f}}, "Settings", true, false)) {
+        ctx.ui.blockModalInputThisFrame = false;
+        SwitchActiveModal(ctx, ActiveModal::SETTINGS_MENU, audio, false);
     }
     by += 52.0f;
 
-    if (!modalOpen && DrawHearthButton(target, ctx, assets, {{bx, by}, {bw, 40.0f}}, "Quit", true, false)) {
+    if (DrawHearthButton(target, ctx, assets, {{bx, by}, {bw, 40.0f}}, "Quit", true, false)) {
+        ctx.ui.blockModalInputThisFrame = false;
         ctx.quitRequested = true;
         audio.PlayClick();
     }
+    ctx.ui.blockModalInputThisFrame = false;
 
-    // Keyboard shortcut on Title Menu (Enter starts default action)
-    if (!modalOpen && ctx.input.enterPressed) {
+    // Keyboard shortcut on Title Menu (Space or Enter starts default action)
+    if (titleInteractive && (ctx.input.enterPressed || ctx.input.IsKeyPressed(sf::Keyboard::Key::Space))) {
+        ctx.input.ConsumeConfirmKeys();
         if (hasSave && LoadGameFromDisk(ctx)) {
             RequestAppScreenTransition(ctx, AppScreen::PLAYING, false, false);
             audio.PlayCoin();
             return;
         }
-        RequestAppScreenTransition(ctx, AppScreen::CHAR_SELECT, false, false);
-        audio.PlayClick();
+        enterCharSelectClean();
         return;
     }
 
     // Clean footer bar
-    const std::string foot = "Click or Press [Enter] to Play";
+    const std::string foot = "Click or Press [Space / Enter] to Play";
     const float fw = MeasureUiTextW(assets, foot, 14.0f);
     DrawUiText(target, assets, foot, (sw - fw) * 0.5f, sh - 34.0f, 14.0f, {251, 236, 203, 235});
-    DrawUiText(target, assets, "v3.2", sw - 52.0f, sh - 32.0f, 13.0f, {220, 210, 194, 210});
+    DrawUiText(target, assets, "v3.3", sw - 52.0f, sh - 32.0f, 13.0f, {220, 210, 194, 210});
 
     if (ctx.ui.activeModal == ActiveModal::SETTINGS_MENU) {
         RenderSettingsModal(target, window, ctx, assets, audio);
@@ -502,8 +518,8 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
         audio.PlaySwitchChar();
     };
 
-    // Keyboard Left/Right stepping & Tab switching when not typing in a text box
-    if (ctx.ui.activeTextField == -1) {
+    // Keyboard Left/Right stepping, Tab switching, Back & Confirm when not typing in a text box
+    if (ctx.ui.activeTextField == -1 && ctx.ui.screenFadeDir == 0) {
         if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Left) || ctx.input.IsKeyPressed(sf::Keyboard::Key::A)) {
             if (spouseTab) selectSpouse(ctx.profile.spouseId - 1);
             else selectCharacter(ctx.profile.characterId - 1);
@@ -516,7 +532,13 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
             ctx.ui.charSelectTab = nextTab;
             audio.PlayClick();
         } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Escape)) {
+            ctx.input.ConsumeKey(sf::Keyboard::Key::Escape);
             RequestAppScreenTransition(ctx, AppScreen::TITLE_MENU, false, false);
+            audio.PlayClick();
+            return;
+        } else if (ctx.input.enterPressed) {
+            ctx.input.ConsumeConfirmKeys();
+            RequestAppScreenTransition(ctx, AppScreen::INTRO_STORY, true, false);
             audio.PlayClick();
             return;
         }
@@ -557,8 +579,9 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
     // -------------------------------------------------------------------------
     // ROW 1: LIVE ANIMATED STAGE (LEFT) + DOSSIER & PORTRAIT (RIGHT)
     // -------------------------------------------------------------------------
-    const float row1Y = tabY + 46.0f;
-    const float row1H = 224.0f;
+    const bool compactH = (panelH < 660.0f);
+    const float row1Y = tabY + (compactH ? 40.0f : 46.0f);
+    const float row1H = compactH ? 186.0f : 224.0f;
 
     const float arrowW = 44.0f;
     const float stageW = std::round(bodyW * 0.56f) - arrowW * 2.0f - 16.0f;
@@ -568,11 +591,13 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
                                    {arrowW, 56.0f}};
 
     if (DrawHearthButton(target, ctx, assets, leftArrow, "<", true, false)) {
+        ctx.ui.activeTextField = -1;
         if (spouseTab) selectSpouse(sid - 1);
         else selectCharacter(cid - 1);
     }
     DrawMiniPreviewStage(target, ctx, assets, stageRect, cid, sid, spouseTab, ctx.ui.uiAnimTime);
     if (DrawHearthButton(target, ctx, assets, rightArrow, ">", true, false)) {
+        ctx.ui.activeTextField = -1;
         if (spouseTab) selectSpouse(sid + 1);
         else selectCharacter(cid + 1);
     }
@@ -792,9 +817,9 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
         audio.PlaySwitchChar();
     }
 
-    const sf::FloatRect switchBtn{{bodyX + 160.0f, footY}, {182.0f, 40.0f}};
+    const sf::FloatRect switchBtn{{bodyX + 160.0f, footY}, {198.0f, 40.0f}};
     if (DrawHearthButton(target, ctx, assets, switchBtn,
-                         spouseTab ? "< Technician Tab" : "Customize Spouse >", true, false)) {
+                         spouseTab ? "< Technician [Tab]" : "Spouse & Home [Tab] >", true, false)) {
         const int nextTab = spouseTab ? 0 : 1;
         TriggerTabTransition(ctx.ui, nextTab, ctx.ui.charSelectTab);
         ctx.ui.charSelectTab = nextTab;
@@ -802,14 +827,14 @@ void UpdateAndRenderCharSelect(sf::RenderTarget& target, GameContext& ctx,
         audio.PlayClick();
     }
 
-    if (DrawHearthButton(target, ctx, assets, {{bodyX + bodyW - 354.0f, footY}, {120.0f, 40.0f}}, "Back", true, false)) {
+    if (DrawHearthButton(target, ctx, assets, {{bodyX + bodyW - 376.0f, footY}, {132.0f, 40.0f}}, "Back [Esc]", true, false)) {
         ctx.ui.activeTextField = -1;
         RequestAppScreenTransition(ctx, AppScreen::TITLE_MENU, false, false);
         audio.PlayClick();
         return;
     }
 
-    if (DrawHearthButton(target, ctx, assets, {{bodyX + bodyW - 222.0f, footY}, {222.0f, 40.0f}}, "Start Shift ->", true, true)) {
+    if (DrawHearthButton(target, ctx, assets, {{bodyX + bodyW - 232.0f, footY}, {232.0f, 40.0f}}, "Start Shift [Enter] ->", true, true)) {
         RequestAppScreenTransition(ctx, AppScreen::INTRO_STORY, true, false);
         audio.PlayClick();
         return;

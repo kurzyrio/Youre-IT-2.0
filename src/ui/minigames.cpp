@@ -364,15 +364,14 @@ void FinalizeCircuitFix(GameContext& ctx, int rank, const AudioBank& audio) {
     mg.resultRank = std::clamp(rank, 1, 3);
     mg.resultTimer = 1.9f;
 
-    const double capBonus = mg.pcbBonusPowered ? 12.0 : 0.0;
+    const bool isInstall = (mg.pendingUpgrade != PendingUpgradeKind::NONE &&
+                            ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE &&
+                            ctx.tech.carriedOrder.kind == mg.pendingUpgrade);
+    const double capBonus = (mg.pcbBonusPowered && (isInstall || mg.pcbIsFiber)) ? 12.0 : 0.0;
     if (capBonus > 0.5) {
         ctx.economy.personalMoney += capBonus;
         audio.PlayFanfare();
     }
-
-    const bool isInstall = (mg.pendingUpgrade != PendingUpgradeKind::NONE &&
-                            ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE &&
-                            ctx.tech.carriedOrder.kind == mg.pendingUpgrade);
     if (isInstall) {
         CompleteCarriedHardwareInstall(ctx, mg.resultRank, audio);
         const char rc = (mg.resultRank >= 3) ? 'S' : ((mg.resultRank == 2) ? 'A' : 'B');
@@ -497,9 +496,23 @@ void FinalizeThermalPaste(GameContext& ctx, int rank, const AudioBank& audio) {
         return;
     }
 
-    if (!(ctx.server.helpdesk.active && ctx.server.helpdesk.kind == 3) && ctx.server.thermalPasteTubes > 0) {
+    const bool isTicket = (ctx.server.helpdesk.active && ctx.server.helpdesk.kind == 3);
+    if (!isTicket && ctx.server.thermalPasteTubes > 0) {
         ctx.server.thermalPasteTubes -= 1;
     }
+
+    audio.PlayRepair();
+    audio.PlayCoin();
+    NotifyThermalRepasted(ctx, audio);
+    NotifyMinigameCompleted(ctx, mg.resultRank, audio);
+    const char rc = (mg.resultRank >= 3) ? 'S' : ((mg.resultRank == 2) ? 'A' : 'B');
+    if (isTicket) {
+        CompleteHelpdeskTicket(ctx, mg.resultRank, audio);
+        mg.resultHeadline = fmt::format("{}-RANK CTO DEMO REPASTE!", rc);
+        mg.resultRewardLine = fmt::format("Helpdesk Ticket Closed  |  -{:.0f}C & 95s Heat Shield!", coolDrop);
+        return;
+    }
+
     double streakBonus = 0.0;
     RegisterOpsStreak(ctx, {ctx.tech.pos.x, ctx.tech.pos.y - 42.0f}, audio, &streakBonus);
     const double baseTip = (mg.resultRank >= 3) ? 28.0 : ((mg.resultRank == 2) ? 20.0 : 14.0);
@@ -509,15 +522,6 @@ void FinalizeThermalPaste(GameContext& ctx, int rank, const AudioBank& audio) {
     RecordPlayerAction(ctx, (mg.resultRank >= 3) ? 28.0f : 20.0f);
     RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
 
-    audio.PlayRepair();
-    audio.PlayCoin();
-    NotifyThermalRepasted(ctx, audio);
-    NotifyMinigameCompleted(ctx, mg.resultRank, audio);
-    if (ctx.server.helpdesk.active && ctx.server.helpdesk.kind == 3) {
-        CompleteHelpdeskTicket(ctx, mg.resultRank, audio);
-    }
-
-    const char rc = (mg.resultRank >= 3) ? 'S' : ((mg.resultRank == 2) ? 'A' : 'B');
     mg.resultHeadline = fmt::format("{}-RANK THERMAL REPASTE!", rc);
     mg.resultRewardLine = fmt::format("-{:.0f}C Temp  |  -22% Heat Shield ({:.0f}s)  |  +${:.0f} Pers Tip",
                                       coolDrop, ctx.server.thermalPasteShieldTimer, tip);
@@ -538,8 +542,15 @@ void FinalizeCableRouting(GameContext& ctx, int rank, const AudioBank& audio) {
     const bool isInstall = (mg.pendingUpgrade != PendingUpgradeKind::NONE &&
                             ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE &&
                             ctx.tech.carriedOrder.kind == mg.pendingUpgrade);
+    const bool wasBoostActive = (ctx.server.cableBoostTimer > 15.0f);
+    const bool isTicket = (mg.cableForTicket && ctx.server.helpdesk.active && ctx.server.helpdesk.kind <= 2);
 
-    ctx.server.fiberLoose = false;
+    if (isInstall) {
+        ctx.server.fiberLoose = false;
+    } else if (ctx.server.fiberLoose && ctx.server.fiberPatchKits > 0) {
+        ctx.server.fiberLoose = false;
+        ctx.server.fiberPatchKits -= 1;
+    }
     ctx.server.cableBoostTimer = (mg.resultRank >= 3) ? 80.0f : ((mg.resultRank == 2) ? 65.0f : 45.0f);
 
     if (isInstall) {
@@ -552,30 +563,39 @@ void FinalizeCableRouting(GameContext& ctx, int rank, const AudioBank& audio) {
         return;
     }
 
-    double streakBonus = 0.0;
-    RegisterOpsStreak(ctx, {ctx.tech.pos.x, ctx.tech.pos.y - 42.0f}, audio, &streakBonus);
-    const double baseTip = (mg.resultRank >= 3) ? 26.0 : ((mg.resultRank == 2) ? 19.0 : 13.0);
-    const double tip = std::round(baseTip * (1.0 + streakBonus));
-    ctx.economy.personalMoney += tip;
-    ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 6.0f);
-    RecordPlayerAction(ctx, (mg.resultRank >= 3) ? 28.0f : 20.0f);
-    RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
-
     audio.PlayCircuitSnap();
     audio.PlayCoin();
     NotifyCablesDetangled(ctx, audio);
     NotifyMinigameCompleted(ctx, mg.resultRank, audio);
-    if (mg.cableForTicket && ctx.server.helpdesk.active && ctx.server.helpdesk.kind <= 2) {
+    const char rc = (mg.resultRank >= 3) ? 'S' : ((mg.resultRank == 2) ? 'A' : 'B');
+    if (isTicket) {
         CompleteHelpdeskTicket(ctx, mg.resultRank, audio);
+        mg.resultHeadline = fmt::format("{}-RANK ON-CALL PATCH FIXED!", rc);
+        mg.resultRewardLine = fmt::format("Helpdesk Ticket Closed  |  +18% Output ({:.0f}s)!", ctx.server.cableBoostTimer);
+        return;
     }
 
-    const char rc = (mg.resultRank >= 3) ? 'S' : ((mg.resultRank == 2) ? 'A' : 'B');
+    double tip = 0.0;
+    if (!wasBoostActive) {
+        double streakBonus = 0.0;
+        RegisterOpsStreak(ctx, {ctx.tech.pos.x, ctx.tech.pos.y - 42.0f}, audio, &streakBonus);
+        const double baseTip = (mg.resultRank >= 3) ? 26.0 : ((mg.resultRank == 2) ? 19.0 : 13.0);
+        tip = std::round(baseTip * (1.0 + streakBonus));
+        ctx.economy.personalMoney += tip;
+        ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 6.0f);
+        RecordPlayerAction(ctx, (mg.resultRank >= 3) ? 28.0f : 20.0f);
+        RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
+    }
+
     mg.resultHeadline = fmt::format("{}-RANK PATCH BAY CLEAN!", rc);
-    mg.resultRewardLine = fmt::format("+18% Throughput & -35% Drops ({:.0f}s)  |  +${:.0f} Pers Tip",
-                                      ctx.server.cableBoostTimer, tip);
+    mg.resultRewardLine = (tip > 0.5)
+        ? fmt::format("+18% Output & -35% Drops ({:.0f}s)  |  +${:.0f} Pers Tip", ctx.server.cableBoostTimer, tip)
+        : fmt::format("Boost Refreshed ({:.0f}s) - Wait for timer to earn next tip!", ctx.server.cableBoostTimer);
     SpawnFloatingTextPopup(ctx.world, ctx.world.activeScene, {ctx.tech.pos.x, ctx.tech.pos.y - 36.0f},
                            "+18% CABLE BOOST!", TextureStyleSpec::SCHEM_GREEN);
-    ctx.ui.toastText = fmt::format("Switch Patch Bay Detangled ({}-Rank): +18% Output! +${:.0f} Pers", rc, tip);
+    ctx.ui.toastText = (tip > 0.5)
+        ? fmt::format("Switch Patch Bay Detangled ({}-Rank): +18% Output! +${:.0f} Pers", rc, tip)
+        : fmt::format("Switch Patch Bay Refreshed ({}-Rank): +18% Output ({:.0f}s)!", rc, ctx.server.cableBoostTimer);
     ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
     ctx.ui.toastTimer = 3.4f;
 }
@@ -744,6 +764,23 @@ void DrawBoardSprite(sf::RenderTarget& target, const sf::Texture& tex, const sf:
     target.draw(sp);
 }
 
+void InitThermalPasteBoard(GameContext& ctx, int clusterIdx, const AudioBank& audio) {
+    auto& mg = ctx.minigame;
+    mg = MinigameState{};
+    mg.kind = MinigameKind::THERMAL_PASTE;
+    mg.active = true;
+    mg.pasteClusterIdx = std::clamp(clusterIdx, 0, 2);
+    mg.pasteStage = 0;
+    mg.pasteSpots = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    mg.heatsinkScrews = {false, false, false, false};
+    mg.nextScrewStep = 0;
+    mg.pasteSpills = 0;
+    mg.title = fmt::format("GPU THERMAL PASTE - CLUSTER C{}", mg.pasteClusterIdx + 1);
+    mg.subtitle = "Step 1: Click/Hold (or Space) on all 5 silicon die dots to apply silver paste!";
+    ctx.ui.activeModal = ActiveModal::MINIGAME;
+    audio.PlayRackOpen();
+}
+
 } // namespace
 
 // ============================================================================
@@ -865,20 +902,23 @@ void StartCounterHackMinigame(GameContext& ctx, const AudioBank& audio) {
 }
 
 void StartThermalPasteMinigame(GameContext& ctx, int clusterIdx, const AudioBank& audio) {
-    auto& mg = ctx.minigame;
-    mg = MinigameState{};
-    mg.kind = MinigameKind::THERMAL_PASTE;
-    mg.active = true;
-    mg.pasteClusterIdx = std::clamp(clusterIdx, 0, 2);
-    mg.pasteStage = 0;
-    mg.pasteSpots = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-    mg.heatsinkScrews = {false, false, false, false};
-    mg.nextScrewStep = 0;
-    mg.pasteSpills = 0;
-    mg.title = fmt::format("GPU THERMAL PASTE - CLUSTER C{}", mg.pasteClusterIdx + 1);
-    mg.subtitle = "Step 1: Click/Hold (or Space) on all 5 silicon die dots to apply silver paste!";
-    ctx.ui.activeModal = ActiveModal::MINIGAME;
-    audio.PlayRackOpen();
+    const int ci = std::clamp(clusterIdx, 0, 2);
+    const bool isTicket = (ctx.server.helpdesk.active && ctx.server.helpdesk.kind == 3);
+    if (!isTicket && ctx.server.thermalPasteTubes <= 0) {
+        ctx.ui.toastText = "Out of Thermal Paste Tubes! Restock 3x Paste at Volt & Fin Hardware ($20 Corp).";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
+        ctx.ui.toastTimer = 3.2f;
+        audio.PlayErrorBuzz();
+        return;
+    }
+    if (!isTicket && !ctx.server.clusters[static_cast<size_t>(ci)].unlocked) {
+        ctx.ui.toastText = fmt::format("Cluster C{} is still locked! Select an unlocked cluster to repaste.", ci + 1);
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
+        ctx.ui.toastTimer = 2.8f;
+        audio.PlayErrorBuzz();
+        return;
+    }
+    InitThermalPasteBoard(ctx, ci, audio);
 }
 
 void StartCableRoutingMinigame(GameContext& ctx, bool forTicket, const AudioBank& audio) {
@@ -976,7 +1016,7 @@ bool StartInstallMinigameForOrder(GameContext& ctx, const HardwareOrder& order, 
 
         case PendingUpgradeKind::HBM:
         case PendingUpgradeKind::CLOCK:
-            StartThermalPasteMinigame(ctx, order.clusterIdx, audio);
+            InitThermalPasteBoard(ctx, order.clusterIdx, audio);
             ctx.minigame.title = fmt::format("INSTALL: {}", lbl);
             ctx.minigame.subtitle = "Step 1: Apply 5 silver paste dots on upgraded silicon, then torque coldplate!";
             ctx.minigame.pendingUpgrade = order.kind;
@@ -1017,6 +1057,14 @@ bool StartInstallMinigameForOrder(GameContext& ctx, const HardwareOrder& order, 
 }
 
 void CancelActiveMinigame(GameContext& ctx) {
+    // Refund pre-paid Espresso Pull beans if player cancels before finishing!
+    if (ctx.minigame.active && !ctx.minigame.completed &&
+        ctx.minigame.kind == MinigameKind::COOK_BREW && ctx.minigame.cookIsEspresso) {
+        ctx.economy.personalMoney += 5.0;
+        ctx.ui.toastText = "Espresso pull canceled - $5 Pers refunded.";
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_BLUE;
+        ctx.ui.toastTimer = 2.4f;
+    }
     ctx.minigame.active = false;
     ctx.minigame.kind = MinigameKind::NONE;
     if (ctx.ui.activeModal == ActiveModal::MINIGAME) {
@@ -1053,6 +1101,7 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
         return;
     }
 
+    const bool wasCompletedAtFrameStart = mg.completed;
     const float sw = static_cast<float>(ctx.screenWidth);
     const float sh = static_cast<float>(ctx.screenHeight);
 
@@ -1101,13 +1150,14 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
     // Header bar (title, hacker bust for Counter-Hack, close button)
     const bool isCyber = (mg.kind == MinigameKind::COUNTER_HACK);
     const sf::Color titleCol = isCyber ? TextureStyleSpec::UI_JAM_RED : TextureStyleSpec::UI_INK;
-    DrawUiText(target, assets, mg.title, mx + 26.0f, my + 16.0f, 20.0f, titleCol);
-    DrawUiText(target, assets, mg.subtitle, mx + 26.0f, my + 42.0f, 13.5f, TextureStyleSpec::UI_MAHOGANY);
+    const float titleFs = (isCyber && boardScale < 1.85f) ? 17.0f : 20.0f;
+    DrawUiText(target, assets, mg.title, mx + 26.0f, my + 16.0f, titleFs, titleCol);
+    DrawUiText(target, assets, mg.subtitle, mx + 26.0f, my + 42.0f, 13.0f, TextureStyleSpec::UI_MAHOGANY);
 
-    if (DrawHearthButton(target, ctx, assets, {{mx + modalW - 96.0f, my + 16.0f}, {74.0f, 34.0f}},
-                         mg.completed ? "Done" : "Close")) {
-        audio.PlayClick();
-        CancelActiveMinigame(ctx);
+    const float closeW = 112.0f;
+    if (DrawHearthButton(target, ctx, assets, {{mx + modalW - closeW - 18.0f, my + 16.0f}, {closeW, 34.0f}},
+                         mg.completed ? "Done [Esc]" : "Cancel [Esc]")) {
+        CloseActiveModal(ctx, audio);
         return;
     }
 
@@ -1285,6 +1335,7 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
         // Keyboard cursor support for PCB tiles (Arrow/WASD + Space/E to rotate)
         const bool pcbSpace = ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) ||
                               ctx.input.IsKeyPressed(sf::Keyboard::Key::E);
+        bool pcbKeyConsumed = false;
         if (!mg.completed && !mg.pcbLeverPulled) {
             int cr = mg.pcbCursorIdx / 4;
             int cc = mg.pcbCursorIdx % 4;
@@ -1294,6 +1345,8 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
             if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Up)    || ctx.input.IsKeyPressed(sf::Keyboard::Key::W)) cr = (cr + 2) % 3;
             mg.pcbCursorIdx = cr * 4 + cc;
             if (!mg.pcbPathSolved && pcbSpace) {
+                pcbKeyConsumed = true;
+                ctx.input.ConsumeConfirmKeys();
                 auto& cell = mg.pcbGrid[static_cast<size_t>(mg.pcbCursorIdx)];
                 cell.rot = (cell.rot + 1) % 4;
                 mg.pcbRotations += 1;
@@ -1371,6 +1424,8 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
 
                 if (hov) {
                     DrawRectOutline(target, cellRect, 2.0f, TextureStyleSpec::SCHEM_TAB_CYAN);
+                } else if (!mg.completed && !mg.pcbLeverPulled && idx == mg.pcbCursorIdx) {
+                    DrawRectOutline(target, cellRect, 2.5f, TextureStyleSpec::SCHEM_AMBER);
                 }
             }
         }
@@ -1391,9 +1446,10 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
             DrawRectOutline(target, leverRect, 3.0f,
                             pulse ? TextureStyleSpec::SCHEM_GREEN : TextureStyleSpec::SCHEM_AMBER);
             if ((math::RectContains(leverRect, mouse) && ctx.input.mouseLeftReleased) ||
-                pcbSpace || ctx.input.enterPressed) {
+                (!pcbKeyConsumed && (pcbSpace || ctx.input.enterPressed))) {
                 mg.pcbLeverPulled = true;
                 ctx.input.uiConsumedClick = true;
+                ctx.input.ConsumeConfirmKeys();
                 SpawnMgFx(mg, 296.0f, 104.0f, 1, 0.45f);
                 SpawnMgFx(mg, 296.0f, 88.0f, 2, 0.55f);
                 const int rank = (mg.pcbRotations <= 12 && mg.elapsed <= 14.0f) ? 3
@@ -1447,8 +1503,11 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
             {106.0f, 32.0f}, {214.0f, 32.0f}, {106.0f, 140.0f}, {214.0f, 140.0f}
         }};
 
+        bool tuneKeyConsumed = false;
         if (!mg.completed && mg.tuneStage == 0) {
             if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) || ctx.input.enterPressed) {
+                tuneKeyConsumed = true;
+                ctx.input.ConsumeConfirmKeys();
                 for (int i = 0; i < 4; ++i) {
                     if (!mg.latchesLocked[static_cast<size_t>(i)]) {
                         mg.latchesLocked[static_cast<size_t>(i)] = true;
@@ -1563,9 +1622,10 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
         bool lockTriggered = false;
         if (!mg.completed && (mg.tuneStage == 1 || mg.tuneStage == 2) && !mg.oscLocked) {
             if ((math::RectContains(oscRect, mouse) && ctx.input.mouseLeftReleased) ||
-                ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) || ctx.input.enterPressed) {
+                (!tuneKeyConsumed && (ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) || ctx.input.enterPressed))) {
                 lockTriggered = true;
                 ctx.input.uiConsumedClick = true;
+                ctx.input.ConsumeConfirmKeys();
             }
         }
 
@@ -1585,8 +1645,8 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
                    (mg.tuneStage == 0)
                    ? fmt::format("{}Latches Locked: {} / 4", costTxt, lockedCount)
                    : ((mg.tuneStage == 2)
-                      ? fmt::format("OVERCLOCK GAMBLE ({:.1f}s)! Hit GOLD = +25s OC & +$15! (Safe S-Rank!)", mg.oscGambleTimer)
-                      : fmt::format("{}GOLD = S-Rank (+15s OC) | CYAN = A-Rank", costTxt)),
+                      ? fmt::format("GAMBLE ({:.1f}s)! GOLD = +25s OC & +$15!", mg.oscGambleTimer)
+                      : fmt::format("{}GOLD = S-Rank | CYAN = A-Rank", costTxt)),
                    boardRect.position.x, fy + 11.0f, 13.0f,
                    (mg.tuneStage == 2) ? TextureStyleSpec::SCHEM_AMBER : TextureStyleSpec::UI_INK);
 
@@ -1642,9 +1702,9 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
                         boardRect.position.x + boardW * 0.5f, boardRect.position.y + boardH * 0.5f,
                         boardW, boardH);
 
-        // Draw Zero-Day Vex live reaction portrait badge in top-right header
+        // Draw Zero-Day Vex live reaction portrait badge in top-right header (clear of Cancel [Esc] button!)
         DrawPortraitBust(target, assets, 14, ctx.profile.characterId, mg.hackerExpr,
-                         {{mx + modalW - 166.0f, my + 8.0f}, {58.0f, 58.0f}}, true);
+                         {{mx + modalW - 196.0f, my + 8.0f}, {56.0f, 56.0f}}, true);
 
         const bool failedFirewall = (!mg.completed && mg.cyberIntegrity <= 0.0f);
         mg.cyberEmpFlash = std::max(0.0f, mg.cyberEmpFlash - dt);
@@ -1856,9 +1916,11 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
             DrawUiText(target, assets, "Zero-Day Vex slipped past! Reboot firewall to try again.",
                        retryBox.position.x + 32.0f, retryBox.position.y + 62.0f, 14.5f, TextureStyleSpec::UI_INK);
             if (DrawHearthButton(target, ctx, assets,
-                                 {{retryBox.position.x + 90.0f, retryBox.position.y + 112.0f},
-                                  {retryBox.size.x - 180.0f, 44.0f}},
-                                 "RETRY FIREWALL DEFENSE", true, true)) {
+                                 {{retryBox.position.x + 74.0f, retryBox.position.y + 112.0f},
+                                  {retryBox.size.x - 148.0f, 44.0f}},
+                                 "RETRY FIREWALL [Space]", true, true) ||
+                ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) || ctx.input.enterPressed) {
+                ctx.input.ConsumeConfirmKeys();
                 StartCounterHackMinigame(ctx, audio);
                 return;
             }
@@ -1921,9 +1983,9 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
                                             {32.0f * boardScale, 32.0f * boardScale}};
                 float& fill = mg.pasteSpots[static_cast<size_t>(i)];
                 const bool hov = !mg.completed && math::RectContains(padRect, mouse);
-                if (hov && (ctx.input.mouseLeftDown || ctx.input.mouseLeftReleased)) {
+                if (hov && (ctx.input.mouseLeftPressed || ctx.input.mouseLeftDown)) {
                     const float prev = fill;
-                    fill = std::min(1.25f, fill + (ctx.input.mouseLeftReleased ? 0.45f : 1.75f * dt));
+                    fill = std::min(1.25f, fill + (ctx.input.mouseLeftPressed ? 0.30f : 1.55f * dt));
                     if (prev < 0.1f && fill >= 0.1f) audio.PlayPasteSquirt();
                     if (prev < 0.72f && fill >= 0.72f) {
                         AddMgCombo(mg, kDieDots[static_cast<size_t>(i)].x, kDieDots[static_cast<size_t>(i)].y, audio);
@@ -2440,26 +2502,63 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
         DrawBoardSprite(target, assets.mgFxSprites, {{64, 0}, {32, 32}},
                         resBox.position.x + resBox.size.x - 38.0f, resBox.position.y + 44.0f, 38.0f, 38.0f);
 
+        const float headMaxW = resBox.size.x - 134.0f;
+        float headFs = 21.0f;
+        if (MeasureUiTextW(assets, mg.resultHeadline, headFs) > headMaxW) {
+            headFs = std::max(13.5f, headFs * headMaxW / std::max(1.0f, MeasureUiTextW(assets, mg.resultHeadline, headFs)));
+        }
         DrawUiText(target, assets, mg.resultHeadline,
-                   resBox.position.x + 88.0f, resBox.position.y + 24.0f, 21.0f, rankCol);
-        DrawUiText(target, assets, GetVictoryPraiseLine(mg.kind, mg.resultRank),
-                   resBox.position.x + 88.0f, resBox.position.y + 54.0f, 13.0f, TextureStyleSpec::UI_MAHOGANY);
+                   resBox.position.x + 88.0f, resBox.position.y + 24.0f, headFs, rankCol);
 
-        const float rw = MeasureUiTextW(assets, mg.resultRewardLine, 14.5f);
+        const std::string praise = GetVictoryPraiseLine(mg.kind, mg.resultRank);
+        float praiseFs = 13.0f;
+        if (MeasureUiTextW(assets, praise, praiseFs) > headMaxW) {
+            praiseFs = std::max(10.0f, praiseFs * headMaxW / std::max(1.0f, MeasureUiTextW(assets, praise, praiseFs)));
+        }
+        DrawUiText(target, assets, praise,
+                   resBox.position.x + 88.0f, resBox.position.y + 54.0f, praiseFs, TextureStyleSpec::UI_MAHOGANY);
+
+        const float rewMaxW = resBox.size.x - 28.0f;
+        float rewFs = 14.5f;
+        float rw = MeasureUiTextW(assets, mg.resultRewardLine, rewFs);
+        if (rw > rewMaxW && rw > 1.0f) {
+            rewFs = std::max(10.5f, rewFs * rewMaxW / rw);
+            rw = MeasureUiTextW(assets, mg.resultRewardLine, rewFs);
+        }
         DrawUiText(target, assets, mg.resultRewardLine,
-                   resBox.position.x + (resBox.size.x - rw) * 0.5f, resBox.position.y + 96.0f, 14.5f,
+                   resBox.position.x + (resBox.size.x - rw) * 0.5f, resBox.position.y + 96.0f, rewFs,
                    TextureStyleSpec::UI_INK);
 
+        const bool canKeyContinue = wasCompletedAtFrameStart && (mg.rankStampAnim >= 0.35f) &&
+                                    (ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) || ctx.input.enterPressed);
         if (DrawHearthButton(target, ctx, assets,
                              {{resBox.position.x + (resBox.size.x - 216.0f) * 0.5f, resBox.position.y + 144.0f},
                               {216.0f, 44.0f}},
                              "CONTINUE [Space]", true, true) ||
-            ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) || ctx.input.enterPressed || mg.resultTimer <= -2.5f) {
+            canKeyContinue || mg.resultTimer <= -2.5f) {
+            ctx.input.ConsumeConfirmKeys();
             audio.PlayClick();
             CancelActiveMinigame(ctx);
             return;
         }
     }
+}
+
+void InitThermalPasteBoard(GameContext& ctx, int clusterIdx, const AudioBank& audio) {
+    auto& mg = ctx.minigame;
+    mg = MinigameState{};
+    mg.kind = MinigameKind::THERMAL_PASTE;
+    mg.active = true;
+    mg.pasteClusterIdx = std::clamp(clusterIdx, 0, 2);
+    mg.pasteStage = 0;
+    mg.pasteSpots = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    mg.heatsinkScrews = {false, false, false, false};
+    mg.nextScrewStep = 0;
+    mg.pasteSpills = 0;
+    mg.title = fmt::format("GPU THERMAL PASTE - CLUSTER C{}", mg.pasteClusterIdx + 1);
+    mg.subtitle = "Step 1: Click/Hold (or Space) on all 5 silicon die dots to apply silver paste!";
+    ctx.ui.activeModal = ActiveModal::MINIGAME;
+    audio.PlayRackOpen();
 }
 
 } // namespace yit

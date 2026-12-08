@@ -40,9 +40,10 @@ bool DrawSchemBtn(sf::RenderTarget& target, GameContext& ctx, const AssetPack& a
                   const sf::FloatRect& r, const std::string& title, const std::string& sub,
                   bool enabled, sf::Color accent, bool highlighted = false) {
     const sf::Vector2f mouse = ctx.input.mouseScreenPos;
-    const bool hover = enabled && math::RectContains(r, mouse);
+    const bool interactive = enabled && !ctx.ui.blockModalInputThisFrame;
+    const bool hover = interactive && math::RectContains(r, mouse);
     const bool down = hover && ctx.input.mouseLeftDown;
-    const bool clicked = hover && ctx.input.mouseLeftReleased;
+    const bool clicked = hover && ctx.input.mouseLeftReleased && !ctx.input.uiConsumedClick;
 
     const sf::Color bg = !enabled ? sf::Color{18, 22, 26, 255}
                        : (down ? sf::Color{34, 54, 64, 255}
@@ -103,7 +104,7 @@ sf::Color BottleneckColor(BottleneckState b) {
 
 const char* AdvisoryForCluster(const ServerRackState& srv, int clusterIdx) {
     const auto& cl = srv.clusters[static_cast<size_t>(std::clamp(clusterIdx, 0, 2))];
-    if (srv.hackerBreachActive) return "CYBER BREACH ACTIVE (-55% CORP EARNINGS): Repel Zero-Day Vex at NOC Admin PC or [DEFEND BREACH]!";
+    if (srv.hackerBreachActive) return "CYBER BREACH ACTIVE (-55% CORP EARNINGS): Repel Zero-Day Vex at NOC Admin PC or [DEFEND!]!";
     if (srv.breakerTripped) return "BREAKER TRIPPED: Walk to Main Breaker Panel [E] in Datacenter to fix PCB circuit.";
     if (srv.currentTempC >= srv.throttleLimitTempC) return "THERMAL THROTTLE (>83C): Blow out Cooling Radiator [E] or install Fans at IT Admin PC.";
     if (srv.fiberLoose) return "FIBER SLIP (-55% Uplink): Walk to Fiber Patch Panel [E] to calibrate trunk cable.";
@@ -136,10 +137,17 @@ void RenderServerSchematicOverlay(sf::RenderTarget& target, GameContext& ctx,
     const uint8_t dimA = static_cast<uint8_t>(std::clamp(218.0f * tEase, 0.0f, 218.0f));
     DrawFilledRect(target, {{0.0f, 0.0f}, {sw, sh}}, {4, 7, 10, dimA});
 
-    const float pw = std::clamp(sw * 0.94f, 1080.0f, 1340.0f);
-    const float ph = std::clamp(sh * 0.88f, 620.0f, 720.0f);
+    const float pw = std::min(sw - 24.0f, std::clamp(sw * 0.94f, 920.0f, 1340.0f));
+    const float ph = std::min(sh - 24.0f, std::clamp(sh * 0.88f, 560.0f, 720.0f));
     const float slideOffY = (1.0f - tEase) * 24.0f;
     const sf::FloatRect panel{{std::round((sw - pw) * 0.5f), std::round((sh - ph) * 0.5f + slideOffY)}, {pw, ph}};
+
+    if (!ctx.ui.blockModalInputThisFrame && ctx.ui.modalAnimTimer >= 0.15f &&
+        ctx.input.mouseLeftReleased && !ctx.input.uiConsumedClick &&
+        !math::RectContains(panel, ctx.input.mouseScreenPos)) {
+        CloseActiveModal(ctx, audio);
+        return;
+    }
 
     DrawFilledRect(target, panel, TextureStyleSpec::SCHEM_BG);
 
@@ -183,10 +191,9 @@ void RenderServerSchematicOverlay(sf::RenderTarget& target, GameContext& ctx,
     DrawUiText(target, assets, fmt::format("JOB {}/5: {}", ctx.server.currentJobIndex + 1, ctx.server.jobName),
                topBar.position.x + 538.0f, topBar.position.y + 13.0f, 16.0f, TextureStyleSpec::SCHEM_BLUE);
 
-    const sf::FloatRect closeBtn{{topBar.position.x + topBar.size.x - 122.0f, topBar.position.y + 6.0f}, {112.0f, 32.0f}};
-    if (DrawSchemBtn(target, ctx, assets, closeBtn, "CLOSE [ESC]", "", true, TextureStyleSpec::SCHEM_RED)) {
-        ctx.ui.activeModal = ActiveModal::NONE;
-        audio.PlayModalWhoosh(false);
+    const sf::FloatRect closeBtn{{topBar.position.x + topBar.size.x - 138.0f, topBar.position.y + 6.0f}, {128.0f, 32.0f}};
+    if (DrawSchemBtn(target, ctx, assets, closeBtn, "CLOSE [E/Esc]", "", true, TextureStyleSpec::SCHEM_RED)) {
+        CloseActiveModal(ctx, audio);
         return;
     }
 
@@ -271,7 +278,8 @@ void RenderServerSchematicOverlay(sf::RenderTarget& target, GameContext& ctx,
         DrawFilledRect(target, cr, cl.unlocked ? TextureStyleSpec::SCHEM_CARD : sf::Color{13, 17, 22, 255});
         DrawRectOutline(target, cr, selected ? 2.0f : 1.0f, bCol);
 
-        if (math::RectContains(cr, ctx.input.mouseScreenPos) && ctx.input.mouseLeftReleased) {
+        if (!ctx.ui.blockModalInputThisFrame && !ctx.input.uiConsumedClick &&
+            math::RectContains(cr, ctx.input.mouseScreenPos) && ctx.input.mouseLeftReleased) {
             ctx.server.selectedClusterIdx = i;
             ctx.input.uiConsumedClick = true;
             audio.PlayClick();
@@ -317,42 +325,45 @@ void RenderServerSchematicOverlay(sf::RenderTarget& target, GameContext& ctx,
             }
         }
 
-        // Stage 3: Batch Queue Slot Matrix
-        const float qx0 = cr.position.x + 206.0f;
-        DrawUiText(target, assets, fmt::format("3. BATCH QUEUE ({:.0f}/{:.0f})", cl.queueTokens, cl.queueCapacity),
-                   qx0, cr.position.y + 30.0f, 12.0f,
+        // Stage 3: Batch Queue Slot Matrix + Compute vs HBM dual bars (responsive widths for 960..1920)
+        const float statW = std::min(160.0f, std::max(122.0f, cr.size.x * 0.27f));
+        const float statX = cr.position.x + cr.size.x - statW - 14.0f;
+        const float qx0 = cr.position.x + std::min(206.0f, std::max(176.0f, cr.size.x * 0.34f));
+        DrawUiText(target, assets, fmt::format("3. BATCH ({:.0f}/{:.0f})", cl.queueTokens, cl.queueCapacity),
+                   qx0, cr.position.y + 30.0f, 11.5f,
                    cl.queueFull ? TextureStyleSpec::SCHEM_RED : TextureStyleSpec::SCHEM_AMBER);
         if (cl.queueFull) {
-            DrawFilledRect(target, {{qx0 + 136.0f, cr.position.y + 28.0f}, {42.0f, 16.0f}}, TextureStyleSpec::SCHEM_RED);
-            DrawUiText(target, assets, "FULL", qx0 + 141.0f, cr.position.y + 30.0f, 11.5f, sf::Color::White);
+            const float fullX = std::min(qx0 + 114.0f, statX - 46.0f);
+            DrawFilledRect(target, {{fullX, cr.position.y + 28.0f}, {40.0f, 16.0f}}, TextureStyleSpec::SCHEM_RED);
+            DrawUiText(target, assets, "FULL", fullX + 4.0f, cr.position.y + 30.0f, 11.0f, sf::Color::White);
         }
+        const float qCellStep = std::min(14.0f, std::max(10.0f, (statX - qx0 - 8.0f) / 8.0f));
         const int filledSlots = static_cast<int>(std::round((cl.queueTokens / std::max(1.0f, cl.queueCapacity)) * 24.0f));
         for (int q = 0; q < 24; ++q) {
-            const float qx = qx0 + static_cast<float>((q % 8) * 14);
+            const float qx = qx0 + static_cast<float>(q % 8) * qCellStep;
             const float qy = cr.position.y + 49.0f + static_cast<float>((q / 8) * 11);
             const sf::Color qCol = (q < filledSlots)
                                    ? (cl.queueFull ? TextureStyleSpec::SCHEM_RED : TextureStyleSpec::SCHEM_AMBER)
                                    : sf::Color{32, 42, 56, 255};
-            DrawFilledRect(target, {{qx, qy}, {11.0f, 8.0f}}, qCol);
-            DrawRectOutline(target, {{qx, qy}, {11.0f, 8.0f}}, 1.0f,
+            DrawFilledRect(target, {{qx, qy}, {std::max(7.0f, qCellStep - 3.0f), 8.0f}}, qCol);
+            DrawRectOutline(target, {{qx, qy}, {std::max(7.0f, qCellStep - 3.0f), 8.0f}}, 1.0f,
                             (q < filledSlots) ? sf::Color{220, 240, 230, 180} : sf::Color{54, 70, 92, 255});
         }
 
         // Compute vs HBM dual bars + bottleneck pill
-        const float statX = cr.position.x + cr.size.x - 178.0f;
         DrawUiText(target, assets, fmt::format("{:.0f} / {:.0f} TOK/s", cl.activeOutputTokPerSec, cl.effectiveCapTokPerSec),
-                   statX, cr.position.y + 32.0f, 14.0f, sf::Color::White);
+                   statX, cr.position.y + 32.0f, 13.5f, sf::Color::White);
         const float maxScale = std::max({cl.rawCoreTokPerSec, cl.hbmMaxTokPerSec, 120.0f});
-        DrawFilledRect(target, {{statX, cr.position.y + 52.0f}, {160.0f, 7.0f}}, {22, 28, 36, 255});
+        DrawFilledRect(target, {{statX, cr.position.y + 52.0f}, {statW, 7.0f}}, {22, 28, 36, 255});
         DrawFilledRect(target, {{statX, cr.position.y + 52.0f},
-                                {160.0f * std::clamp(cl.rawCoreTokPerSec / maxScale, 0.0f, 1.0f), 7.0f}},
+                                {statW * std::clamp(cl.rawCoreTokPerSec / maxScale, 0.0f, 1.0f), 7.0f}},
                        TextureStyleSpec::SCHEM_GREEN);
-        DrawFilledRect(target, {{statX, cr.position.y + 62.0f}, {160.0f, 7.0f}}, {22, 28, 36, 255});
+        DrawFilledRect(target, {{statX, cr.position.y + 62.0f}, {statW, 7.0f}}, {22, 28, 36, 255});
         DrawFilledRect(target, {{statX, cr.position.y + 62.0f},
-                                {160.0f * std::clamp(cl.hbmMaxTokPerSec / maxScale, 0.0f, 1.0f), 7.0f}},
+                                {statW * std::clamp(cl.hbmMaxTokPerSec / maxScale, 0.0f, 1.0f), 7.0f}},
                        TextureStyleSpec::SCHEM_VIOLET);
-        DrawUiText(target, assets, BottleneckLabel(cl.bottleneck), statX, cr.position.y + 76.0f, 13.0f, BottleneckColor(cl.bottleneck));
-        DrawUiText(target, assets, "GRN:Compute  VIO:HBM", statX, cr.position.y + 96.0f, 11.0f, {140, 160, 174, 255});
+        DrawUiText(target, assets, BottleneckLabel(cl.bottleneck), statX, cr.position.y + 76.0f, 12.5f, BottleneckColor(cl.bottleneck));
+        DrawUiText(target, assets, "GRN:Compute  VIO:HBM", statX, cr.position.y + 96.0f, 10.5f, {140, 160, 174, 255});
     }
 
     // RIGHT COLUMN: STAGE 1 (USERS/UPLINK/BUFFER/DROPS) + STAGE 2 (TOKENIZER) + STAGE 6 (COOLING & SPLIT FANS)
@@ -508,9 +519,11 @@ void RenderServerSchematicOverlay(sf::RenderTarget& target, GameContext& ctx,
     DrawFilledRect(target, diagFrame, {12, 19, 24, 255});
     DrawRectOutline(target, diagFrame, 1.0f, TextureStyleSpec::SCHEM_BORDER);
 
+    const float cBtnW = std::min(108.0f, std::max(84.0f, (diagFrame.size.x - 24.0f) * 0.105f));
+    const float cStep = cBtnW + 6.0f;
     for (int c = 0; c < 3; ++c) {
-        const sf::FloatRect cb{{diagFrame.position.x + 12.0f + static_cast<float>(c) * 116.0f, diagFrame.position.y + 10.0f},
-                               {108.0f, 34.0f}};
+        const sf::FloatRect cb{{diagFrame.position.x + 12.0f + static_cast<float>(c) * cStep, diagFrame.position.y + 10.0f},
+                               {cBtnW, 34.0f}};
         const bool sel = (ctx.server.selectedClusterIdx == c);
         if (DrawSchemBtn(target, ctx, assets, cb, fmt::format("INSPECT C{}", c + 1), "", true,
                          sel ? TextureStyleSpec::SCHEM_TAB_CYAN : TextureStyleSpec::SCHEM_BORDER, sel)) {
@@ -519,11 +532,13 @@ void RenderServerSchematicOverlay(sf::RenderTarget& target, GameContext& ctx,
         }
     }
 
+    const float ocX = diagFrame.position.x + 18.0f + 3.0f * cStep;
+    const float ocW = std::min(222.0f, std::max(176.0f, (diagFrame.size.x - (ocX - diagFrame.position.x) - 18.0f) * 0.36f));
     const std::string ocLbl = !ctx.tech.canManualOverclock ? "OVERCLOCK LOCKED (BURNOUT)"
                             : (ctx.server.manualOverclockTimer > 0.0f
                                ? fmt::format("OVERCLOCK: {:.0f}s (+25%)", ctx.server.manualOverclockTimer)
                                : std::string("OVERCLOCK (+25% / 20s)"));
-    const sf::FloatRect ocBtn{{diagFrame.position.x + 372.0f, diagFrame.position.y + 10.0f}, {222.0f, 34.0f}};
+    const sf::FloatRect ocBtn{{ocX, diagFrame.position.y + 10.0f}, {ocW, 34.0f}};
     if (DrawSchemBtn(target, ctx, assets, ocBtn, ocLbl, "",
                      ctx.tech.canManualOverclock && ctx.server.manualOverclockTimer <= 0.5f,
                      TextureStyleSpec::SCHEM_TAB_CYAN, ctx.server.manualOverclockTimer > 0.5f)) {
@@ -535,22 +550,33 @@ void RenderServerSchematicOverlay(sf::RenderTarget& target, GameContext& ctx,
         ctx.ui.toastTimer = 2.5f;
     }
 
-    const std::string pasteLbl = (ctx.server.thermalPasteShieldTimer > 0.5f)
-                                 ? fmt::format("PASTE SHIELD: {:.0f}s (-22% HEAT)", ctx.server.thermalPasteShieldTimer)
-                                 : std::string("REPASTE GPU (-22% HEAT)");
-    const sf::FloatRect pasteBtn{{diagFrame.position.x + 602.0f, diagFrame.position.y + 10.0f}, {226.0f, 34.0f}};
-    if (DrawSchemBtn(target, ctx, assets, pasteBtn, pasteLbl, "", true,
-                     TextureStyleSpec::SCHEM_BLUE, ctx.server.thermalPasteShieldTimer > 0.5f)) {
-        StartThermalPasteMinigame(ctx, ctx.server.selectedClusterIdx, audio);
+    const int selCl = std::clamp(ctx.server.selectedClusterIdx, 0, 2);
+    const bool selUnlocked = ctx.server.clusters[static_cast<size_t>(selCl)].unlocked;
+    const bool canRepaste = selUnlocked && (ctx.server.thermalPasteTubes > 0);
+    const std::string pasteLbl = !selUnlocked ? "CLUSTER LOCKED"
+                               : (ctx.server.thermalPasteTubes <= 0
+                                  ? "NEED PASTE TUBES!"
+                                  : ((ctx.server.thermalPasteShieldTimer > 0.5f)
+                                     ? fmt::format("PASTE: {:.0f}s ({} LEFT)", ctx.server.thermalPasteShieldTimer, ctx.server.thermalPasteTubes)
+                                     : fmt::format("REPASTE GPU ({} TUBES)", ctx.server.thermalPasteTubes)));
+    const float pasteX = ocX + ocW + 8.0f;
+    const float pasteW = std::min(226.0f, std::max(166.0f, (diagFrame.size.x - (ocX - diagFrame.position.x) - 18.0f) * 0.36f));
+    const sf::FloatRect pasteBtn{{pasteX, diagFrame.position.y + 10.0f}, {pasteW, 34.0f}};
+    if (DrawSchemBtn(target, ctx, assets, pasteBtn, pasteLbl, "", canRepaste,
+                     TextureStyleSpec::SCHEM_BLUE, canRepaste && ctx.server.thermalPasteShieldTimer <= 0.5f)) {
+        StartThermalPasteMinigame(ctx, selCl, audio);
         return;
     }
 
-    const sf::FloatRect pcNote{{diagFrame.position.x + 838.0f, diagFrame.position.y + 10.0f},
-                               {diagFrame.size.x - 850.0f, 34.0f}};
-    DrawFilledRect(target, pcNote, {20, 32, 40, 255});
-    DrawRectOutline(target, pcNote, 1.0f, TextureStyleSpec::SCHEM_AMBER);
-    DrawUiText(target, assets, "UPGRADES -> ADMIN PC",
-               pcNote.position.x + 10.0f, pcNote.position.y + 10.0f, 12.5f, TextureStyleSpec::SCHEM_AMBER);
+    const float noteX = pasteX + pasteW + 8.0f;
+    const float noteW = (diagFrame.position.x + diagFrame.size.x - 12.0f) - noteX;
+    if (noteW >= 96.0f) {
+        const sf::FloatRect pcNote{{noteX, diagFrame.position.y + 10.0f}, {noteW, 34.0f}};
+        DrawFilledRect(target, pcNote, {20, 32, 40, 255});
+        DrawRectOutline(target, pcNote, 1.0f, TextureStyleSpec::SCHEM_AMBER);
+        DrawUiText(target, assets, (noteW < 155.0f) ? "ADMIN PC ->" : "UPGRADES -> ADMIN PC",
+                   pcNote.position.x + 8.0f, pcNote.position.y + 10.0f, 12.0f, TextureStyleSpec::SCHEM_AMBER);
+    }
 
     // Live Advisor Bar
     const sf::FloatRect advBox{{diagFrame.position.x + 12.0f, diagFrame.position.y + 54.0f},

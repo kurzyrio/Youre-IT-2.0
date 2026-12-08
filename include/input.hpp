@@ -13,6 +13,8 @@ struct InputState {
     std::string textEntered;
     bool backspacePressed = false;
     bool enterPressed = false;
+    float backspaceHoldTimer = 0.0f;
+    float backspaceRepeatTimer = 0.0f;
     sf::Vector2f mouseScreenPos{0.0f, 0.0f};
     bool mouseLeftDown = false;
     bool mouseLeftPressed = false;
@@ -27,10 +29,13 @@ struct InputState {
     bool closeRequested = false;
 
     void PollEvents(sf::RenderWindow& window);
+    void UpdateTextKeyRepeat(float dt);
     void ResetFrameEdges();
 
     bool IsKeyPressed(sf::Keyboard::Key key) const;
     bool IsKeyDown(sf::Keyboard::Key key) const;
+    void ConsumeKey(sf::Keyboard::Key key);
+    void ConsumeConfirmKeys();
 };
 
 } // namespace yit

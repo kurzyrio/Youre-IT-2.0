@@ -194,7 +194,7 @@ bool LoadSceneFromJson(WorldState& w, const json& root, SceneId expectedScene,
 
             p.isSolid = solid;
             if (solid && fw > 0.0f && fh > 0.0f) {
-                p.footCollider = {{cellX + fx, cellY + fy}, {fw, fh}};
+                p.footCollider = {{p.pos.x + fx, p.pos.y + fy}, {fw, fh}};
             } else {
                 p.footCollider = {};
             }
@@ -288,7 +288,6 @@ bool IsCableDecal(int did) {
 } // namespace
 
 bool AuditWorldBlueprints(const WorldState& world, std::vector<std::string>& outErrors) {
-    outErrors.clear();
     if (world.blueprintsLoaded < 6) {
         outErrors.push_back("Not all 6 architectural blueprints loaded from assets/maps/.");
     }
@@ -410,6 +409,14 @@ void InitWorld(WorldState& world, TechnicianState& tech) {
 void RebuildDatacenterTier(WorldState& world, int newTier, const ServerRackState* server) {
     world.datacenterRoomTier = std::clamp(newTier, 1, 4);
 
+    // Preserve open interior doors across tier rebuilds
+    std::vector<std::pair<int, int>> openDoors;
+    for (const auto& d : world.doors) {
+        if (d.scene == SceneId::INTERIOR_DATACENTER && d.isOpen && !d.isScenePortal) {
+            openDoors.push_back({d.tileX, d.tileY});
+        }
+    }
+
     auto removeScene = [](auto& vec, SceneId sid) {
         vec.erase(std::remove_if(vec.begin(), vec.end(), [sid](const auto& item) {
             return item.scene == sid;
@@ -423,10 +430,55 @@ void RebuildDatacenterTier(WorldState& world, int newTier, const ServerRackState
     const std::string mapsDir = FindMapsDir();
     LoadJsonMapGroup(world, mapsDir + "/interiors.json", "INTERIOR_DATACENTER",
                      SceneId::INTERIOR_DATACENTER, world.datacenterRoomTier, server, world.mapAuditErrors);
+
+    for (auto& d : world.doors) {
+        if (d.scene != SceneId::INTERIOR_DATACENTER || d.isScenePortal) continue;
+        for (const auto& od : openDoors) {
+            if (d.tileX == od.first && d.tileY == od.second) {
+                d.isOpen = true;
+                d.openAnim01 = 1.0f;
+                break;
+            }
+        }
+    }
+
+    // Keep Bit perched on his mischief station if a tier/rack rebuild happens while he's loafing/typing!
+    if (world.bitMode != WorldState::BitMischiefMode::LOUNGE) {
+        sf::Vector2f perchPos{};
+        bool foundPerch = false;
+        const PropKind wantKind = (world.bitMode == WorldState::BitMischiefMode::LOAFING_ON_RACK)
+                                ? PropKind::SERVER_RACK
+                                : PropKind::NOC_DESK;
+        for (const auto& pr : world.props) {
+            if (pr.scene == SceneId::INTERIOR_DATACENTER && pr.kind == wantKind) {
+                perchPos = {pr.visualRect.position.x + pr.visualRect.size.x * 0.5f,
+                            pr.visualRect.position.y + pr.visualRect.size.y *
+                            (wantKind == PropKind::SERVER_RACK ? 0.65f : 0.55f)};
+                foundPerch = true;
+                break;
+            }
+        }
+        if (foundPerch) {
+            for (auto& npc : world.npcs) {
+                if (npc.scene == SceneId::INTERIOR_DATACENTER && npc.role == NpcRole::SERVER_CAT) {
+                    npc.pos = perchPos;
+                    npc.isMoving = false;
+                    break;
+                }
+            }
+        }
+    }
 }
 
 void RebuildHomeTier(WorldState& world, int homeTier) {
     const int clampedTier = std::clamp(homeTier, 1, 4);
+
+    std::vector<std::pair<int, int>> openDoors;
+    for (const auto& d : world.doors) {
+        if (d.scene == SceneId::INTERIOR_HOME && d.isOpen && !d.isScenePortal) {
+            openDoors.push_back({d.tileX, d.tileY});
+        }
+    }
 
     auto removeScene = [](auto& vec, SceneId sid) {
         vec.erase(std::remove_if(vec.begin(), vec.end(), [sid](const auto& item) {
@@ -441,6 +493,17 @@ void RebuildHomeTier(WorldState& world, int homeTier) {
     const std::string mapsDir = FindMapsDir();
     LoadJsonMapGroup(world, mapsDir + "/interiors.json", "INTERIOR_HOME",
                      SceneId::INTERIOR_HOME, 1, nullptr, world.mapAuditErrors);
+
+    for (auto& d : world.doors) {
+        if (d.scene != SceneId::INTERIOR_HOME || d.isScenePortal) continue;
+        for (const auto& od : openDoors) {
+            if (d.tileX == od.first && d.tileY == od.second) {
+                d.isOpen = true;
+                d.openAnim01 = 1.0f;
+                break;
+            }
+        }
+    }
 
     // Dynamically enrich INTERIOR_HOME with cozy unlocked furniture on verified open floor tiles
     auto addHomeProp = [&](PropKind kind, int tx, int ty, float fx, float fy, float fw, float fh,

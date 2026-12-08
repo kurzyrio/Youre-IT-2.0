@@ -424,12 +424,14 @@ bool BuyHomeUpgrade(GameContext& ctx, const AudioBank& audio) {
     ctx.tech.mood = 100.0f;
     ctx.economy.familyHappiness = 100.0f;
     RebuildHomeTier(ctx.world, nextTier);
+    ApplySpouseNamesToWorld(ctx);
 
     if (nextTier >= 4) {
         ctx.campaign.mortgagePaidOff = true;
         ctx.economy.rentDueAmount = 0.0f;
         ctx.economy.rentOverdue = false;
         ctx.campaign.reputationStars = std::min(5, ctx.campaign.reputationStars + 1);
+        TryUnlockAchievement(ctx, AchievementId::FAMILY_FIRST, audio);
     }
 
     AddNpcBondXp(ctx, NpcBondId::MAYA, (nextTier == 4) ? 90 : 45, audio, false);
@@ -652,7 +654,7 @@ void StartNextDayFromSummary(GameContext& ctx, const AudioBank& audio) {
     } else {
         ctx.economy.daysSinceHomeVisit += 1;
         if (ctx.economy.daysSinceHomeVisit >= 2) {
-            ctx.economy.messages.push_back({"Maya", "Haven't seen you at home in a couple days... drop by when you can!", false});
+            ctx.economy.messages.push_back({GetSpouseDisplayName(ctx.profile), "Haven't seen you at home in a couple days... drop by when you can!", false});
             if (ctx.economy.messages.size() > 8) ctx.economy.messages.erase(ctx.economy.messages.begin());
             ctx.economy.unreadPhoneAlert = true;
         }
@@ -985,9 +987,41 @@ void TriggerDilemma(GameContext& ctx, int forceIdx, const AudioBank& audio) {
     audio.PlayTicketPing();
 }
 
+bool CanAffordDilemmaChoice(const GameContext& ctx, int dilemmaId, bool choseA, std::string* outReason) {
+    if (dilemmaId == 1 && choseA && ctx.economy.companyMoney + 0.001 < 55.0) {
+        if (outReason) *outReason = "Need $55 Corp";
+        return false;
+    }
+    if (dilemmaId == 3 && choseA && ctx.economy.companyMoney + 0.001 < 110.0) {
+        if (outReason) *outReason = "Need $110 Corp";
+        return false;
+    }
+    if (dilemmaId == 4 && choseA && ctx.economy.personalMoney + 0.001 < 18.0) {
+        if (outReason) *outReason = "Need $18 Pers";
+        return false;
+    }
+    if (dilemmaId == 5 && choseA && ctx.economy.personalMoney + 0.001 < 26.0) {
+        if (outReason) *outReason = "Need $26 Pers";
+        return false;
+    }
+    if (dilemmaId == 7 && !choseA && ctx.economy.companyMoney + 0.001 < 75.0) {
+        if (outReason) *outReason = "Need $75 Corp";
+        return false;
+    }
+    return true;
+}
+
 void ResolveDilemmaChoice(GameContext& ctx, bool choseA, const AudioBank& audio) {
     if (!ctx.campaign.dilemma.active) return;
     const int id = ctx.campaign.dilemma.dilemmaId;
+    std::string why;
+    if (!CanAffordDilemmaChoice(ctx, id, choseA, &why)) {
+        audio.PlayErrorBuzz();
+        ctx.ui.toastText = fmt::format("Cannot choose this option ({}) - pick the other option!", why);
+        ctx.ui.toastColor = TextureStyleSpec::SCHEM_RED;
+        ctx.ui.toastTimer = 2.8f;
+        return;
+    }
     ctx.campaign.dilemma.active = false;
     ctx.campaign.totalDilemmasResolved += 1;
     ctx.ui.activeModal = ActiveModal::NONE;
@@ -1042,8 +1076,14 @@ void ResolveDilemmaChoice(GameContext& ctx, bool choseA, const AudioBank& audio)
                 ctx.campaign.epilogueFlagsMask |= (1u << 3);
                 ctx.economy.companyMoney = std::max(0.0, ctx.economy.companyMoney - 110.0);
                 auto& cl = ctx.server.clusters[static_cast<size_t>(std::clamp(ctx.server.selectedClusterIdx, 0, 2))];
-                if (cl.unlocked && cl.installedCores < cl.maxCores) cl.installedCores += 1;
-                else ctx.server.clusters[0].hbmMaxTokPerSec += 60.0f;
+                if (cl.unlocked && cl.installedCores < cl.maxCores) {
+                    cl.installedCores += 1;
+                    if (cl.installedCores == 6) {
+                        RebuildDatacenterTier(ctx.world, ctx.world.datacenterRoomTier, &ctx.server);
+                    }
+                } else {
+                    ctx.server.clusters[0].hbmMaxTokPerSec += 60.0f;
+                }
                 ctx.server.currentTempC = std::min(82.0f, ctx.server.currentTempC + 14.0f);
                 AddNpcBondXp(ctx, NpcBondId::MERCHANTS, 30, audio);
                 outcomeMsg = "Prototype silicon screaming fast! (+1 Bonus Core, +30 Merchant Bond!)";
@@ -1208,9 +1248,15 @@ void UpdateCampaign(GameContext& ctx, const AudioBank& audio, float dt) {
     // Cozy evening dinner ping from Spouse at 9:00 PM (0.875)
     if (!camp.dinnerPingSentToday && ctx.world.timeOfDay01 >= 0.875f && ctx.world.timeOfDay01 < 0.96f) {
         camp.dinnerPingSentToday = true;
+        const std::string spName = GetSpouseDisplayName(ctx.profile);
+        ctx.economy.messages.push_back({
+            spName,
+            "Dinner's warm whenever you're ready to head home, sleep & review today's ledger!",
+            true
+        });
+        if (ctx.economy.messages.size() > 8) ctx.economy.messages.erase(ctx.economy.messages.begin());
         ctx.economy.unreadPhoneAlert = true;
-        ctx.ui.toastText = fmt::format("{}: Dinner's warm whenever you're ready to sleep & review today's ledger!",
-                                       GetSpouseDisplayName(ctx.profile));
+        ctx.ui.toastText = fmt::format("{}: Dinner's warm whenever you're ready to sleep & review today's ledger!", spName);
         ctx.ui.toastColor = {255, 168, 198, 255};
         ctx.ui.toastTimer = 4.2f;
         audio.PlayTicketPing();
@@ -1235,9 +1281,12 @@ void UpdateCampaign(GameContext& ctx, const AudioBank& audio, float dt) {
         const float pace = (camp.todayForecast == DailyForecastKind::VIRAL_SURGE_DAY) ? 1.55f : 1.0f;
         camp.randomSurgeCooldown -= dt * pace;
         if (camp.randomSurgeCooldown <= 0.0f) {
-            camp.randomSurgeCooldown = 220.0f;
             if (ctx.ui.activeModal == ActiveModal::NONE) {
+                camp.randomSurgeCooldown = 220.0f;
                 TriggerTrafficSurge(ctx, false, audio);
+            } else {
+                // Defer gently instead of discarding the entire 220s cooldown while player is in a menu!
+                camp.randomSurgeCooldown = 5.0f;
             }
         }
     }

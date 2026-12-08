@@ -83,8 +83,9 @@ void DrawWrappedLines(sf::RenderTarget& target, const AssetPack& assets, const s
 
 bool DrawTab(sf::RenderTarget& target, GameContext& ctx, const AssetPack& assets,
              const sf::FloatRect& r, const std::string& label, bool selected) {
-    const bool hov = math::RectContains(r, ctx.input.mouseScreenPos);
-    const bool clk = hov && ctx.input.mouseLeftReleased;
+    const bool interactive = !ctx.ui.blockModalInputThisFrame;
+    const bool hov = interactive && math::RectContains(r, ctx.input.mouseScreenPos);
+    const bool clk = hov && ctx.input.mouseLeftReleased && !ctx.input.uiConsumedClick;
     DrawNineSlice(target, selected ? assets.uiTabSelected : assets.uiTabUnselected, r, 8.0f, 6.0f, 8.0f, 6.0f,
                   (hov && !selected) ? sf::Color{255, 240, 215, 255} : sf::Color::White);
     const float fs = 14.0f;
@@ -97,9 +98,14 @@ bool DrawTab(sf::RenderTarget& target, GameContext& ctx, const AssetPack& assets
     return clk;
 }
 
-sf::FloatRect BeginCampaignHearthModal(sf::RenderTarget& target, GameContext& ctx,
-                                       const AssetPack& assets, const AudioBank& audio,
-                                       const std::string& title, float maxW, float maxH, bool showClose) {
+struct CampaignModalFrame {
+    sf::FloatRect box;
+    bool closed = false;
+};
+
+CampaignModalFrame BeginCampaignHearthModal(sf::RenderTarget& target, GameContext& ctx,
+                                            const AssetPack& assets, const AudioBank& audio,
+                                            const std::string& title, float maxW, float maxH, bool showClose) {
     const float sw = static_cast<float>(ctx.screenWidth);
     const float sh = static_cast<float>(ctx.screenHeight);
     const float tPop = EaseOutBack(ctx.ui.modalAnimTimer);
@@ -119,13 +125,19 @@ sf::FloatRect BeginCampaignHearthModal(sf::RenderTarget& target, GameContext& ct
     DrawUiText(target, assets, title, plate.position.x + 14.0f, plate.position.y + 6.0f, 17.0f, sf::Color::White);
 
     if (showClose) {
-        const sf::FloatRect closeBtn{{box.position.x + box.size.x - 88.0f, box.position.y + 12.0f}, {72.0f, 28.0f}};
-        if (DrawHearthButton(target, ctx, assets, closeBtn, "Close", true, false)) {
-            ctx.ui.activeModal = ActiveModal::NONE;
-            audio.PlayModalWhoosh(false);
+        const sf::FloatRect closeBtn{{box.position.x + box.size.x - 110.0f, box.position.y + 12.0f}, {96.0f, 28.0f}};
+        if (DrawHearthButton(target, ctx, assets, closeBtn, "Close [Esc]", true, false)) {
+            CloseActiveModal(ctx, audio);
+            return {box, true};
+        }
+        if (!ctx.ui.blockModalInputThisFrame && ctx.ui.modalAnimTimer >= 0.15f &&
+            ctx.input.mouseLeftReleased && !ctx.input.uiConsumedClick &&
+            !math::RectContains(box, ctx.input.mouseScreenPos)) {
+            CloseActiveModal(ctx, audio);
+            return {box, true};
         }
     }
-    return box;
+    return {box, false};
 }
 
 void DrawCatAvatar(sf::RenderTarget& target, const AssetPack& assets, const sf::FloatRect& dst) {
@@ -173,10 +185,12 @@ void DrawSunburstRays(sf::RenderTarget& target, float sw, float sh, float tSec) 
 void RenderDaySummaryModal(sf::RenderTarget& target, GameContext& ctx, const AssetPack& assets,
                            const AudioBank& audio) {
     const auto& sum = ctx.campaign.lastDaySummary;
-    const sf::FloatRect box = BeginCampaignHearthModal(
+    const CampaignModalFrame mf = BeginCampaignHearthModal(
         target, ctx, assets, audio,
         fmt::format("End-of-Day Settlement  //  Day {} Complete", sum.dayNumber),
         920.0f, 566.0f, false);
+    if (mf.closed) return;
+    const sf::FloatRect box = mf.box;
 
     const float pad = 22.0f;
     const float topY = box.position.y + 48.0f;
@@ -292,33 +306,35 @@ void RenderDaySummaryModal(sf::RenderTarget& target, GameContext& ctx, const Ass
     DrawFilledRect(target, fcBox, {16, 24, 34, 248});
     DrawRectOutline(target, fcBox, 2.0f, nextFc.accent);
 
-    DrawUiText(target, assets, fmt::format("TOMORROW'S FORECAST (DAY {}):  {}", sum.dayNumber + 1, FormatSpouseText(ctx.profile, nextFc.headline)),
-               fcBox.position.x + 18.0f, fcBox.position.y + 12.0f, 16.0f, nextFc.accent);
-    DrawUiText(target, assets, FormatSpouseText(ctx.profile, nextFc.tipLine),
-               fcBox.position.x + 18.0f, fcBox.position.y + 39.0f, 13.0f, {226, 238, 246, 255});
+    const float fcTextMaxW = std::max(220.0f, fcBox.size.x - 256.0f);
+    DrawWrappedLines(target, assets, fmt::format("TOMORROW (DAY {}): {}", sum.dayNumber + 1, FormatSpouseText(ctx.profile, nextFc.headline)),
+                     fcBox.position.x + 18.0f, fcBox.position.y + 10.0f, fcTextMaxW, 15.0f, 18.0f, 1, nextFc.accent);
+    DrawWrappedLines(target, assets, FormatSpouseText(ctx.profile, nextFc.tipLine),
+                     fcBox.position.x + 18.0f, fcBox.position.y + 34.0f, fcTextMaxW, 12.5f, 16.0f, 2, {226, 238, 246, 255});
     if (ctx.server.tomorrowShortage != SupplyShortageKind::NONE) {
-        DrawUiText(target, assets,
-                   fmt::format("SUPPLY ALERT: {} tomorrow - plan upgrades ahead!",
-                               GetSupplyShortageLabel(ctx.server.tomorrowShortage)),
-                   fcBox.position.x + 18.0f, fcBox.position.y + 64.0f, 13.0f, TextureStyleSpec::SCHEM_AMBER);
+        DrawWrappedLines(target, assets,
+                         fmt::format("SUPPLY ALERT: {} tomorrow!", GetSupplyShortageLabel(ctx.server.tomorrowShortage)),
+                         fcBox.position.x + 18.0f, fcBox.position.y + 68.0f, fcTextMaxW, 12.0f, 15.0f, 1, TextureStyleSpec::SCHEM_AMBER);
     } else if (sum.dayNumber == 1) {
-        DrawUiText(target, assets,
-                   "SUPPLIER UNLOCK TOMORROW: Cooling Fan Banks, HBM Memory & Batch Queues now in stock!",
-                   fcBox.position.x + 18.0f, fcBox.position.y + 64.0f, 12.5f, TextureStyleSpec::SCHEM_TAB_CYAN);
+        DrawWrappedLines(target, assets,
+                         "UNLOCK TOMORROW: Cooling Fans, HBM & Batch Queues in stock!",
+                         fcBox.position.x + 18.0f, fcBox.position.y + 68.0f, fcTextMaxW, 12.0f, 15.0f, 1, TextureStyleSpec::SCHEM_TAB_CYAN);
     } else if (sum.dayNumber == 2) {
-        DrawUiText(target, assets,
-                   "SUPPLIER UNLOCK TOMORROW: Precision Core Clock Overclocking modules now available!",
-                   fcBox.position.x + 18.0f, fcBox.position.y + 64.0f, 12.5f, TextureStyleSpec::SCHEM_TAB_CYAN);
+        DrawWrappedLines(target, assets,
+                         "UNLOCK TOMORROW: Core Clock Overclocking modules available!",
+                         fcBox.position.x + 18.0f, fcBox.position.y + 68.0f, fcTextMaxW, 12.0f, 15.0f, 1, TextureStyleSpec::SCHEM_TAB_CYAN);
     } else {
-        DrawUiText(target, assets,
-                   "SUPPLY STATUS: All hardware suppliers fully stocked tomorrow.",
-                   fcBox.position.x + 18.0f, fcBox.position.y + 64.0f, 12.5f, kCardGain);
+        DrawWrappedLines(target, assets,
+                         "SUPPLY STATUS: All hardware suppliers stocked tomorrow.",
+                         fcBox.position.x + 18.0f, fcBox.position.y + 68.0f, fcTextMaxW, 12.0f, 15.0f, 1, kCardGain);
     }
 
-    const sf::FloatRect nextBtn{{fcBox.position.x + fcBox.size.x - 220.0f, fcBox.position.y + 22.0f}, {202.0f, 50.0f}};
+    const sf::FloatRect nextBtn{{fcBox.position.x + fcBox.size.x - 228.0f, fcBox.position.y + 22.0f}, {210.0f, 50.0f}};
+    const bool confirmKey = (ctx.ui.modalAnimTimer >= 0.25f) &&
+                            (ctx.input.enterPressed || ctx.input.IsKeyPressed(sf::Keyboard::Key::Space));
     if (DrawHearthButton(target, ctx, assets, nextBtn,
-                         fmt::format("START DAY {} ->", sum.dayNumber + 1), true, true) ||
-        ctx.input.enterPressed) {
+                         fmt::format("START DAY {} [Space] ->", sum.dayNumber + 1), true, true) || confirmKey) {
+        ctx.input.ConsumeConfirmKeys();
         StartNextDayFromSummary(ctx, audio);
     }
 }
@@ -328,14 +344,39 @@ void RenderDaySummaryModal(sf::RenderTarget& target, GameContext& ctx, const Ass
 // ============================================================================
 void RenderChapterRoadmapModal(sf::RenderTarget& target, GameContext& ctx, const AssetPack& assets,
                                const AudioBank& audio) {
-    const sf::FloatRect box = BeginCampaignHearthModal(
+    const CampaignModalFrame mf = BeginCampaignHearthModal(
         target, ctx, assets, audio,
         fmt::format("Career & Life Roadmap  //  {}", GetCareerTitleForChapter(ctx.campaign.chapter)),
         948.0f, 610.0f, true);
+    if (mf.closed) return;
+    const sf::FloatRect box = mf.box;
+
+    if (!ctx.ui.blockModalInputThisFrame) {
+        static constexpr sf::Keyboard::Key kTabKeys[3] = {
+            sf::Keyboard::Key::Num1, sf::Keyboard::Key::Num2, sf::Keyboard::Key::Num3
+        };
+        for (int t = 0; t < 3; ++t) {
+            if (ctx.input.IsKeyPressed(kTabKeys[t])) {
+                ctx.input.ConsumeKey(kTabKeys[t]);
+                if (ctx.ui.roadmapTab != t) {
+                    TriggerTabTransition(ctx.ui, t, ctx.ui.roadmapTab);
+                    ctx.ui.roadmapTab = t;
+                    audio.PlayClick();
+                }
+            }
+        }
+        if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Tab)) {
+            ctx.input.ConsumeKey(sf::Keyboard::Key::Tab);
+            const int nt = (ctx.ui.roadmapTab + 1) % 3;
+            TriggerTabTransition(ctx.ui, nt, ctx.ui.roadmapTab);
+            ctx.ui.roadmapTab = nt;
+            audio.PlayClick();
+        }
+    }
 
     const float pad = 22.0f;
     const float tabY = box.position.y + 46.0f;
-    const char* tabs[3] = {"1. Campaign & Dream Home", "2. Architecture Mods", "3. Town Heart Bonds"};
+    const char* tabs[3] = {"[1] Campaign & Dream Home", "[2] Architecture Mods", "[3] Town Heart Bonds"};
     for (int t = 0; t < 3; ++t) {
         const sf::FloatRect tb{{box.position.x + pad + static_cast<float>(t) * 238.0f, tabY}, {228.0f, 32.0f}};
         if (DrawTab(target, ctx, assets, tb, tabs[t], ctx.ui.roadmapTab == t)) {
@@ -433,8 +474,10 @@ void RenderChapterRoadmapModal(sf::RenderTarget& target, GameContext& ctx, const
         if (ctx.economy.homeUpgradeTier < 4) {
             const auto& nxt = GetHomeTierSpec(ctx.economy.homeUpgradeTier + 1);
             const bool canBuy = (ctx.economy.personalMoney + 0.001 >= nxt.costPers);
-            DrawUiText(target, assets, fmt::format("Next Tier: {} - {}", FormatSpouseText(ctx.profile, nxt.name), FormatSpouseText(ctx.profile, nxt.perkSummary)),
-                       homeCard.position.x + 18.0f, homeCard.position.y + 124.0f, 13.0f, TextureStyleSpec::UI_INK);
+            DrawWrappedLines(target, assets,
+                             fmt::format("Next Tier: {} - {}", FormatSpouseText(ctx.profile, nxt.name), FormatSpouseText(ctx.profile, nxt.perkSummary)),
+                             homeCard.position.x + 18.0f, homeCard.position.y + 114.0f,
+                             std::max(200.0f, homeCard.size.x - 310.0f), 12.5f, 18.0f, 2, TextureStyleSpec::UI_INK);
             if (DrawHearthButton(target, ctx, assets,
                                  {{homeCard.position.x + homeCard.size.x - 278.0f, homeCard.position.y + 112.0f}, {260.0f, 44.0f}},
                                  fmt::format("UPGRADE HOME  (${:.0f} PERS)", nxt.costPers), true, canBuy)) {
@@ -597,7 +640,12 @@ void RenderModDraftModal(sf::RenderTarget& target, GameContext& ctx, const Asset
                          cardW - 36.0f, 14.5f, 23.0f, 5, {206, 226, 238, 255});
 
         const sf::FloatRect pickBtn{{cr.position.x + 18.0f, cr.position.y + cardH - 56.0f}, {cardW - 36.0f, 40.0f}};
-        if (DrawHearthButton(target, ctx, assets, pickBtn, "EQUIP SYNERGY", true, hov)) {
+        static constexpr sf::Keyboard::Key kDraftKeys[3] = {
+            sf::Keyboard::Key::Num1, sf::Keyboard::Key::Num2, sf::Keyboard::Key::Num3
+        };
+        const bool keyPick = (ctx.ui.modalAnimTimer >= 0.20f) && ctx.input.IsKeyPressed(kDraftKeys[i]);
+        if (DrawHearthButton(target, ctx, assets, pickBtn, fmt::format("[{}] EQUIP SYNERGY", i + 1), true, hov) || keyPick) {
+            ctx.input.ConsumeKey(kDraftKeys[i]);
             SelectDraftMod(ctx, i, audio);
             return;
         }
@@ -615,10 +663,12 @@ void RenderDilemmaModal(sf::RenderTarget& target, GameContext& ctx, const AssetP
         return;
     }
 
-    const sf::FloatRect box = BeginCampaignHearthModal(
+    const CampaignModalFrame mf = BeginCampaignHearthModal(
         target, ctx, assets, audio,
         fmt::format("Life & Career Decision  //  Day {}", ctx.economy.dayNumber),
         790.0f, 468.0f, false);
+    if (mf.closed) return;
+    const sf::FloatRect box = mf.box;
 
     const float pad = 22.0f;
     const sf::FloatRect storyBox{{box.position.x + pad, box.position.y + 48.0f}, {box.size.x - pad * 2.0f, 172.0f}};
@@ -651,9 +701,19 @@ void RenderDilemmaModal(sf::RenderTarget& target, GameContext& ctx, const AssetP
         DrawUiText(target, assets, label, cr.position.x + 16.0f, cr.position.y + 36.0f, 16.5f, kCardTitle);
         DrawWrappedLines(target, assets, sub, cr.position.x + 16.0f, cr.position.y + 70.0f,
                          cr.size.x - 32.0f, 13.5f, 21.0f, 4, kCardDesc);
+        std::string costWhy;
+        const bool canPick = CanAffordDilemmaChoice(ctx, d.dilemmaId, isA, &costWhy);
+        const bool keyPick = canPick && (ctx.ui.modalAnimTimer >= 0.25f) &&
+                             (isA ? (ctx.input.IsKeyPressed(sf::Keyboard::Key::A) || ctx.input.IsKeyPressed(sf::Keyboard::Key::Num1))
+                                  : (ctx.input.IsKeyPressed(sf::Keyboard::Key::B) || ctx.input.IsKeyPressed(sf::Keyboard::Key::Num2)));
+        const std::string btnLbl = canPick
+            ? (isA ? std::string("CHOOSE OPTION A [A]") : std::string("CHOOSE OPTION B [B]"))
+            : fmt::format("LOCKED ({})", costWhy);
         if (DrawHearthButton(target, ctx, assets,
                              {{cr.position.x + 16.0f, cr.position.y + cr.size.y - 52.0f}, {cr.size.x - 32.0f, 38.0f}},
-                             isA ? "CHOOSE OPTION A" : "CHOOSE OPTION B", true, isA)) {
+                             btnLbl, canPick, canPick && isA) || keyPick) {
+            ctx.input.ConsumeKey(isA ? sf::Keyboard::Key::A : sf::Keyboard::Key::B);
+            ctx.input.ConsumeKey(isA ? sf::Keyboard::Key::Num1 : sf::Keyboard::Key::Num2);
             ResolveDilemmaChoice(ctx, isA, audio);
         }
     };
@@ -755,10 +815,13 @@ void RenderChapterFinaleModal(sf::RenderTarget& target, GameContext& ctx, const 
 
     const bool hasDraft = CanOpenModDraft(ctx);
     const std::string cta = cs.isGrandFinale
-                          ? "ENTER ENDLESS PRESTIGE MODE ->"
-                          : (hasDraft ? "DRAFT ARCHITECTURE MOD (1 OF 3) ->" : "CONTINUE TO NEXT CHAPTER ->");
-    const sf::FloatRect ctaBtn{{box.position.x + (pw - 320.0f) * 0.5f, box.position.y + ph - 66.0f}, {320.0f, 46.0f}};
-    if (DrawHearthButton(target, ctx, assets, ctaBtn, cta, true, true) || ctx.input.enterPressed) {
+                          ? "ENDLESS PRESTIGE [Space] ->"
+                          : (hasDraft ? "DRAFT MOD (1 OF 3) [Space] ->" : "NEXT CHAPTER [Space] ->");
+    const sf::FloatRect ctaBtn{{box.position.x + (pw - 336.0f) * 0.5f, box.position.y + ph - 66.0f}, {336.0f, 46.0f}};
+    const bool confirmKey = (cs.animTimer >= 0.35f) &&
+                            (ctx.input.enterPressed || ctx.input.IsKeyPressed(sf::Keyboard::Key::Space));
+    if (DrawHearthButton(target, ctx, assets, ctaBtn, cta, true, true) || confirmKey) {
+        ctx.input.ConsumeConfirmKeys();
         cs.active = false;
         audio.PlayFanfare();
         if (!cs.isGrandFinale && hasDraft) {

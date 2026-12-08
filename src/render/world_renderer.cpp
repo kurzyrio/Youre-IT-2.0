@@ -94,6 +94,7 @@ void DrawSubSprite(sf::RenderTarget& target, const sf::Texture& tex,
 
 void DrawTileSingle(sf::RenderTarget& target, const sf::Texture& tileset,
                     int tileId, const sf::FloatRect& dst) {
+    if (!HasTexture(tileset)) return;
     sf::VertexArray va(sf::PrimitiveType::Triangles, 0);
     AppendQuad(va, dst, TileUvRect(tileId), sf::Color::White);
     target.draw(va, &tileset);
@@ -504,12 +505,14 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
             if (ctx.world.activeScene != SceneId::EXTERIOR_CITY && tid >= 64 && tid <= 72) {
                 const int leftTid = (tx > 0) ? map.GetGround(tx - 1, ty) : -1;
                 const int rightTid = (tx + 1 < map.cols) ? map.GetGround(tx + 1, ty) : -1;
+                bool drewSide = false;
                 if (leftTid >= 0 && !IsWallTile(leftTid)) {
                     sf::FloatRect uvL = TileUvRect(leftTid);
                     uvL.size.x = Tf * 0.5f - 0.02f;
                     const sf::FloatRect dL{{static_cast<float>(tx * T) - 0.02f, static_cast<float>(ty * T) - 0.02f},
                                            {Tf * 0.5f + 0.02f, Tf + 0.04f}};
                     AppendQuad(groundBatch, dL, uvL);
+                    drewSide = true;
                 }
                 if (rightTid >= 0 && !IsWallTile(rightTid)) {
                     sf::FloatRect uvR = TileUvRect(rightTid);
@@ -518,8 +521,9 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
                     const sf::FloatRect dR{{static_cast<float>(tx * T) + Tf * 0.5f, static_cast<float>(ty * T) - 0.02f},
                                            {Tf * 0.5f + 0.02f, Tf + 0.04f}};
                     AppendQuad(groundBatch, dR, uvR);
+                    drewSide = true;
                 }
-                continue;
+                if (drewSide) continue;
             }
             if (IsWallTile(tid)) {
                 int fallback = TILE_GRASS_PLAIN;
@@ -938,12 +942,22 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
                 DrawSubSprite(target, assets.weatherSprites, {{rFrame * 32, 0}, {32, 32}},
                               {{std::round(rx), std::round(ry)}, {24.0f, 24.0f}}, {255, 255, 255, ra});
             }
-            for (int p = 0; p < 10; ++p) {
-                const float fp = static_cast<float>(p);
-                const float px = topLeftW.x + std::fmod(fp * 143.0f + std::floor(static_cast<float>(ctx.simTime) * 2.0f + fp) * 53.0f, std::max(64.0f, viewW));
-                const float py = topLeftW.y + std::fmod(fp * 89.0f + std::floor(static_cast<float>(ctx.simTime) * 2.0f + fp) * 37.0f, std::max(64.0f, viewH));
-                DrawSubSprite(target, assets.weatherSprites, {{2 * 32, 0}, {32, 32}},
-                              {{std::round(px), std::round(py)}, {18.0f, 18.0f}}, {255, 255, 255, static_cast<uint8_t>(ra * 0.7f)});
+            // World-anchored rain puddle ripples (glued to pavement cells instead of dragging with camera!)
+            const int cellStep = 4;
+            const int pMinX = (minTx / cellStep) * cellStep;
+            const int pMinY = (minTy / cellStep) * cellStep;
+            for (int cy = pMinY; cy <= maxTy; cy += cellStep) {
+                for (int cx = pMinX; cx <= maxTx; cx += cellStep) {
+                    const uint32_t h = static_cast<uint32_t>(cx * 73856093) ^ static_cast<uint32_t>(cy * 19349663);
+                    const float phase = std::fmod(static_cast<float>(ctx.simTime) * 1.45f + static_cast<float>(h % 100u) * 0.031f, 2.2f);
+                    if (phase > 0.85f) continue;
+                    const float px = static_cast<float>(cx * T) + static_cast<float>((h >> 4) % 96u) + 8.0f;
+                    const float py = static_cast<float>(cy * T) + static_cast<float>((h >> 11) % 96u) + 8.0f;
+                    const float fade = std::sin((phase / 0.85f) * 3.14159f);
+                    const uint8_t pa = static_cast<uint8_t>(std::clamp(static_cast<float>(ra) * 0.72f * fade, 0.0f, 220.0f));
+                    DrawSubSprite(target, assets.weatherSprites, {{2 * 32, 0}, {32, 32}},
+                                  {{std::round(px), std::round(py)}, {18.0f, 18.0f}}, {255, 255, 255, pa});
+                }
             }
         }
         // Firefly glow motes at twilight/night or heat motes during Heatwaves!
@@ -973,27 +987,10 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
                            {220, 90, 20, 38});
         }
     }
+}
 
-    // Floating crisp world interaction prompt badge above nearest interactable
-    if (nearest.valid && ctx.ui.activeModal == ActiveModal::NONE && !ctx.tech.isPerformingTask) {
-        std::string pText;
-        if (nearest.label.find("[Q]") != std::string::npos) {
-            pText = nearest.label;
-        } else {
-            std::string cleanLbl = nearest.label;
-            if (cleanLbl.size() >= 4 && cleanLbl.compare(cleanLbl.size() - 4, 4, " [E]") == 0) {
-                cleanLbl.resize(cleanLbl.size() - 4);
-            }
-            pText = fmt::format("[E] {}", cleanLbl);
-        }
-        const float textW = MeasureUiTextW(assets, pText, 14.0f);
-        const float bx = std::round(nearest.worldPos.x - textW * 0.5f - 6.0f);
-        const float by = std::round(nearest.worldPos.y - 42.0f);
-        const sf::FloatRect box{{bx, by}, {textW + 12.0f, 20.0f}};
-        DrawFilledRect(target, box, TextureStyleSpec::OUTLINE_PLUM);
-        DrawRectOutline(target, box, 1.0f, TextureStyleSpec::UI_AMBER_BTN);
-        DrawUiText(target, assets, pText, bx + 6.0f, by + 3.0f, 14.0f, TextureStyleSpec::UI_PARCHMENT);
-    }
+void DrawWorldOverlayUI(sf::RenderTarget& target, const GameContext& ctx, const AssetPack& assets) {
+    target.setView(ctx.worldView);
 
     // Active physical task progress bar right above player
     if (ctx.tech.isPerformingTask) {
@@ -1042,6 +1039,55 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
         DrawUiText(target, assets, b.text, bx + (bw - tw) * 0.5f, by + 3.0f, fs,
                    {b.textColor.r, b.textColor.g, b.textColor.b, alpha});
     }
+
+    // Floating crisp world interaction prompt badge in native 1:1 screen space (never magnified by zoom or clipped!)
+    const InteractionCandidate nearest = (ctx.appScreen == AppScreen::PLAYING)
+                                       ? FindNearestInteraction(ctx, 46.0f)
+                                       : InteractionCandidate{};
+    if (nearest.valid && ctx.ui.activeModal == ActiveModal::NONE && !ctx.tech.isPerformingTask) {
+        std::string pText;
+        const bool endsWithE = (nearest.label.size() >= 4 &&
+                                nearest.label.compare(nearest.label.size() - 4, 4, " [E]") == 0);
+        const bool hasEmbeddedKey = (nearest.label.find("[Q]") != std::string::npos ||
+                                     nearest.label.find("[X]") != std::string::npos ||
+                                     (!endsWithE && nearest.label.find("[E]") != std::string::npos));
+        if (hasEmbeddedKey) {
+            pText = nearest.label;
+        } else {
+            std::string cleanLbl = nearest.label;
+            if (endsWithE) {
+                cleanLbl.resize(cleanLbl.size() - 4);
+            }
+            pText = fmt::format("[E] {}", cleanLbl);
+        }
+
+        const float sw = static_cast<float>(std::max(1, ctx.screenWidth));
+        const float sh = static_cast<float>(std::max(1, ctx.screenHeight));
+        target.setView(ctx.uiView);
+
+        const float fontSize = 13.0f;
+        const float textW = MeasureUiTextW(assets, pText, fontSize);
+        const float bw = textW + 16.0f;
+        const float bh = 24.0f;
+
+        // Nudge above any nearby speech bubble so Bit's banter and his [E] prompt stay cleanly separated
+        float worldYOffset = 34.0f;
+        for (const auto& b : ctx.world.speechBubbles) {
+            if (b.scene == ctx.world.activeScene && math::Distance(b.pos, nearest.worldPos) < 48.0f) {
+                worldYOffset = 54.0f;
+                break;
+            }
+        }
+        const sf::Vector2f scrAnchor = WorldToScreenExact(ctx, {nearest.worldPos.x, nearest.worldPos.y - worldYOffset});
+        const float bx = std::round(std::clamp(scrAnchor.x - bw * 0.5f, 12.0f, std::max(12.0f, sw - bw - 12.0f)));
+        const float by = std::round(std::clamp(scrAnchor.y - bh, 62.0f, std::max(62.0f, sh - bh - 76.0f)));
+        const sf::FloatRect box{{bx, by}, {bw, bh}};
+        DrawFilledRect(target, {{bx + 2.0f, by + 2.0f}, {bw, bh}}, {14, 10, 20, 120});
+        DrawFilledRect(target, box, TextureStyleSpec::OUTLINE_PLUM);
+        DrawRectOutline(target, box, 1.5f, TextureStyleSpec::UI_AMBER_BTN);
+        DrawUiText(target, assets, pText, bx + 8.0f, by + 4.0f, fontSize, TextureStyleSpec::UI_PARCHMENT);
+        target.setView(ctx.worldView);
+    }
 }
 
 void ComputeAtmosphereFactors(const GameContext& ctx, float& outNight, float& outSunset) {
@@ -1075,16 +1121,26 @@ void CollectDynamicLights(const GameContext& ctx, float nightF, float sunsetF,
     lightCount = 0;
     const float sw = static_cast<float>(std::max(1, ctx.screenWidth));
     const float sh = static_cast<float>(std::max(1, ctx.screenHeight));
+    const float zoomScale = std::clamp((ctx.baseDisplayScale * ctx.smoothZoom) / 2.0f, 0.55f, 1.85f);
 
-    auto addLight = [&](sf::Vector2f worldPos, float radNorm, float intensity, sf::Glsl::Vec3 rgb) {
-        if (lightCount >= 24 || intensity <= 0.01f) return;
+    struct LightCand {
+        sf::Glsl::Vec4 pr;
+        sf::Glsl::Vec3 rgb;
+        float distSq;
+    };
+    std::vector<LightCand> cands;
+    cands.reserve(48);
+
+    auto addLight = [&](sf::Vector2f worldPos, float baseRadNorm, float intensity, sf::Glsl::Vec3 rgb) {
+        if (intensity <= 0.01f) return;
+        const float radNorm = baseRadNorm * zoomScale;
         const sf::Vector2f scr = WorldToScreenExact(ctx, worldPos);
         const float u = scr.x / sw;
         const float v = 1.0f - (scr.y / sh); // RenderTexture flips V via gl_TextureMatrix
         if (u < -radNorm || u > 1.0f + radNorm || v < -radNorm || v > 1.0f + radNorm) return;
-        posRad[static_cast<size_t>(lightCount)] = sf::Glsl::Vec4(u, v, radNorm, intensity);
-        colArr[static_cast<size_t>(lightCount)] = rgb;
-        ++lightCount;
+        const float du = u - 0.5f;
+        const float dv = v - 0.5f;
+        cands.push_back({sf::Glsl::Vec4(u, v, radNorm, intensity), rgb, du * du + dv * dv});
     };
 
     const float lampStrength = std::clamp(nightF * 1.15f + sunsetF * 0.55f + ctx.world.weatherRainBlend * 0.30f, 0.0f, 1.25f);
@@ -1142,43 +1198,61 @@ void CollectDynamicLights(const GameContext& ctx, float nightF, float sunsetF,
             addLight({2.5f * 32.0f, 9.5f * 32.0f}, 0.28f, 0.48f, {1.0f, 0.88f, 0.62f}); // Maya's Sunlit Studio Glow!
         }
     }
+
+    // Prioritize the 24 closest dynamic lights to camera center so nearby street/headlights never drop out!
+    if (cands.size() > 24u) {
+        std::nth_element(cands.begin(), cands.begin() + 24, cands.end(),
+                         [](const LightCand& a, const LightCand& b) { return a.distSq < b.distSq; });
+        cands.resize(24u);
+    }
+    for (const auto& c : cands) {
+        posRad[static_cast<size_t>(lightCount)] = c.pr;
+        colArr[static_cast<size_t>(lightCount)] = c.rgb;
+        ++lightCount;
+    }
 }
+
+std::unique_ptr<sf::RenderTexture> gWorldRt;
+sf::Vector2u gWorldRtSize{0u, 0u};
 
 } // namespace
 
-void RenderWorldScene(sf::RenderTarget& target, const GameContext& ctx, const AssetPack& assets) {
-    // Persistent offscreen RenderTexture for HD-2D GLSL multi-light & atmospheric post-processing
-    static std::unique_ptr<sf::RenderTexture> sWorldRt;
-    static sf::Vector2u sRtSize{0u, 0u};
+void ResetWorldRenderTarget() {
+    gWorldRt.reset();
+    gWorldRtSize = {0u, 0u};
+}
 
+void RenderWorldScene(sf::RenderTarget& target, const GameContext& ctx, const AssetPack& assets) {
+    const sf::Vector2u targetSz = target.getSize();
     const sf::Vector2u desiredSize{
-        static_cast<unsigned int>(std::max(1, ctx.screenWidth)),
-        static_cast<unsigned int>(std::max(1, ctx.screenHeight))
+        targetSz.x > 0u ? targetSz.x : static_cast<unsigned int>(std::max(1, ctx.screenWidth)),
+        targetSz.y > 0u ? targetSz.y : static_cast<unsigned int>(std::max(1, ctx.screenHeight))
     };
 
     bool usePostShader = assets.shadersLoaded;
     if (usePostShader) {
-        if (!sWorldRt || sRtSize != desiredSize) {
+        if (!gWorldRt || gWorldRtSize != desiredSize) {
             auto rt = std::make_unique<sf::RenderTexture>();
             if (rt->resize(desiredSize)) {
                 rt->setSmooth(false);
-                sWorldRt = std::move(rt);
-                sRtSize = desiredSize;
+                gWorldRt = std::move(rt);
+                gWorldRtSize = desiredSize;
             } else {
                 usePostShader = false;
             }
         }
     }
 
-    if (!usePostShader || !sWorldRt) {
+    if (!usePostShader || !gWorldRt) {
         DrawWorldSceneDirect(target, ctx, assets);
+        DrawWorldOverlayUI(target, ctx, assets);
         target.setView(ctx.uiView);
         return;
     }
 
     // Pass 1: Render full crisp nearest-neighbor world scene into offscreen RenderTexture
-    DrawWorldSceneDirect(*sWorldRt, ctx, assets);
-    sWorldRt->display();
+    DrawWorldSceneDirect(*gWorldRt, ctx, assets);
+    gWorldRt->display();
 
     // Pass 2: Composite onto target via HD-2D Multi-Light, Time-of-Day, Bloom & Weather GLSL Shader!
     float nightF = 0.0f;
@@ -1226,10 +1300,15 @@ void RenderWorldScene(sf::RenderTarget& target, const GameContext& ctx, const As
     assets.shaderWorldPost.setUniformArray("uLightPosRad", lightPosRad.data(), 24);
     assets.shaderWorldPost.setUniformArray("uLightColor", lightCol.data(), 24);
 
-    target.setView(ctx.uiView);
-    sf::Sprite screenSp(sWorldRt->getTexture());
+    const sf::View pass2View(sf::FloatRect({0.0f, 0.0f}, {static_cast<float>(desiredSize.x), static_cast<float>(desiredSize.y)}));
+    target.setView(pass2View);
+    sf::Sprite screenSp(gWorldRt->getTexture());
     screenSp.setPosition({0.0f, 0.0f});
     target.draw(screenSp, &assets.shaderWorldPost);
+
+    // Pass 3: Crisp world-space prompts, task bars, popups & speech bubbles rendered AFTER shader!
+    DrawWorldOverlayUI(target, ctx, assets);
+    target.setView(ctx.uiView);
 }
 
 } // namespace yit

@@ -1415,6 +1415,11 @@ struct UiState {
     std::string toastText;
     float toastTimer = 0.0f;
     sf::Color toastColor = TextureStyleSpec::SCHEM_GREEN;
+
+    // v3.3 Unified modal routing & live HUD hitboxes
+    bool returnToPauseMenu = false;
+    bool blockModalInputThisFrame = false;
+    std::vector<sf::FloatRect> hudExclusionRects;
 };
 
 // ============================================================================
@@ -1620,6 +1625,7 @@ struct GameContext {
     sf::View uiView{};
     sf::Vector2f smoothCamTarget = {0.0f, 0.0f};
     double simTime = 0.0;
+    int lastAutosaveDay = 1;
 };
 
 } // namespace yit

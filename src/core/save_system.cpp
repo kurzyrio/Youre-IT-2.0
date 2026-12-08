@@ -15,7 +15,7 @@ using json = nlohmann::json;
 bool SaveGameToDisk(const GameContext& ctx, const std::string& path) {
     try {
         json j;
-        j["version"] = 5;
+        j["version"] = 6;
 
         j["profile"] = {
             {"characterId", std::clamp(ctx.profile.characterId, 0, 5)},
@@ -31,7 +31,15 @@ bool SaveGameToDisk(const GameContext& ctx, const std::string& path) {
             {"datacenterRoomTier", ctx.world.datacenterRoomTier},
             {"timeOfDay01", ctx.world.timeOfDay01},
             {"weather", static_cast<int>(ctx.world.weather)},
-            {"weatherTimer", ctx.world.weatherTimer}
+            {"weatherTimer", ctx.world.weatherTimer},
+            {"catPetCooldown", ctx.world.catPetCooldown},
+            {"fountainCooldown", ctx.world.fountainCooldown},
+            {"bitMode", static_cast<int>(ctx.world.bitMode)},
+            {"bitTargetCluster", ctx.world.bitTargetCluster},
+            {"bitMischiefTimer", ctx.world.bitMischiefTimer},
+            {"printerJammed", ctx.world.printerJammed},
+            {"printerJamTimer", ctx.world.printerJamTimer},
+            {"printerMemoCooldown", ctx.world.printerMemoCooldown}
         };
 
         json invArr = json::array();
@@ -50,9 +58,14 @@ bool SaveGameToDisk(const GameContext& ctx, const std::string& path) {
             {"stamina", ctx.tech.stamina},
             {"totalSprintDistPx", ctx.tech.totalSprintDistPx},
             {"opsStreakCount", ctx.tech.opsStreakCount},
+            {"opsStreakTimer", ctx.tech.opsStreakTimer},
             {"catPetsCount", ctx.tech.catPetsCount},
             {"chronicStrain", ctx.tech.chronicStrain},
             {"ergoClearanceTimer", ctx.tech.ergoClearanceTimer},
+            {"coffeeBoostTimer", ctx.tech.coffeeBoostTimer},
+            {"caffeineStacks", ctx.tech.caffeineStacks},
+            {"caffeineJitterTimer", ctx.tech.caffeineJitterTimer},
+            {"caffeineCrashTimer", ctx.tech.caffeineCrashTimer},
             {"heldItem", static_cast<int>(ctx.tech.heldItem)},
             {"selectedInvSlot", ctx.tech.selectedInvSlot},
             {"inventory", invArr},
@@ -99,7 +112,10 @@ bool SaveGameToDisk(const GameContext& ctx, const std::string& path) {
             {"homeHarmonyTimer", ctx.economy.homeHarmonyTimer},
             {"bossStandupPending", ctx.economy.bossStandupPending},
             {"bossStandupBonusTimer", ctx.economy.bossStandupBonusTimer},
+            {"bossRushBillingTimer", ctx.economy.bossRushBillingTimer},
+            {"bossPepCooldown", ctx.economy.bossPepCooldown},
             {"lastStandupDay", ctx.economy.lastStandupDay},
+            {"unreadPhoneAlert", ctx.economy.unreadPhoneAlert},
             {"marcusShortageBypassUsedToday", ctx.economy.marcusShortageBypassUsedToday},
             {"marcusDailyDealKind", ctx.economy.marcusDailyDealKind},
             {"marcusDailyDealUsedToday", ctx.economy.marcusDailyDealUsedToday},
@@ -153,6 +169,65 @@ bool SaveGameToDisk(const GameContext& ctx, const std::string& path) {
             {"lastDilemmaDay", ctx.campaign.lastDilemmaDay},
             {"mortgagePaidOff", ctx.campaign.mortgagePaidOff},
             {"totalDilemmasResolved", ctx.campaign.totalDilemmasResolved},
+            {"pendingDilemmaDelaySec", ctx.campaign.pendingDilemmaDelaySec},
+            {"capacitorUsedToday", ctx.campaign.capacitorUsedToday},
+            {"freeEspressoUsedToday", ctx.campaign.freeEspressoUsedToday},
+            {"freeClinicCooldownDays", ctx.campaign.freeClinicCooldownDays},
+            {"dinnerPingSentToday", ctx.campaign.dinnerPingSentToday},
+            {"bitWarningSent", ctx.campaign.bitWarningSent},
+            {"overdriveTimer", ctx.campaign.overdriveTimer},
+            {"autoFiberTimer", ctx.campaign.autoFiberTimer},
+            {"randomSurgeCooldown", ctx.campaign.randomSurgeCooldown},
+            {"today", {
+                {"dayNumber", ctx.campaign.today.dayNumber},
+                {"startCompany", ctx.campaign.today.startCompany},
+                {"startPersonal", ctx.campaign.today.startPersonal},
+                {"finesPaid", ctx.campaign.today.finesPaid},
+                {"powerBillsPaid", ctx.campaign.today.powerBillsPaid},
+                {"debtInterestAdded", ctx.campaign.today.debtInterestAdded},
+                {"tokensProcessed", ctx.campaign.today.tokensProcessed},
+                {"peakTokPerSec", ctx.campaign.today.peakTokPerSec},
+                {"slaGoodSamples", ctx.campaign.today.slaGoodSamples},
+                {"slaTotalSamples", ctx.campaign.today.slaTotalSamples},
+                {"sRanksEarned", ctx.campaign.today.sRanksEarned},
+                {"crisesSolved", ctx.campaign.today.crisesSolved},
+                {"contractsFinished", ctx.campaign.today.contractsFinished},
+                {"cookedWithMaya", ctx.campaign.today.cookedWithMaya},
+                {"cameHomeLate", ctx.campaign.today.cameHomeLate},
+                {"rentMissedToday", ctx.campaign.today.rentMissedToday}
+            }},
+            {"surge", {
+                {"active", ctx.campaign.surge.active},
+                {"isChapterClimax", ctx.campaign.surge.isChapterClimax},
+                {"isInvestorAudit", ctx.campaign.surge.isInvestorAudit},
+                {"chapterTarget", ctx.campaign.surge.chapterTarget},
+                {"title", ctx.campaign.surge.title},
+                {"subtitle", ctx.campaign.surge.subtitle},
+                {"demandMult", ctx.campaign.surge.demandMult},
+                {"billingMult", ctx.campaign.surge.billingMult},
+                {"timeLeft", ctx.campaign.surge.timeLeft},
+                {"maxTime", ctx.campaign.surge.maxTime},
+                {"reqProgress", ctx.campaign.surge.reqProgress},
+                {"reqTarget", ctx.campaign.surge.reqTarget},
+                {"maxAllowedTempC", ctx.campaign.surge.maxAllowedTempC},
+                {"forbidBreakerTrip", ctx.campaign.surge.forbidBreakerTrip},
+                {"failedConstraint", ctx.campaign.surge.failedConstraint},
+                {"rewardCorp", ctx.campaign.surge.rewardCorp},
+                {"rewardPers", ctx.campaign.surge.rewardPers}
+            }},
+            {"dilemma", {
+                {"active", ctx.campaign.dilemma.active},
+                {"dilemmaId", ctx.campaign.dilemma.dilemmaId},
+                {"title", ctx.campaign.dilemma.title},
+                {"speaker", ctx.campaign.dilemma.speaker},
+                {"portraitId", ctx.campaign.dilemma.portraitId},
+                {"portraitExpr", ctx.campaign.dilemma.portraitExpr},
+                {"prompt", ctx.campaign.dilemma.prompt},
+                {"choiceALabel", ctx.campaign.dilemma.choiceALabel},
+                {"choiceASub", ctx.campaign.dilemma.choiceASub},
+                {"choiceBLabel", ctx.campaign.dilemma.choiceBLabel},
+                {"choiceBSub", ctx.campaign.dilemma.choiceBSub}
+            }},
             {"bonds", bondsArr}
         };
 
@@ -206,15 +281,36 @@ bool SaveGameToDisk(const GameContext& ctx, const std::string& path) {
             {"currentJobIndex", ctx.server.currentJobIndex},
             {"jobRequestsCompleted", ctx.server.jobRequestsCompleted},
             {"totalRequestsIn", ctx.server.totalRequestsIn},
+            {"totalDropsAccum", ctx.server.totalDropsAccum},
+            {"shiftPowerKWhAccum", ctx.server.shiftPowerKWhAccum},
+            {"totalFinesToday", ctx.server.totalFinesToday},
+            {"totalPowerBillsToday", ctx.server.totalPowerBillsToday},
+            {"overheatDamageTimer", ctx.server.overheatDamageTimer},
             {"pendingDeliveryCrates", ctx.server.pendingDeliveryCrates},
             {"inTransitOrders", inTransit},
             {"deliveredCrates", delivered},
             {"fiberLoose", ctx.server.fiberLoose},
+            {"fiberCrisisTimer", ctx.server.fiberCrisisTimer},
+            {"manualOverclockTimer", ctx.server.manualOverclockTimer},
             {"coolTuningBonusTimer", ctx.server.coolTuningBonusTimer},
             {"thermalPasteShieldTimer", ctx.server.thermalPasteShieldTimer},
             {"cableBoostTimer", ctx.server.cableBoostTimer},
             {"luckyClockTimer", ctx.server.luckyClockTimer},
+            {"felineWeightBoostTimer", ctx.server.felineWeightBoostTimer},
             {"helpdeskCompleted", ctx.server.helpdeskCompleted},
+            {"helpdeskCooldown", ctx.server.helpdeskCooldown},
+            {"helpdesk", {
+                {"active", ctx.server.helpdesk.active},
+                {"kind", ctx.server.helpdesk.kind},
+                {"targetScene", static_cast<int>(ctx.server.helpdesk.targetScene)},
+                {"title", ctx.server.helpdesk.title},
+                {"detail", ctx.server.helpdesk.detail},
+                {"timeLeft", ctx.server.helpdesk.timeLeft},
+                {"maxTime", ctx.server.helpdesk.maxTime},
+                {"rewardPers", ctx.server.helpdesk.rewardPers},
+                {"rewardCorp", ctx.server.helpdesk.rewardCorp}
+            }},
+            {"selectedClusterIdx", ctx.server.selectedClusterIdx},
             {"hackerBreachActive", ctx.server.hackerBreachActive},
             {"hackerCooldownTimer", ctx.server.hackerCooldownTimer},
             {"hackerAttacksDefended", ctx.server.hackerAttacksDefended},
@@ -267,8 +363,17 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
             ctx.world.timeOfDay01 = std::clamp(w.value("timeOfDay01", 0.34f), 0.0f, 0.999f);
             ctx.world.weather = static_cast<WorldState::WeatherKind>(std::clamp(w.value("weather", 0), 0, 3));
             ctx.world.weatherTimer = std::max(10.0f, w.value("weatherTimer", 135.0f));
+            ctx.world.catPetCooldown = std::max(0.0f, w.value("catPetCooldown", 0.0f));
+            ctx.world.fountainCooldown = std::max(0.0f, w.value("fountainCooldown", 0.0f));
+            ctx.world.bitMode = static_cast<WorldState::BitMischiefMode>(std::clamp(w.value("bitMode", 0), 0, 2));
+            ctx.world.bitTargetCluster = std::clamp(w.value("bitTargetCluster", 0), 0, 2);
+            ctx.world.bitMischiefTimer = std::max(5.0f, w.value("bitMischiefTimer", 52.0f));
+            ctx.world.printerJammed = w.value("printerJammed", false);
+            ctx.world.printerJamTimer = std::max(5.0f, w.value("printerJamTimer", 70.0f));
+            ctx.world.printerMemoCooldown = std::max(0.0f, w.value("printerMemoCooldown", 0.0f));
         }
 
+        float loadedStamina = 100.0f;
         if (j.contains("tech")) {
             const auto& t = j["tech"];
             ctx.tech.pos.x = t.value("x", ctx.tech.pos.x);
@@ -279,12 +384,17 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
             ctx.tech.energy = std::clamp(t.value("energy", 92.0f), 0.0f, 100.0f);
             ctx.tech.stressNoise = std::clamp(t.value("stressNoise", 10.0f), 0.0f, 100.0f);
             ctx.tech.mood = std::clamp(t.value("mood", 82.0f), 0.0f, 100.0f);
-            ctx.tech.stamina = std::clamp(t.value("stamina", 100.0f), 0.0f, 100.0f);
+            loadedStamina = std::max(0.0f, t.value("stamina", 100.0f));
             ctx.tech.totalSprintDistPx = std::max(0.0f, t.value("totalSprintDistPx", 0.0f));
             ctx.tech.opsStreakCount = std::max(0, t.value("opsStreakCount", 0));
+            ctx.tech.opsStreakTimer = std::max(0.0f, t.value("opsStreakTimer", 0.0f));
             ctx.tech.catPetsCount = std::max(0, t.value("catPetsCount", 0));
             ctx.tech.chronicStrain = std::clamp(t.value("chronicStrain", 0.0f), 0.0f, 100.0f);
             ctx.tech.ergoClearanceTimer = std::max(0.0f, t.value("ergoClearanceTimer", 0.0f));
+            ctx.tech.coffeeBoostTimer = std::max(0.0f, t.value("coffeeBoostTimer", 0.0f));
+            ctx.tech.caffeineStacks = std::clamp(t.value("caffeineStacks", 0), 0, 5);
+            ctx.tech.caffeineJitterTimer = std::max(0.0f, t.value("caffeineJitterTimer", 0.0f));
+            ctx.tech.caffeineCrashTimer = std::max(0.0f, t.value("caffeineCrashTimer", 0.0f));
             ctx.tech.heldItem = static_cast<HeldItemKind>(std::clamp(t.value("heldItem", 0), 0, 3));
             ctx.tech.selectedInvSlot = std::clamp(t.value("selectedInvSlot", 0), 0, kMaxInventorySlots - 1);
             if (t.contains("inventory") && t["inventory"].is_array()) {
@@ -307,6 +417,10 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
                 ctx.tech.carriedOrder.label = co.value("label", std::string());
                 ctx.tech.carriedOrder.etaSec = std::max(0.0f, co.value("etaSec", 0.0f));
             }
+            if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE &&
+                ctx.tech.carriedOrder.kind == PendingUpgradeKind::NONE) {
+                ctx.tech.heldItem = HeldItemKind::NONE;
+            }
             if (t.contains("gear")) {
                 const auto& g = t["gear"];
                 ctx.tech.gear.runningShoesLv = std::clamp(g.value("runningShoesLv", 0), 0, 2);
@@ -318,23 +432,23 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
 
         if (j.contains("economy")) {
             const auto& e = j["economy"];
-            ctx.economy.companyMoney = e.value("companyMoney", 420.0);
+            ctx.economy.companyMoney = std::max(0.0, e.value("companyMoney", 420.0));
             ctx.economy.companyDebt = std::max(0.0, e.value("companyDebt", 0.0));
-            ctx.economy.personalMoney = e.value("personalMoney", 180.0);
-            ctx.economy.salaryRateFraction = e.value("salaryRateFraction", 0.22f);
-            ctx.economy.shiftRevenueAccum = e.value("shiftRevenueAccum", 0.0);
-            ctx.economy.shiftTimer = e.value("shiftTimer", 0.0f);
+            ctx.economy.personalMoney = std::max(0.0, e.value("personalMoney", 180.0));
+            ctx.economy.salaryRateFraction = std::clamp(e.value("salaryRateFraction", 0.22f), 0.05f, 0.60f);
+            ctx.economy.shiftRevenueAccum = std::max(0.0, e.value("shiftRevenueAccum", 0.0));
+            ctx.economy.shiftTimer = std::max(0.0f, e.value("shiftTimer", 0.0f));
             ctx.economy.shiftActionCount = std::max(0, e.value("shiftActionCount", 0));
             ctx.economy.shiftPerformanceScore = std::clamp(e.value("shiftPerformanceScore", 0.0f), 0.0f, 100.0f);
             ctx.economy.lastShiftGrade = static_cast<char>(e.value("lastShiftGrade", static_cast<int>('-')));
             ctx.economy.lastShiftPayout = std::max(0.0, e.value("lastShiftPayout", 0.0));
             ctx.economy.dayNumber = std::max(1, e.value("dayNumber", 1));
             ctx.economy.bossGrantStage = std::clamp(e.value("bossGrantStage", 0), 0, 3);
-            ctx.economy.lastKioskBoostDay = e.value("lastKioskBoostDay", 0);
+            ctx.economy.lastKioskBoostDay = std::max(0, e.value("lastKioskBoostDay", 0));
             ctx.economy.familyHappiness = std::clamp(e.value("familyHappiness", 82.0f), 0.0f, 100.0f);
-            ctx.economy.rentDueAmount = e.value("rentDueAmount", 80.0f);
+            ctx.economy.rentDueAmount = std::max(0.0f, e.value("rentDueAmount", 80.0f));
             ctx.economy.lateRentFees = std::max(0.0f, e.value("lateRentFees", 0.0f));
-            ctx.economy.rentTimerSec = e.value("rentTimerSec", 270.0f);
+            ctx.economy.rentTimerSec = std::max(0.0f, e.value("rentTimerSec", 270.0f));
             ctx.economy.rentOverdue = e.value("rentOverdue", false);
             ctx.economy.homeUpgradeTier = std::clamp(e.value("homeUpgradeTier", 1), 1, 4);
             ctx.economy.groceriesStock = std::max(0, e.value("groceriesStock", 2));
@@ -342,7 +456,10 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
             ctx.economy.homeHarmonyTimer = std::max(0.0f, e.value("homeHarmonyTimer", 0.0f));
             ctx.economy.bossStandupPending = e.value("bossStandupPending", false);
             ctx.economy.bossStandupBonusTimer = std::max(0.0f, e.value("bossStandupBonusTimer", 0.0f));
+            ctx.economy.bossRushBillingTimer = std::max(0.0f, e.value("bossRushBillingTimer", 0.0f));
+            ctx.economy.bossPepCooldown = std::max(0.0f, e.value("bossPepCooldown", 0.0f));
             ctx.economy.lastStandupDay = std::max(0, e.value("lastStandupDay", 0));
+            ctx.economy.unreadPhoneAlert = e.value("unreadPhoneAlert", false);
             ctx.economy.marcusShortageBypassUsedToday = e.value("marcusShortageBypassUsedToday", false);
             ctx.economy.marcusDailyDealKind = std::clamp(e.value("marcusDailyDealKind", 0), 0, 2);
             ctx.economy.marcusDailyDealUsedToday = e.value("marcusDailyDealUsedToday", false);
@@ -366,20 +483,20 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
         if (j.contains("server")) {
             const auto& s = j["server"];
             ctx.server.uplinkLevel = std::max(1, s.value("uplinkLevel", 1));
-            ctx.server.uplinkMaxReqPerSec = s.value("uplinkMaxReqPerSec", ctx.server.uplinkMaxReqPerSec);
-            ctx.server.bufferTokens = s.value("bufferTokens", ctx.server.bufferTokens);
-            ctx.server.bufferCapacity = s.value("bufferCapacity", ctx.server.bufferCapacity);
-            ctx.server.bufferRefillRate = s.value("bufferRefillRate", ctx.server.bufferRefillRate);
+            ctx.server.uplinkMaxReqPerSec = std::max(1.0f, s.value("uplinkMaxReqPerSec", ctx.server.uplinkMaxReqPerSec));
+            ctx.server.bufferCapacity = std::max(1.0f, s.value("bufferCapacity", ctx.server.bufferCapacity));
+            ctx.server.bufferTokens = std::clamp(s.value("bufferTokens", ctx.server.bufferTokens), 0.0f, ctx.server.bufferCapacity);
+            ctx.server.bufferRefillRate = std::max(1.0f, s.value("bufferRefillRate", ctx.server.bufferRefillRate));
             ctx.server.tokenizerLevel = std::clamp(s.value("tokenizerLevel", 1), 1, 6);
             ctx.server.batchSlotLevel = std::clamp(s.value("batchSlotLevel", 1), 1, 4);
-            ctx.server.tokenizerMaxReqPerSec = s.value("tokenizerMaxReqPerSec", ctx.server.tokenizerMaxReqPerSec);
+            ctx.server.tokenizerMaxReqPerSec = std::max(1.0f, s.value("tokenizerMaxReqPerSec", ctx.server.tokenizerMaxReqPerSec));
             ctx.server.psuLevel = std::clamp(s.value("psuLevel", 1), 1, 8);
-            ctx.server.psuMaxKW = s.value("psuMaxKW", ctx.server.psuMaxKW);
+            ctx.server.psuMaxKW = std::max(0.5f, s.value("psuMaxKW", ctx.server.psuMaxKW));
             ctx.server.breakerTripped = s.value("breakerTripped", false);
             ctx.server.coolingFansInstalled = std::clamp(s.value("coolingFansInstalled", 2), 1, 8);
             ctx.server.burntFans = std::clamp(s.value("burntFans", 0), 0, std::max(0, ctx.server.coolingFansInstalled - 1));
             ctx.server.radiatorLevel = std::max(1, s.value("radiatorLevel", 1));
-            ctx.server.currentTempC = s.value("currentTempC", 43.0f);
+            ctx.server.currentTempC = std::clamp(s.value("currentTempC", 43.0f), 20.0f, 120.0f);
             ctx.server.dustLevel = std::clamp(s.value("dustLevel", 0.0f), 0.0f, 1.0f);
             ctx.server.spareFuses = std::max(0, s.value("spareFuses", 2));
             ctx.server.thermalPasteTubes = std::max(0, s.value("thermalPasteTubes", 2));
@@ -388,13 +505,20 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
             ctx.server.activeShortage = static_cast<SupplyShortageKind>(std::clamp(s.value("activeShortage", 0), 0, 4));
             ctx.server.tomorrowShortage = static_cast<SupplyShortageKind>(std::clamp(s.value("tomorrowShortage", 0), 0, 4));
             ctx.server.unlockedHardwareNoticeMask = s.value("unlockedHardwareNoticeMask", 0u);
-            ctx.server.totalRequestsIn = s.value("totalRequestsIn", 0.0f);
+            ctx.server.totalRequestsIn = std::max(0.0f, s.value("totalRequestsIn", 0.0f));
+            ctx.server.totalDropsAccum = std::max(0.0f, s.value("totalDropsAccum", 0.0f));
+            ctx.server.shiftPowerKWhAccum = std::max(0.0f, s.value("shiftPowerKWhAccum", 0.0f));
+            ctx.server.totalFinesToday = std::max(0.0, s.value("totalFinesToday", 0.0));
+            ctx.server.totalPowerBillsToday = std::max(0.0, s.value("totalPowerBillsToday", 0.0));
+            ctx.server.overheatDamageTimer = std::max(0.0f, s.value("overheatDamageTimer", 0.0f));
             ctx.server.pendingDeliveryCrates = std::max(0, s.value("pendingDeliveryCrates", 0));
             ctx.server.inTransitOrders.clear();
             if (s.contains("inTransitOrders") && s["inTransitOrders"].is_array()) {
                 for (const auto& jo : s["inTransitOrders"]) {
+                    const auto kind = static_cast<PendingUpgradeKind>(std::clamp(jo.value("kind", 0), 0, 11));
+                    if (kind == PendingUpgradeKind::NONE) continue;
                     ctx.server.inTransitOrders.push_back({
-                        static_cast<PendingUpgradeKind>(std::clamp(jo.value("kind", 0), 0, 11)),
+                        kind,
                         std::clamp(jo.value("clusterIdx", 0), 0, 2),
                         jo.value("label", std::string("Hardware Module")),
                         std::max(0.0f, jo.value("etaSec", 1.0f))
@@ -404,8 +528,10 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
             ctx.server.deliveredCrates.clear();
             if (s.contains("deliveredCrates") && s["deliveredCrates"].is_array()) {
                 for (const auto& jo : s["deliveredCrates"]) {
+                    const auto kind = static_cast<PendingUpgradeKind>(std::clamp(jo.value("kind", 0), 0, 11));
+                    if (kind == PendingUpgradeKind::NONE) continue;
                     ctx.server.deliveredCrates.push_back({
-                        static_cast<PendingUpgradeKind>(std::clamp(jo.value("kind", 0), 0, 11)),
+                        kind,
                         std::clamp(jo.value("clusterIdx", 0), 0, 2),
                         jo.value("label", std::string("Hardware Module")),
                         0.0f
@@ -418,11 +544,29 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
             }
             ctx.server.pendingDeliveryCrates = static_cast<int>(ctx.server.deliveredCrates.size());
             ctx.server.fiberLoose = s.value("fiberLoose", false);
+            ctx.server.fiberCrisisTimer = std::max(1.0f, s.value("fiberCrisisTimer", 45.0f));
+            ctx.server.manualOverclockTimer = std::max(0.0f, s.value("manualOverclockTimer", 0.0f));
             ctx.server.coolTuningBonusTimer = std::max(0.0f, s.value("coolTuningBonusTimer", 0.0f));
             ctx.server.thermalPasteShieldTimer = std::max(0.0f, s.value("thermalPasteShieldTimer", 0.0f));
             ctx.server.cableBoostTimer = std::max(0.0f, s.value("cableBoostTimer", 0.0f));
             ctx.server.luckyClockTimer = std::max(0.0f, s.value("luckyClockTimer", 0.0f));
+            ctx.server.felineWeightBoostTimer = std::max(0.0f, s.value("felineWeightBoostTimer", 0.0f));
             ctx.server.helpdeskCompleted = std::max(0, s.value("helpdeskCompleted", 0));
+            ctx.server.helpdeskCooldown = std::max(0.0f, s.value("helpdeskCooldown", 58.0f));
+            if (s.contains("helpdesk") && s["helpdesk"].is_object()) {
+                const auto& hd = s["helpdesk"];
+                ctx.server.helpdesk.active = hd.value("active", false);
+                ctx.server.helpdesk.kind = std::clamp(hd.value("kind", 0), 0, 3);
+                ctx.server.helpdesk.targetScene = static_cast<SceneId>(std::clamp(hd.value("targetScene", 0), 0, 5));
+                ctx.server.helpdesk.title = hd.value("title", std::string());
+                ctx.server.helpdesk.detail = hd.value("detail", std::string());
+                ctx.server.helpdesk.maxTime = std::max(10.0f, hd.value("maxTime", 75.0f));
+                ctx.server.helpdesk.timeLeft = std::clamp(hd.value("timeLeft", 0.0f), 0.0f, ctx.server.helpdesk.maxTime);
+                ctx.server.helpdesk.rewardPers = std::max(0.0, hd.value("rewardPers", 35.0));
+                ctx.server.helpdesk.rewardCorp = std::max(0.0, hd.value("rewardCorp", 45.0));
+                if (ctx.server.helpdesk.timeLeft <= 0.0f) ctx.server.helpdesk.active = false;
+            }
+            ctx.server.selectedClusterIdx = std::clamp(s.value("selectedClusterIdx", 0), 0, 2);
             ctx.server.hackerBreachActive = s.value("hackerBreachActive", false);
             ctx.server.hackerCooldownTimer = std::max(10.0f, s.value("hackerCooldownTimer", 115.0f));
             ctx.server.hackerAttacksDefended = std::max(0, s.value("hackerAttacksDefended", 0));
@@ -434,7 +578,7 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
             ctx.server.tokensPerReq = contracts[static_cast<size_t>(jobIdx)].tokensPerReq;
             ctx.server.billingRatePerTok = contracts[static_cast<size_t>(jobIdx)].ratePerToken;
             ctx.server.jobRequestsTarget = static_cast<float>(contracts[static_cast<size_t>(jobIdx)].targetRequests);
-            ctx.server.jobRequestsCompleted = s.value("jobRequestsCompleted", 0.0f);
+            ctx.server.jobRequestsCompleted = std::max(0.0f, s.value("jobRequestsCompleted", 0.0f));
 
             if (s.contains("clusters") && s["clusters"].is_array()) {
                 for (size_t i = 0; i < std::min<size_t>(3, s["clusters"].size()); ++i) {
@@ -444,11 +588,11 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
                     cl.installedCores = std::clamp(jc.value("installedCores", i == 0 ? 2 : 0), 0, cl.maxCores);
                     cl.damagedCores = std::clamp(jc.value("damagedCores", 0), 0, std::max(0, cl.installedCores - 1));
                     cl.hbmLevel = std::max(1, jc.value("hbmLevel", 1));
-                    cl.hbmMaxTokPerSec = jc.value("hbmMaxTokPerSec", cl.hbmMaxTokPerSec);
+                    cl.hbmMaxTokPerSec = std::max(10.0f, jc.value("hbmMaxTokPerSec", cl.hbmMaxTokPerSec));
                     cl.clockLevel = std::max(1, jc.value("clockLevel", 1));
-                    cl.clockGHz = jc.value("clockGHz", cl.clockGHz);
-                    cl.queueTokens = jc.value("queueTokens", 0.0f);
-                    cl.queueCapacity = jc.value("queueCapacity", cl.queueCapacity);
+                    cl.clockGHz = std::max(0.5f, jc.value("clockGHz", cl.clockGHz));
+                    cl.queueCapacity = std::max(1.0f, jc.value("queueCapacity", cl.queueCapacity));
+                    cl.queueTokens = std::clamp(jc.value("queueTokens", 0.0f), 0.0f, cl.queueCapacity);
                 }
             }
         }
@@ -467,6 +611,7 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
             ctx.progression.celebratedMissionStepsMask = pr.value("celebratedMissionStepsMask", 0u);
         }
 
+        bool restoredTodayLedger = false;
         if (j.contains("campaign") && j["campaign"].is_object()) {
             const auto& c = j["campaign"];
             ctx.campaign.chapter = std::clamp(c.value("chapter", 1), 1, 6);
@@ -475,18 +620,32 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
             ctx.campaign.prestigeLevel = std::max(0, c.value("prestigeLevel", 0));
             ctx.campaign.endlessContractCycle = std::max(0, c.value("endlessContractCycle", 0));
             ctx.campaign.reputationStars = std::clamp(c.value("reputationStars", 0), 0, 5);
-            ctx.campaign.equippedModCount = std::clamp(c.value("equippedModCount", 0), 0, 4);
+            constexpr int kMaxModId = static_cast<int>(ArchitectureModId::COUNT) - 1;
+            ctx.campaign.equippedMods = {-1, -1, -1, -1};
+            int validModCount = 0;
             if (c.contains("equippedMods") && c["equippedMods"].is_array()) {
                 for (size_t i = 0; i < std::min<size_t>(4, c["equippedMods"].size()); ++i) {
-                    ctx.campaign.equippedMods[i] = c["equippedMods"][i].get<int>();
+                    const int m = c["equippedMods"][i].is_number_integer() ? c["equippedMods"][i].get<int>() : -1;
+                    if (m >= 0 && m <= kMaxModId) {
+                        bool dup = false;
+                        for (int k = 0; k < validModCount; ++k) {
+                            if (ctx.campaign.equippedMods[static_cast<size_t>(k)] == m) dup = true;
+                        }
+                        if (!dup) {
+                            ctx.campaign.equippedMods[static_cast<size_t>(validModCount++)] = m;
+                        }
+                    }
                 }
             }
+            ctx.campaign.equippedModCount = validModCount;
+            ctx.campaign.draftPool = {-1, -1, -1};
             if (c.contains("draftPool") && c["draftPool"].is_array()) {
                 for (size_t i = 0; i < std::min<size_t>(3, c["draftPool"].size()); ++i) {
-                    ctx.campaign.draftPool[i] = c["draftPool"][i].get<int>();
+                    const int d = c["draftPool"][i].is_number_integer() ? c["draftPool"][i].get<int>() : -1;
+                    ctx.campaign.draftPool[i] = (d >= 0 && d <= kMaxModId) ? d : -1;
                 }
             }
-            ctx.campaign.modDraftReady = c.value("modDraftReady", false);
+            ctx.campaign.modDraftReady = c.value("modDraftReady", false) && (ctx.campaign.equippedModCount < 4);
             ctx.campaign.contractSla01 = std::clamp(c.value("contractSla01", 1.0f), 0.0f, 1.0f);
             ctx.campaign.goldSlaContracts = std::max(0, c.value("goldSlaContracts", 0));
             ctx.campaign.todayForecast = static_cast<DailyForecastKind>(
@@ -501,34 +660,119 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
             ctx.campaign.lastDilemmaDay = std::max(0, c.value("lastDilemmaDay", 0));
             ctx.campaign.mortgagePaidOff = c.value("mortgagePaidOff", ctx.economy.homeUpgradeTier >= 4);
             ctx.campaign.totalDilemmasResolved = std::max(0, c.value("totalDilemmasResolved", 0));
+            ctx.campaign.pendingDilemmaDelaySec = std::max(0.0f, c.value("pendingDilemmaDelaySec", 0.0f));
+            ctx.campaign.capacitorUsedToday = c.value("capacitorUsedToday", false);
+            ctx.campaign.freeEspressoUsedToday = c.value("freeEspressoUsedToday", false);
+            ctx.campaign.freeClinicCooldownDays = std::max(0, c.value("freeClinicCooldownDays", 0));
+            ctx.campaign.dinnerPingSentToday = c.value("dinnerPingSentToday", false);
+            ctx.campaign.bitWarningSent = c.value("bitWarningSent", false);
+            ctx.campaign.overdriveTimer = std::max(0.0f, c.value("overdriveTimer", 0.0f));
+            ctx.campaign.autoFiberTimer = std::max(0.0f, c.value("autoFiberTimer", 0.0f));
+            ctx.campaign.randomSurgeCooldown = std::max(5.0f, c.value("randomSurgeCooldown", 140.0f));
+
+            if (c.contains("today") && c["today"].is_object()) {
+                const auto& td = c["today"];
+                ctx.campaign.today.dayNumber = std::max(1, td.value("dayNumber", ctx.economy.dayNumber));
+                ctx.campaign.today.startCompany = std::max(0.0, td.value("startCompany", ctx.economy.companyMoney));
+                ctx.campaign.today.startPersonal = std::max(0.0, td.value("startPersonal", ctx.economy.personalMoney));
+                ctx.campaign.today.finesPaid = std::max(0.0, td.value("finesPaid", 0.0));
+                ctx.campaign.today.powerBillsPaid = std::max(0.0, td.value("powerBillsPaid", 0.0));
+                ctx.campaign.today.debtInterestAdded = std::max(0.0, td.value("debtInterestAdded", 0.0));
+                ctx.campaign.today.tokensProcessed = std::max(0.0, td.value("tokensProcessed", 0.0));
+                ctx.campaign.today.peakTokPerSec = std::max(0.0f, td.value("peakTokPerSec", 0.0f));
+                ctx.campaign.today.slaGoodSamples = std::max(0, td.value("slaGoodSamples", 0));
+                ctx.campaign.today.slaTotalSamples = std::max(ctx.campaign.today.slaGoodSamples, td.value("slaTotalSamples", 0));
+                ctx.campaign.today.sRanksEarned = std::max(0, td.value("sRanksEarned", 0));
+                ctx.campaign.today.crisesSolved = std::max(0, td.value("crisesSolved", 0));
+                ctx.campaign.today.contractsFinished = std::max(0, td.value("contractsFinished", 0));
+                ctx.campaign.today.cookedWithMaya = td.value("cookedWithMaya", false);
+                ctx.campaign.today.cameHomeLate = td.value("cameHomeLate", false);
+                ctx.campaign.today.rentMissedToday = td.value("rentMissedToday", false);
+                restoredTodayLedger = true;
+            }
+            if (c.contains("surge") && c["surge"].is_object()) {
+                const auto& sg = c["surge"];
+                ctx.campaign.surge.active = sg.value("active", false);
+                ctx.campaign.surge.isChapterClimax = sg.value("isChapterClimax", false);
+                ctx.campaign.surge.isInvestorAudit = sg.value("isInvestorAudit", false);
+                ctx.campaign.surge.chapterTarget = std::clamp(sg.value("chapterTarget", 0), 0, 5);
+                ctx.campaign.surge.title = sg.value("title", std::string());
+                ctx.campaign.surge.subtitle = sg.value("subtitle", std::string());
+                ctx.campaign.surge.demandMult = std::max(1.0f, sg.value("demandMult", 1.6f));
+                ctx.campaign.surge.billingMult = std::max(1.0f, sg.value("billingMult", 1.5f));
+                ctx.campaign.surge.maxTime = std::max(5.0f, sg.value("maxTime", 45.0f));
+                ctx.campaign.surge.timeLeft = std::clamp(sg.value("timeLeft", 0.0f), 0.0f, ctx.campaign.surge.maxTime);
+                ctx.campaign.surge.reqProgress = std::max(0.0f, sg.value("reqProgress", 0.0f));
+                ctx.campaign.surge.reqTarget = std::max(10.0f, sg.value("reqTarget", 350.0f));
+                ctx.campaign.surge.maxAllowedTempC = sg.value("maxAllowedTempC", 999.0f);
+                ctx.campaign.surge.forbidBreakerTrip = sg.value("forbidBreakerTrip", false);
+                ctx.campaign.surge.failedConstraint = sg.value("failedConstraint", false);
+                ctx.campaign.surge.rewardCorp = std::max(0.0, sg.value("rewardCorp", 150.0));
+                ctx.campaign.surge.rewardPers = std::max(0.0, sg.value("rewardPers", 50.0));
+                if (ctx.campaign.surge.timeLeft <= 0.0f) ctx.campaign.surge.active = false;
+            }
+            if (c.contains("dilemma") && c["dilemma"].is_object()) {
+                const auto& dl = c["dilemma"];
+                ctx.campaign.dilemma.active = dl.value("active", false);
+                ctx.campaign.dilemma.dilemmaId = dl.value("dilemmaId", -1);
+                ctx.campaign.dilemma.title = dl.value("title", std::string());
+                ctx.campaign.dilemma.speaker = dl.value("speaker", std::string());
+                ctx.campaign.dilemma.portraitId = dl.value("portraitId", 11);
+                ctx.campaign.dilemma.portraitExpr = dl.value("portraitExpr", 2);
+                ctx.campaign.dilemma.prompt = dl.value("prompt", std::string());
+                ctx.campaign.dilemma.choiceALabel = dl.value("choiceALabel", std::string());
+                ctx.campaign.dilemma.choiceASub = dl.value("choiceASub", std::string());
+                ctx.campaign.dilemma.choiceBLabel = dl.value("choiceBLabel", std::string());
+                ctx.campaign.dilemma.choiceBSub = dl.value("choiceBSub", std::string());
+                if (ctx.campaign.dilemma.dilemmaId < 0) ctx.campaign.dilemma.active = false;
+            }
             if (c.contains("bonds") && c["bonds"].is_array()) {
+                static constexpr int kHeartThresholds[5] = {0, 60, 150, 280, 440};
                 const size_t nBonds = std::min<size_t>(static_cast<size_t>(NpcBondId::COUNT), c["bonds"].size());
                 for (size_t i = 0; i < nBonds; ++i) {
-                    ctx.campaign.bonds[i].xp = std::max(0, c["bonds"][i].value("xp", 0));
-                    ctx.campaign.bonds[i].heartLevel = std::clamp(c["bonds"][i].value("heartLevel", 1), 1, 5);
+                    const int xp = std::clamp(c["bonds"][i].value("xp", 0), 0, 520);
+                    ctx.campaign.bonds[i].xp = xp;
+                    int lv = 1;
+                    for (int h = 1; h < 5; ++h) {
+                        if (xp >= kHeartThresholds[h]) lv = h + 1;
+                    }
+                    ctx.campaign.bonds[i].heartLevel = lv;
                 }
             }
         }
-        ResetTodayLedger(ctx);
+        if (!restoredTodayLedger) {
+            ResetTodayLedger(ctx);
+        }
+
+        // Recompute derived maxStamina (Dr. Vance Lv4 + chronicStrain) BEFORE clamping stamina
+        {
+            const float baseMaxStam = (GetNpcHeartLevel(ctx, NpcBondId::DR_VANCE) >= 4) ? 120.0f : 100.0f;
+            ctx.tech.maxStamina = (ctx.tech.chronicStrain >= 60.0f && ctx.tech.ergoClearanceTimer <= 0.0f)
+                                  ? std::min(baseMaxStam, 75.0f)
+                                  : baseMaxStam;
+            ctx.tech.stamina = std::clamp(loadedStamina, 0.0f, ctx.tech.maxStamina);
+        }
+
+        // Clear transient runtime UI/minigame/transition state so loads start cleanly
+        ctx.minigame = MinigameState{};
+        ctx.transition = TransitionState{};
+        ctx.ui.vendingItemStuck = false;
+        ctx.ui.vendingStuckKind = InventoryItemKind::NONE;
+        ctx.ui.vendingStuckName.clear();
+        ctx.ui.vendingLastFailed = false;
+        ctx.ui.dialogueTimer = 0.0f;
+        ctx.ui.dialogueText.clear();
+        ctx.ui.locationBannerTimer = 0.0f;
+        ctx.ui.returnToPauseMenu = false;
+        ctx.lastAutosaveDay = ctx.economy.dayNumber;
 
         // Rebuild datacenter rack props for unlocked clusters C2/C3 & home decor tiers if needed
         RebuildDatacenterTier(ctx.world, ctx.world.datacenterRoomTier, &ctx.server);
         RebuildHomeTier(ctx.world, ctx.economy.homeUpgradeTier);
-        for (auto& npc : ctx.world.npcs) {
-            if (npc.role == NpcRole::FAMILY_PARTNER) {
-                npc.name = fmt::format("{} ({})", GetSpouseDisplayName(ctx.profile), GetSpouseArchetype(ctx.profile.spouseId).title);
-                npc.promptText = fmt::format("Spend Time with {} [E]", GetSpouseDisplayName(ctx.profile));
-            }
-        }
-        for (auto& prop : ctx.world.props) {
-            if (prop.scene == SceneId::INTERIOR_HOME && prop.action == InteractAction::TALK_FAMILY &&
-                prop.promptText.find("Desk") != std::string::npos) {
-                prop.promptText = fmt::format("{}'s Desk [E]", GetSpouseDisplayName(ctx.profile));
-            }
-        }
-        RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId);
+        ApplySpouseNamesToWorld(ctx);
+        RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId, ctx.profile.spouseId);
         ctx.smoothCamTarget = {ctx.tech.pos.x, ctx.tech.pos.y - 14.0f};
-        ctx.ui.activeModal = ActiveModal::NONE;
+        ctx.ui.activeModal = ctx.campaign.dilemma.active ? ActiveModal::DILEMMA : ActiveModal::NONE;
         return true;
     } catch (...) {
         return false;

@@ -130,7 +130,8 @@ struct AudioBank {
     void PlayCatMrrp() const;
     void UpdateDatacenterHum(bool inDatacenter, bool breakerTripped, float fanRpmRatio, float dt);
     void UpdateMusic(AppScreen screen, float bgmVolume01, float sfxVolume01, float dt,
-                     bool breachActive = false, bool inHome = false, bool isRaining = false);
+                     bool breachActive = false, bool inHome = false, bool isRaining = false,
+                     bool paused = false, bool windowFocused = true);
 
 private:
     void PlayBuffer(const sf::SoundBuffer& buf, float pitch, float volume01) const;
