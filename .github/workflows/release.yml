@@ -201,14 +201,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Youre-IT-2.0-${{ steps.meta.outputs.tag }}-windows-x64-game-only
-          path: Youre-IT-2.0-${{ steps.meta.outputs.tag }}-windows-x64-game-only.zip
+          path: release_stage/Youre-IT-2.0-${{ steps.meta.outputs.tag }}-windows-x64-game-only
           retention-days: 14
 
       - name: Upload Game + Source artifact
         uses: actions/upload-artifact@v4
         with:
           name: Youre-IT-2.0-${{ steps.meta.outputs.tag }}-windows-x64-with-source
-          path: Youre-IT-2.0-${{ steps.meta.outputs.tag }}-windows-x64-with-source.zip
+          path: release_stage/Youre-IT-2.0-${{ steps.meta.outputs.tag }}-windows-x64-with-source
           retention-days: 14
 
       - name: Create or Update GitHub Release

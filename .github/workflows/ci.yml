@@ -28,7 +28,7 @@ jobs:
       - name: Build (Release)
         run: cmake --build build --config Release --parallel
 
-      - name: Package artifacts (Game Only & Game + Source)
+      - name: Stage artifacts (Game Only & Game + Source)
         shell: pwsh
         run: |
           # 1. Game Only
@@ -36,7 +36,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path $gameStage | Out-Null
           Copy-Item build/Release/youre_it_2.exe "$gameStage/"
           Copy-Item -Recurse build/Release/assets "$gameStage/assets"
-          Compress-Archive -Path "$gameStage/*" -DestinationPath "Youre-IT-2.0-windows-x64-game-only.zip" -Force
 
           # 2. Game + Source Code + Blueprints
           $srcStage = "dist/Youre-IT-2.0-windows-x64-with-source"
@@ -54,18 +53,17 @@ jobs:
           Copy-Item CMakeLists.txt "$srcStage/"
           if (Test-Path VERSION) { Copy-Item VERSION "$srcStage/" }
           if (Test-Path README.md) { Copy-Item README.md "$srcStage/" }
-          Compress-Archive -Path "$srcStage/*" -DestinationPath "Youre-IT-2.0-windows-x64-with-source.zip" -Force
 
       - name: Upload Game Only artifact
         uses: actions/upload-artifact@v4
         with:
           name: Youre-IT-2.0-windows-x64-game-only
-          path: Youre-IT-2.0-windows-x64-game-only.zip
+          path: dist/Youre-IT-2.0-windows-x64-game-only
           retention-days: 14
 
       - name: Upload Game + Source artifact
         uses: actions/upload-artifact@v4
         with:
           name: Youre-IT-2.0-windows-x64-with-source
-          path: Youre-IT-2.0-windows-x64-with-source.zip
+          path: dist/Youre-IT-2.0-windows-x64-with-source
           retention-days: 14
