@@ -132,6 +132,11 @@ bool PayFamilyBillOrGift(GameContext& ctx, bool isGift, const AudioBank& audio);
 bool ReceiveClinicTreatment(GameContext& ctx, int optionId, const AudioBank& audio);
 bool InteractClinicKiosk(GameContext& ctx, const AudioBank& audio);
 void RestInHomeBed(GameContext& ctx, const AudioBank& audio);
+void SleepSkipToNextMorning(GameContext& ctx, const AudioBank& audio);
+void TakePowerNapInBed(GameContext& ctx, const AudioBank& audio);
+void WaitUntilNextDayPhaseInBed(GameContext& ctx, const AudioBank& audio);
+void InteractWithWorldProp(GameContext& ctx, const PropEntity& prop, const AudioBank& audio);
+void InteractWithBuildingFront(GameContext& ctx, const BuildingStructure& bld, const AudioBank& audio);
 void SpawnFloatingParticles(WorldState& world, SceneId scene, sf::Vector2f worldPos,
                             WorldState::ParticleKind kind, int count);
 void SpawnFloatingTextPopup(WorldState& world, SceneId scene, sf::Vector2f worldPos,

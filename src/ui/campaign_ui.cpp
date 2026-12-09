@@ -252,15 +252,22 @@ void RenderDaySummaryModal(sf::RenderTarget& target, GameContext& ctx, const Ass
     // Daily Bonus + Maya Studio Payout Strip
     const sf::FloatRect payBox{{opsCard.position.x + 14.0f, opsCard.position.y + opsCard.size.y - 76.0f},
                                {opsCard.size.x - 28.0f, 62.0f}};
-    DrawFilledRect(target, payBox, {18, 42, 30, 240});
-    DrawRectOutline(target, payBox, 1.5f, TextureStyleSpec::SCHEM_GREEN);
-    DrawUiText(target, assets, fmt::format("DAILY GRADE BONUS: +${:.0f} PERS", sum.dailyBonusPers),
-               payBox.position.x + 12.0f, payBox.position.y + 10.0f, 14.5f, TextureStyleSpec::SCHEM_GREEN);
+    DrawFilledRect(target, payBox, sum.earlyIdleSkip ? sf::Color{44, 34, 22, 240} : sf::Color{18, 42, 30, 240});
+    DrawRectOutline(target, payBox, 1.5f, sum.earlyIdleSkip ? TextureStyleSpec::SCHEM_AMBER : TextureStyleSpec::SCHEM_GREEN);
     const std::string spName = GetSpouseDisplayName(ctx.profile);
-    const std::string stuLine = (sum.studioIncomePaid > 0.5)
-        ? fmt::format("{}'s Home & Studio Co-Income: +${:.0f} PERS", spName, sum.studioIncomePaid)
-        : fmt::format("Upgrade Home to Tier 3 to unlock {}'s daily studio income!", spName);
-    DrawUiText(target, assets, stuLine, payBox.position.x + 12.0f, payBox.position.y + 34.0f, 12.0f, kCardTitle);
+    if (sum.earlyIdleSkip) {
+        DrawUiText(target, assets, "REST DAY SKIP  |  $0 IDLE BONUS",
+                   payBox.position.x + 12.0f, payBox.position.y + 10.0f, 14.5f, TextureStyleSpec::SCHEM_AMBER);
+        DrawUiText(target, assets, "Skipped ahead to next morning — work a shift for full Daily Grade Bonus!",
+                   payBox.position.x + 12.0f, payBox.position.y + 34.0f, 11.5f, kCardTitle);
+    } else {
+        DrawUiText(target, assets, fmt::format("DAILY GRADE BONUS: +${:.0f} PERS", sum.dailyBonusPers),
+                   payBox.position.x + 12.0f, payBox.position.y + 10.0f, 14.5f, TextureStyleSpec::SCHEM_GREEN);
+        const std::string stuLine = (sum.studioIncomePaid > 0.5)
+            ? fmt::format("{}'s Home & Studio Co-Income: +${:.0f} PERS", spName, sum.studioIncomePaid)
+            : fmt::format("Upgrade Home to Tier 3 to unlock {}'s daily studio income!", spName);
+        DrawUiText(target, assets, stuLine, payBox.position.x + 12.0f, payBox.position.y + 34.0f, 12.0f, kCardTitle);
+    }
 
     // RIGHT CARD: Spouse Evening Moment & Family Dream Progress
     const sf::FloatRect mayaCard{{rightX, topY}, {rightW, cardH}};

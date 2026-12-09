@@ -650,7 +650,8 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
     }
 
     if (ctx.appScreen != AppScreen::TITLE_MENU) {
-        yList.push_back({ctx.tech.pos.y, 5, YSortableDraw::Kind::PLAYER, 0, 0});
+        const float playerSortY = ctx.tech.isSeated ? (ctx.tech.pos.y + 14.0f) : ctx.tech.pos.y;
+        yList.push_back({playerSortY, 5, YSortableDraw::Kind::PLAYER, 0, 0});
     }
 
     std::stable_sort(yList.begin(), yList.end(), [](const YSortableDraw& a, const YSortableDraw& b) {
@@ -669,7 +670,12 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
                 break;
             }
             case YSortableDraw::Kind::BUILDING: {
-                DrawBuildingEntity(target, ctx.world.buildings[static_cast<size_t>(item.indexA)], ctx, assets);
+                const auto& bld = ctx.world.buildings[static_cast<size_t>(item.indexA)];
+                DrawBuildingEntity(target, bld, ctx, assets);
+                if (nearest.valid && nearest.isBuilding && nearest.entityId == bld.id &&
+                    nearest.highlightRect.size.x > 1.0f) {
+                    DrawRectOutline(target, nearest.highlightRect, 1.5f, TextureStyleSpec::SCHEM_AMBER);
+                }
                 break;
             }
             case YSortableDraw::Kind::DOOR: {
@@ -834,14 +840,19 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
                 const float jitterX = (ctx.tech.caffeineJitterTimer > 0.0f)
                                     ? std::round(std::sin(static_cast<float>(ctx.simTime) * 65.0f) * 1.1f)
                                     : 0.0f;
-                const float strideHop = ctx.tech.isMoving
-                                      ? ((ctx.tech.walkAnimFrame % 2 == 1) ? (ctx.tech.isSprinting ? -2.0f : -1.0f) : 0.0f)
-                                      : (ctx.tech.isPerformingTask ? std::sin(static_cast<float>(ctx.simTime) * 16.0f) * 1.2f : 0.0f);
-                const float pSquash = ctx.tech.isMoving
-                                    ? ((ctx.tech.walkAnimFrame % 2 == 1) ? (ctx.tech.isSprinting ? 1.045f : 1.03f) : 0.985f)
-                                    : (1.0f + std::sin(static_cast<float>(ctx.simTime) * 3.0f) * 0.016f);
+                const float strideHop = ctx.tech.isSeated
+                                      ? (3.0f + std::sin(static_cast<float>(ctx.simTime) * 2.2f) * 0.6f)
+                                      : (ctx.tech.isMoving
+                                         ? ((ctx.tech.walkAnimFrame % 2 == 1) ? (ctx.tech.isSprinting ? -2.0f : -1.0f) : 0.0f)
+                                         : (ctx.tech.isPerformingTask ? std::sin(static_cast<float>(ctx.simTime) * 16.0f) * 1.2f : 0.0f));
+                const float pSquash = ctx.tech.isSeated
+                                    ? (0.91f + std::sin(static_cast<float>(ctx.simTime) * 2.2f) * 0.012f)
+                                    : (ctx.tech.isMoving
+                                       ? ((ctx.tech.walkAnimFrame % 2 == 1) ? (ctx.tech.isSprinting ? 1.045f : 1.03f) : 0.985f)
+                                       : (1.0f + std::sin(static_cast<float>(ctx.simTime) * 3.0f) * 0.016f));
                 DrawCharacterFrame(target, sheet, {ctx.tech.pos.x + jitterX, ctx.tech.pos.y + strideHop},
-                                   ctx.tech.facing, ctx.tech.walkAnimFrame, tint, true,
+                                   ctx.tech.facing, ctx.tech.isSeated ? 0 : ctx.tech.walkAnimFrame, tint,
+                                   !ctx.tech.isSeated,
                                    pSquash, strideHop < -0.5f ? 0.86f : 1.0f);
 
                 if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE) {
@@ -974,17 +985,37 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
         }
     }
 
-    // Fallback emergency tint when shaders unavailable
-    if (!assets.shadersLoaded && ctx.world.activeScene == SceneId::INTERIOR_DATACENTER) {
-        if (ctx.server.breakerTripped) {
-            const float pulse = 0.25f + 0.12f * std::sin(static_cast<float>(ctx.simTime) * 7.0f);
-            DrawFilledRect(target,
-                           {{0.0f, 0.0f}, {static_cast<float>(map.cols * T), static_cast<float>(map.rows * T)}},
-                           {180, 24, 24, static_cast<uint8_t>(pulse * 255.0f)});
-        } else if (ctx.server.currentTempC > ctx.server.throttleLimitTempC) {
-            DrawFilledRect(target,
-                           {{0.0f, 0.0f}, {static_cast<float>(map.cols * T), static_cast<float>(map.rows * T)}},
-                           {220, 90, 20, 38});
+    // Fallback day/night & emergency tint when shaders unavailable
+    if (!assets.shadersLoaded) {
+        if (ctx.world.activeScene == SceneId::EXTERIOR_CITY) {
+            const float tod = ctx.world.timeOfDay01;
+            const float dusk = std::max(0.0f, 1.0f - std::abs(tod - 0.76f) / 0.09f);
+            const float dawn = std::max(0.0f, 1.0f - std::abs(tod - 0.25f) / 0.07f);
+            float night = 0.0f;
+            if (tod >= 0.84f || tod <= 0.20f) night = 0.48f;
+            else if (tod > 0.74f && tod < 0.84f) night = ((tod - 0.74f) / 0.10f) * 0.48f;
+            else if (tod > 0.20f && tod < 0.29f) night = (1.0f - (tod - 0.20f) / 0.09f) * 0.48f;
+            if (night > 0.02f) {
+                DrawFilledRect(target,
+                               {{0.0f, 0.0f}, {static_cast<float>(map.cols * T), static_cast<float>(map.rows * T)}},
+                               {18, 28, 68, static_cast<uint8_t>(night * 255.0f)});
+            } else if (std::max(dusk, dawn * 0.8f) > 0.05f) {
+                DrawFilledRect(target,
+                               {{0.0f, 0.0f}, {static_cast<float>(map.cols * T), static_cast<float>(map.rows * T)}},
+                               {230, 124, 54, static_cast<uint8_t>(std::max(dusk, dawn * 0.8f) * 58.0f)});
+            }
+        }
+        if (ctx.world.activeScene == SceneId::INTERIOR_DATACENTER) {
+            if (ctx.server.breakerTripped) {
+                const float pulse = 0.25f + 0.12f * std::sin(static_cast<float>(ctx.simTime) * 7.0f);
+                DrawFilledRect(target,
+                               {{0.0f, 0.0f}, {static_cast<float>(map.cols * T), static_cast<float>(map.rows * T)}},
+                               {180, 24, 24, static_cast<uint8_t>(pulse * 255.0f)});
+            } else if (ctx.server.currentTempC > ctx.server.throttleLimitTempC) {
+                DrawFilledRect(target,
+                               {{0.0f, 0.0f}, {static_cast<float>(map.cols * T), static_cast<float>(map.rows * T)}},
+                               {220, 90, 20, 38});
+            }
         }
     }
 }
@@ -1040,7 +1071,28 @@ void DrawWorldOverlayUI(sf::RenderTarget& target, const GameContext& ctx, const 
                    {b.textColor.r, b.textColor.g, b.textColor.b, alpha});
     }
 
-    // Floating crisp world interaction prompt badge in native 1:1 screen space (never magnified by zoom or clipped!)
+    // Floating crisp world prompt when seated OR near an interactive entity (1:1 screen space!)
+    if (ctx.appScreen == AppScreen::PLAYING && ctx.tech.isSeated &&
+        ctx.ui.activeModal == ActiveModal::NONE && !ctx.tech.isPerformingTask) {
+        const std::string sitBadge = "[WASD / E] Stand Up   |   [F] Rest +1h";
+        const float sw = static_cast<float>(std::max(1, ctx.screenWidth));
+        const float sh = static_cast<float>(std::max(1, ctx.screenHeight));
+        target.setView(ctx.uiView);
+        const float fontSize = 13.0f;
+        const float textW = MeasureUiTextW(assets, sitBadge, fontSize);
+        const float bw = textW + 18.0f;
+        const float bh = 24.0f;
+        const sf::Vector2f scrAnchor = WorldToScreenExact(ctx, {ctx.tech.pos.x, ctx.tech.pos.y - 52.0f});
+        const float bx = std::round(std::clamp(scrAnchor.x - bw * 0.5f, 12.0f, std::max(12.0f, sw - bw - 12.0f)));
+        const float by = std::round(std::clamp(scrAnchor.y - bh, 62.0f, std::max(62.0f, sh - bh - 76.0f)));
+        const sf::FloatRect box{{bx, by}, {bw, bh}};
+        DrawFilledRect(target, {{bx + 2.0f, by + 2.0f}, {bw, bh}}, {14, 10, 20, 120});
+        DrawFilledRect(target, box, TextureStyleSpec::OUTLINE_PLUM);
+        DrawRectOutline(target, box, 1.5f, TextureStyleSpec::SCHEM_TAB_CYAN);
+        DrawUiText(target, assets, sitBadge, bx + 9.0f, by + 4.0f, fontSize, TextureStyleSpec::UI_PARCHMENT);
+        target.setView(ctx.worldView);
+    }
+
     const InteractionCandidate nearest = (ctx.appScreen == AppScreen::PLAYING)
                                        ? FindNearestInteraction(ctx, 46.0f)
                                        : InteractionCandidate{};
@@ -1091,27 +1143,33 @@ void DrawWorldOverlayUI(sf::RenderTarget& target, const GameContext& ctx, const 
 }
 
 void ComputeAtmosphereFactors(const GameContext& ctx, float& outNight, float& outSunset) {
+    const float tod = ctx.world.timeOfDay01; // 0=midnight, 0.25=6AM, 0.50=noon, 0.75=6PM
+    // Golden dawn (5:00 AM..7:30 AM -> 0.21..0.31) & golden sunset (4:30 PM..7:45 PM -> 0.69..0.82)
+    const float dawn = std::max(0.0f, 1.0f - std::abs(tod - 0.26f) / 0.08f);
+    const float dusk = std::max(0.0f, 1.0f - std::abs(tod - 0.755f) / 0.095f);
+    const float extSunset = std::clamp(std::max(dawn * 0.82f, dusk), 0.0f, 1.0f);
+
+    // Night peaks smoothly between 8:00 PM (0.835) and 5:00 AM (0.205)
+    float extNight = 0.0f;
+    if (tod >= 0.835f || tod <= 0.205f) {
+        extNight = 0.94f;
+    } else if (tod > 0.725f && tod < 0.835f) {
+        extNight = ((tod - 0.725f) / 0.11f) * 0.94f;
+    } else if (tod > 0.205f && tod < 0.305f) {
+        extNight = (1.0f - (tod - 0.205f) / 0.10f) * 0.94f;
+    }
+
     if (ctx.world.activeScene != SceneId::EXTERIOR_CITY) {
-        outNight = (ctx.world.activeScene == SceneId::INTERIOR_DATACENTER) ? 0.14f : 0.06f;
-        outSunset = (ctx.world.activeScene == SceneId::INTERIOR_HOME) ? 0.12f : 0.0f;
+        // Subtle window-linked indoor day/night mood so sunset & night are felt indoors while keeping 100% clarity!
+        const float baseNight = (ctx.world.activeScene == SceneId::INTERIOR_DATACENTER) ? 0.14f : 0.05f;
+        const float baseSunset = (ctx.world.activeScene == SceneId::INTERIOR_HOME) ? 0.10f : 0.0f;
+        outNight = std::clamp(baseNight + extNight * 0.22f, 0.0f, 0.40f);
+        outSunset = std::clamp(baseSunset + extSunset * 0.26f, 0.0f, 0.45f);
         return;
     }
-    const float tod = ctx.world.timeOfDay01; // 0=midnight, 0.25=6AM, 0.50=noon, 0.75=6PM
-    // Golden dawn (0.20..0.32) & golden sunset (0.70..0.84)
-    const float dawn = std::max(0.0f, 1.0f - std::abs(tod - 0.26f) / 0.08f);
-    const float dusk = std::max(0.0f, 1.0f - std::abs(tod - 0.76f) / 0.09f);
-    outSunset = std::clamp(std::max(dawn * 0.78f, dusk), 0.0f, 1.0f);
 
-    // Night peaks smoothly between 8:30 PM (0.85) and 5:00 AM (0.21)
-    if (tod >= 0.85f || tod <= 0.20f) {
-        outNight = 0.92f;
-    } else if (tod > 0.73f && tod < 0.85f) {
-        outNight = ((tod - 0.73f) / 0.12f) * 0.92f;
-    } else if (tod > 0.20f && tod < 0.30f) {
-        outNight = (1.0f - (tod - 0.20f) / 0.10f) * 0.92f;
-    } else {
-        outNight = 0.0f;
-    }
+    outSunset = extSunset;
+    outNight = extNight;
 }
 
 void CollectDynamicLights(const GameContext& ctx, float nightF, float sunsetF,
@@ -1148,13 +1206,19 @@ void CollectDynamicLights(const GameContext& ctx, float nightF, float sunsetF,
         // 1. Fountain cool-cyan ambient water glow
         addLight({58.0f * 32.0f, 47.0f * 32.0f}, 0.22f, 0.35f + nightF * 0.55f, {0.35f, 0.85f, 1.0f});
 
-        // 2. Building landmark glows (Datacenter cyan sign, Hospital emerald cross, Cafe/Home warm windows)
+        // 2. Building landmark glows (Datacenter cyan sign, Hospital emerald cross, Cafe/Home/Neighborhood warm windows)
         if (lampStrength > 0.15f) {
-            addLight({19.5f * 32.0f, 17.5f * 32.0f}, 0.30f, lampStrength * 0.72f, {0.32f, 0.88f, 1.0f});  // Datacenter HQ
-            addLight({77.5f * 32.0f, 43.0f * 32.0f}, 0.28f, lampStrength * 0.65f, {0.42f, 0.96f, 0.78f}); // Hospital
-            addLight({18.5f * 32.0f, 41.5f * 32.0f}, 0.26f, lampStrength * 0.62f, {1.0f, 0.82f, 0.48f});  // ByteMart
-            addLight({31.0f * 32.0f, 42.0f * 32.0f}, 0.24f, lampStrength * 0.65f, {1.0f, 0.74f, 0.40f});  // Cafe
-            addLight({56.5f * 32.0f, 16.0f * 32.0f}, 0.24f, lampStrength * 0.68f, {1.0f, 0.78f, 0.44f});  // Family Home
+            addLight({19.5f * 32.0f, 17.5f * 32.0f}, 0.30f, lampStrength * 0.74f, {0.32f, 0.88f, 1.0f});  // Datacenter HQ
+            addLight({34.0f * 32.0f, 18.0f * 32.0f}, 0.24f, lampStrength * 0.62f, {0.48f, 0.86f, 1.0f});  // Volt & Fin Hardware
+            addLight({77.5f * 32.0f, 43.0f * 32.0f}, 0.28f, lampStrength * 0.66f, {0.42f, 0.96f, 0.78f}); // Hospital
+            addLight({18.5f * 32.0f, 41.5f * 32.0f}, 0.26f, lampStrength * 0.64f, {1.0f, 0.82f, 0.48f});  // ByteMart
+            addLight({31.0f * 32.0f, 42.0f * 32.0f}, 0.25f, lampStrength * 0.70f, {1.0f, 0.74f, 0.40f});  // Parisian Cafe
+            addLight({56.5f * 32.0f, 16.0f * 32.0f}, 0.24f, lampStrength * 0.70f, {1.0f, 0.78f, 0.44f});  // Family Home
+            addLight({67.0f * 32.0f, 16.5f * 32.0f}, 0.22f, lampStrength * 0.58f, {1.0f, 0.78f, 0.46f});  // Maple Cottage B
+            addLight({78.0f * 32.0f, 16.5f * 32.0f}, 0.22f, lampStrength * 0.58f, {1.0f, 0.76f, 0.44f});  // Tudor Cottage C
+            addLight({16.0f * 32.0f, 52.5f * 32.0f}, 0.24f, lampStrength * 0.60f, {1.0f, 0.80f, 0.48f});  // Brick Apartment
+            addLight({37.0f * 32.0f, 52.5f * 32.0f}, 0.24f, lampStrength * 0.62f, {0.72f, 0.82f, 1.0f});  // Indie Studio Loft
+            addLight({58.0f * 32.0f, 40.5f * 32.0f}, 0.22f, lampStrength * 0.64f, {1.0f, 0.84f, 0.52f});  // Park Gazebo Lantern
         }
 
         // 3. Streetlights casting warm golden pools onto sidewalks & crosswalks
@@ -1191,12 +1255,20 @@ void CollectDynamicLights(const GameContext& ctx, float nightF, float sunsetF,
             }
         }
     } else if (ctx.world.activeScene == SceneId::INTERIOR_HOME) {
-        const float tierGlow = 0.45f + static_cast<float>(std::max(0, ctx.economy.homeUpgradeTier - 1)) * 0.14f;
+        const float tierGlow = 0.45f + static_cast<float>(std::max(0, ctx.economy.homeUpgradeTier - 1)) * 0.14f + nightF * 0.45f;
         addLight({6.5f * 32.0f, 5.5f * 32.0f}, 0.36f, tierGlow, {1.0f, 0.84f, 0.54f});
         addLight({11.5f * 32.0f, 5.5f * 32.0f}, 0.30f, tierGlow * 0.85f, {1.0f, 0.74f, 0.44f});
         if (ctx.economy.homeUpgradeTier >= 3) {
             addLight({2.5f * 32.0f, 9.5f * 32.0f}, 0.28f, 0.48f, {1.0f, 0.88f, 0.62f}); // Maya's Sunlit Studio Glow!
         }
+    } else if (ctx.world.activeScene == SceneId::INTERIOR_CLINIC) {
+        addLight({4.5f * 32.0f, 5.0f * 32.0f}, 0.38f, 0.38f + nightF * 0.45f, {0.82f, 0.96f, 1.0f});
+        addLight({11.5f * 32.0f, 5.5f * 32.0f}, 0.38f, 0.38f + nightF * 0.45f, {0.78f, 0.98f, 0.92f});
+    } else if (ctx.world.activeScene == SceneId::INTERIOR_RETAIL_DINER) {
+        addLight({4.0f * 32.0f, 5.5f * 32.0f}, 0.38f, 0.38f + nightF * 0.45f, {1.0f, 0.90f, 0.68f});
+        addLight({10.5f * 32.0f, 5.5f * 32.0f}, 0.36f, 0.42f + nightF * 0.48f, {1.0f, 0.80f, 0.48f});
+    } else if (ctx.world.activeScene == SceneId::INTERIOR_HARDWARE_SHOP) {
+        addLight({6.5f * 32.0f, 5.5f * 32.0f}, 0.40f, 0.36f + nightF * 0.45f, {0.72f, 0.90f, 1.0f});
     }
 
     // Prioritize the 24 closest dynamic lights to camera center so nearby street/headlights never drop out!

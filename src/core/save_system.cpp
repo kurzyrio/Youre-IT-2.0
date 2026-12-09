@@ -34,6 +34,8 @@ bool SaveGameToDisk(const GameContext& ctx, const std::string& path) {
             {"weatherTimer", ctx.world.weatherTimer},
             {"catPetCooldown", ctx.world.catPetCooldown},
             {"fountainCooldown", ctx.world.fountainCooldown},
+            {"hvacServiceCooldown", ctx.world.hvacServiceCooldown},
+            {"dailyPropUsedMask", ctx.world.dailyPropUsedMask},
             {"bitMode", static_cast<int>(ctx.world.bitMode)},
             {"bitTargetCluster", ctx.world.bitTargetCluster},
             {"bitMischiefTimer", ctx.world.bitMischiefTimer},
@@ -46,9 +48,10 @@ bool SaveGameToDisk(const GameContext& ctx, const std::string& path) {
         for (const auto& sl : ctx.tech.inventory) {
             invArr.push_back({{"kind", static_cast<int>(sl.kind)}, {"count", sl.count}});
         }
+        const sf::Vector2f safeSavePos = ctx.tech.isSeated ? ctx.tech.preSitPos : ctx.tech.pos;
         j["tech"] = {
-            {"x", ctx.tech.pos.x},
-            {"y", ctx.tech.pos.y},
+            {"x", safeSavePos.x},
+            {"y", safeSavePos.y},
             {"facing", static_cast<int>(ctx.tech.facing)},
             {"health", ctx.tech.health},
             {"hunger", ctx.tech.hunger},
@@ -365,6 +368,8 @@ bool LoadGameFromDisk(GameContext& ctx, const std::string& path) {
             ctx.world.weatherTimer = std::max(10.0f, w.value("weatherTimer", 135.0f));
             ctx.world.catPetCooldown = std::max(0.0f, w.value("catPetCooldown", 0.0f));
             ctx.world.fountainCooldown = std::max(0.0f, w.value("fountainCooldown", 0.0f));
+            ctx.world.hvacServiceCooldown = std::max(0.0f, w.value("hvacServiceCooldown", 0.0f));
+            ctx.world.dailyPropUsedMask = w.value("dailyPropUsedMask", 0u);
             ctx.world.bitMode = static_cast<WorldState::BitMischiefMode>(std::clamp(w.value("bitMode", 0), 0, 2));
             ctx.world.bitTargetCluster = std::clamp(w.value("bitTargetCluster", 0), 0, 2);
             ctx.world.bitMischiefTimer = std::max(5.0f, w.value("bitMischiefTimer", 52.0f));

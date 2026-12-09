@@ -1,4 +1,5 @@
 #include "world.hpp"
+#include "campaign.hpp"
 #include "math_utils.hpp"
 #include "minigames.hpp"
 #include "progression.hpp"
@@ -18,6 +19,72 @@ sf::FloatRect ClosedDoorColliderForCheck(const DoorEntity& d) {
         return {{wx, wy + 8.0f}, {32.0f, 22.0f}};
     }
     return {{wx + 10.0f, wy}, {12.0f, 32.0f}};
+}
+
+float GetPropPriorityPenalty(InteractAction action) {
+    switch (action) {
+        case InteractAction::SIT_SEAT:
+        case InteractAction::DRINK_WATER:
+        case InteractAction::REST_CLINIC_BED:
+            return 6.0f;
+        case InteractAction::TEND_PLANT:
+        case InteractAction::READ_BOOKSHELF:
+        case InteractAction::INSPECT_HVAC:
+        case InteractAction::INTERACT_FLAVOR_PROP:
+            return 14.0f;
+        default:
+            return 0.0f;
+    }
+}
+
+bool GetBuildingFrontSpec(const BuildingStructure& b, sf::FloatRect& outTrigger,
+                          sf::FloatRect& outClickBox, sf::Vector2f& outPromptPos,
+                          std::string& outLabel, float& outPriorityPenalty) {
+    if (b.scene != SceneId::EXTERIOR_CITY) return false;
+    const float T = static_cast<float>(TextureStyleSpec::TILE_SIZE);
+    const float bX = static_cast<float>(b.tileX) * T;
+    const float bBot = static_cast<float>(b.tileY + b.heightTiles) * T;
+
+    float doorRelX = 0.0f;
+    switch (b.spriteSlot) {
+        case 8: // Parisian Bakery Cafe
+            doorRelX = 104.0f;
+            outLabel = "Order at Parisian Bakery Cafe [E]";
+            outPriorityPenalty = 0.0f;
+            break;
+        case 5: // Maple Cottage (House B)
+            doorRelX = 134.0f;
+            outLabel = "Knock at Maple Cottage [E]";
+            outPriorityPenalty = 10.0f;
+            break;
+        case 6: // Tudor Cottage (House C)
+            doorRelX = 112.0f;
+            outLabel = "Knock at Tudor Cottage [E]";
+            outPriorityPenalty = 10.0f;
+            break;
+        case 7: // Warm Brick Apartment Terrace
+            doorRelX = 144.0f;
+            outLabel = "Check Apartment Bulletin Board [E]";
+            outPriorityPenalty = 10.0f;
+            break;
+        case 11: // Cedar Creative Studio Loft
+            doorRelX = 98.0f;
+            outLabel = "Visit Cedar Indie Studio Loft [E]";
+            outPriorityPenalty = 10.0f;
+            break;
+        case 10: // Grand Park Gazebo
+            doorRelX = 78.0f;
+            outLabel = "Sit on Park Gazebo Steps [E]";
+            outPriorityPenalty = 6.0f;
+            break;
+        default:
+            return false;
+    }
+
+    outTrigger = {{bX + doorRelX - 4.0f, bBot - 16.0f}, {40.0f, 24.0f}};
+    outClickBox = {{bX + doorRelX - 10.0f, bBot - 64.0f}, {52.0f, 72.0f}};
+    outPromptPos = {bX + doorRelX + 16.0f, bBot - 22.0f};
+    return true;
 }
 
 } // namespace
@@ -79,6 +146,95 @@ bool CheckSolidCollision(const WorldState& world, SceneId scene, const sf::Float
     return false;
 }
 
+void SitTechnicianAtSpot(GameContext& ctx, sf::Vector2f seatPos, FacingDir facing,
+                         float comfortRate, const std::string& spotName, const AudioBank* audio) {
+    if (!ctx.tech.isSeated) {
+        ctx.tech.preSitPos = ctx.tech.pos;
+    }
+    ctx.tech.isSeated = true;
+    ctx.tech.sitAnchorPos = seatPos;
+    ctx.tech.pos = seatPos;
+    ctx.tech.sitFacing = facing;
+    ctx.tech.facing = facing;
+    ctx.tech.isMoving = false;
+    ctx.tech.isSprinting = false;
+    ctx.tech.walkAnimFrame = 0;
+    ctx.tech.knockbackVel = {0.0f, 0.0f};
+    ctx.tech.sitComfortRate = std::clamp(comfortRate, 0.8f, 2.0f);
+    ctx.tech.sitParticleTimer = 1.4f;
+    ctx.tech.seatedSpotName = spotName;
+    if (audio != nullptr) {
+        audio->PlaySlotSwitch();
+    }
+}
+
+bool StandUpFromSeat(GameContext& ctx, const AudioBank* audio) {
+    if (!ctx.tech.isSeated) return false;
+    ctx.tech.isSeated = false;
+    sf::Vector2f restore = ctx.tech.preSitPos;
+    if (CheckSolidCollision(ctx.world, ctx.world.activeScene, GetPlayerFootBox(restore))) {
+        static constexpr sf::Vector2f kDirs[8] = {
+            {0.0f, 1.0f}, {0.0f, -1.0f}, {1.0f, 0.0f}, {-1.0f, 0.0f},
+            {0.707f, 0.707f}, {-0.707f, 0.707f}, {0.707f, -0.707f}, {-0.707f, -0.707f}
+        };
+        static constexpr float kRadii[4] = {10.0f, 18.0f, 28.0f, 40.0f};
+        bool found = false;
+        for (float rad : kRadii) {
+            for (const auto& d : kDirs) {
+                const sf::Vector2f cand = ctx.tech.sitAnchorPos + d * rad;
+                if (!CheckSolidCollision(ctx.world, ctx.world.activeScene, GetPlayerFootBox(cand))) {
+                    restore = cand;
+                    found = true;
+                    break;
+                }
+            }
+            if (found) break;
+        }
+    }
+    ctx.tech.pos = restore;
+    ctx.tech.seatedSpotName.clear();
+    if (audio != nullptr) {
+        audio->PlaySlotSwitch();
+    }
+    return true;
+}
+
+bool PassTimeWhileSeated(GameContext& ctx, const AudioBank& audio) {
+    if (!ctx.tech.isSeated) return false;
+    const float nextTod = ctx.world.timeOfDay01 + (1.0f / 24.0f);
+    if (nextTod >= 1.0f) {
+        ctx.world.timeOfDay01 = std::fmod(nextTod, 1.0f);
+        AdvanceMidnightDayRollover(ctx, audio);
+    } else {
+        ctx.world.timeOfDay01 = nextTod;
+    }
+
+    ctx.tech.energy = std::min(100.0f, ctx.tech.energy + 14.0f * ctx.tech.sitComfortRate);
+    ctx.tech.stressNoise = std::max(0.0f, ctx.tech.stressNoise - 14.0f * ctx.tech.sitComfortRate);
+    ctx.tech.chronicStrain = std::max(0.0f, ctx.tech.chronicStrain - 4.0f * ctx.tech.sitComfortRate);
+    ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 8.0f * ctx.tech.sitComfortRate);
+    ctx.tech.stamina = ctx.tech.maxStamina;
+    if (ctx.world.activeScene == SceneId::INTERIOR_HOME) {
+        RecordHomeVisitHarmony(ctx, audio, true);
+    }
+    RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId, ctx.profile.spouseId);
+    audio.PlayHeal();
+    SpawnFloatingParticles(ctx.world, ctx.world.activeScene,
+                           {ctx.tech.pos.x, ctx.tech.pos.y - 34.0f},
+                           WorldState::ParticleKind::SPARKLE, 4);
+
+    const int totalMins = static_cast<int>(std::fmod(std::max(0.0f, ctx.world.timeOfDay01), 1.0f) * 24.0f * 60.0f);
+    const int hr24 = (totalMins / 60) % 24;
+    const int mins = (totalMins % 60 / 5) * 5;
+    const int hr12 = (hr24 % 12 == 0) ? 12 : (hr24 % 12);
+    const std::string clockStr = fmt::format("{}:{:02d} {}", hr12, mins, hr24 >= 12 ? "PM" : "AM");
+    const std::string spot = ctx.tech.seatedSpotName.empty() ? "Bench" : ctx.tech.seatedSpotName;
+    ctx.ui.toastText = fmt::format("Rested +1h on {} (now {}) | +Energy, -Stress & Calm!", spot, clockStr);
+    ctx.ui.toastColor = TextureStyleSpec::SCHEM_TAB_CYAN;
+    ctx.ui.toastTimer = 3.0f;
+    return true;
+}
+
 void MoveTechnicianWithSlidingAABB(GameContext& ctx, sf::Vector2f moveDir, float baseSpeed, float dt,
                                    const AudioBank* audio, bool sprintHeld) {
     if (ctx.tech.hitFlashTimer > 0.0f) {
@@ -96,6 +252,21 @@ void MoveTechnicianWithSlidingAABB(GameContext& ctx, sf::Vector2f moveDir, float
                                   ctx.transition.phase == TransitionPhase::NONE &&
                                   !ctx.tech.isPerformingTask &&
                                   ctx.ui.activeModal == ActiveModal::NONE;
+
+    if (ctx.tech.isSeated) {
+        if (canVoluntaryMove && math::Length(moveDir) > 0.10f) {
+            StandUpFromSeat(ctx, audio);
+        } else {
+            ctx.tech.pos = ctx.tech.sitAnchorPos;
+            ctx.tech.facing = ctx.tech.sitFacing;
+            ctx.tech.isMoving = false;
+            ctx.tech.isSprinting = false;
+            ctx.tech.walkAnimFrame = 0;
+            ctx.tech.knockbackVel = {0.0f, 0.0f};
+            ctx.tech.stamina = std::min(ctx.tech.maxStamina, ctx.tech.stamina + 55.0f * dt);
+            return;
+        }
+    }
 
     const bool wasSprinting = ctx.tech.isSprinting;
     ctx.tech.isSprinting = false;
@@ -279,6 +450,9 @@ void BeginSceneTransition(GameContext& ctx, SceneId destScene, sf::Vector2f spaw
                           FacingDir facing, bool medicalWarp,
                           float medicalFee, const std::string& dialogue) {
     if (ctx.transition.phase != TransitionPhase::NONE) return;
+    if (ctx.tech.isSeated) {
+        StandUpFromSeat(ctx, nullptr);
+    }
     ctx.transition.phase = TransitionPhase::FADE_OUT;
     ctx.transition.alpha = 0.0f;
     ctx.transition.targetScene = destScene;
@@ -361,7 +535,9 @@ void UpdateTransition(GameContext& ctx, float dt) {
 
 InteractionCandidate FindNearestInteraction(const GameContext& ctx, float maxDistPx) {
     InteractionCandidate best;
-    float bestDist = maxDistPx;
+    if (ctx.tech.isSeated) return best;
+
+    float bestScore = maxDistPx + 16.0f;
     const SceneId scene = ctx.world.activeScene;
     const sf::Vector2f probe = {ctx.tech.pos.x, ctx.tech.pos.y - 6.0f};
 
@@ -369,14 +545,16 @@ InteractionCandidate FindNearestInteraction(const GameContext& ctx, float maxDis
         if (d.scene != scene) continue;
         const sf::FloatRect bounds = d.GetBounds();
         const float dist = math::DistPointToRect(probe, bounds);
-        if (dist <= bestDist) {
-            bestDist = dist;
+        if (dist <= maxDistPx && dist <= bestScore) {
+            bestScore = dist;
             best.valid = true;
             best.isDoor = true;
             best.isNpc = false;
+            best.isBuilding = false;
             best.entityId = d.id;
             best.action = InteractAction::NONE;
             best.worldPos = {bounds.position.x + bounds.size.x * 0.5f, bounds.position.y + 4.0f};
+            best.highlightRect = bounds;
             best.label = d.isScenePortal ? d.label : (d.isOpen ? "Close Door [E]" : "Open Door [E]");
         }
     }
@@ -390,14 +568,16 @@ InteractionCandidate FindNearestInteraction(const GameContext& ctx, float maxDis
         // Use a strictly negative score within reach so a 0px-distance prop footCollider can never steal [E].
         const float reachLimit = bitPerched ? (maxDistPx + 14.0f) : maxDistPx;
         const float scoreDist = bitPerched ? (dist - 64.0f) : dist;
-        if (dist <= reachLimit && scoreDist <= bestDist) {
-            bestDist = scoreDist;
+        if (dist <= reachLimit && scoreDist <= bestScore) {
+            bestScore = scoreDist;
             best.valid = true;
             best.isDoor = false;
             best.isNpc = true;
+            best.isBuilding = false;
             best.entityId = n.id;
             best.action = n.action;
             best.worldPos = {n.pos.x, n.pos.y - (bitPerched ? 24.0f : 14.0f)};
+            best.highlightRect = {};
             best.label = n.promptText;
             if (n.role == NpcRole::SERVER_CAT) {
                 if (ctx.world.bitMode == WorldState::BitMischiefMode::LOAFING_ON_RACK) {
@@ -423,14 +603,17 @@ InteractionCandidate FindNearestInteraction(const GameContext& ctx, float maxDis
                                     : sf::FloatRect{{p.visualRect.position.x + 14.0f, p.visualRect.position.y + 24.0f},
                                                     {36.0f, 34.0f}};
         const float dist = math::DistPointToRect(probe, hitRect);
-        if (dist <= bestDist) {
-            bestDist = dist;
+        const float scoreDist = dist + GetPropPriorityPenalty(p.action);
+        if (dist <= maxDistPx && scoreDist <= bestScore) {
+            bestScore = scoreDist;
             best.valid = true;
             best.isDoor = false;
             best.isNpc = false;
+            best.isBuilding = false;
             best.entityId = p.id;
             best.action = p.action;
             best.worldPos = {p.visualRect.position.x + p.visualRect.size.x * 0.5f, p.visualRect.position.y + 6.0f};
+            best.highlightRect = p.visualRect;
             best.label = p.promptText;
             if (p.kind == PropKind::HARDWARE_CRATE && !ctx.server.deliveredCrates.empty()) {
                 const auto& front = ctx.server.deliveredCrates.front();
@@ -452,6 +635,31 @@ InteractionCandidate FindNearestInteraction(const GameContext& ctx, float maxDis
                 best.label = ctx.world.printerJammed
                              ? "SMACK Haunted Printer! (PC LOAD LETTER) [E]"
                              : "Check Office Printer [E]";
+            }
+        }
+    }
+
+    // Check interactable exterior building fronts (Cafe, Neighbor Cottages, Apartment Board, Indie Loft, Park Gazebo)
+    if (scene == SceneId::EXTERIOR_CITY) {
+        for (const auto& b : ctx.world.buildings) {
+            sf::FloatRect trig, clickBox;
+            sf::Vector2f pPos;
+            std::string bLbl;
+            float penalty = 0.0f;
+            if (!GetBuildingFrontSpec(b, trig, clickBox, pPos, bLbl, penalty)) continue;
+            const float dist = math::DistPointToRect(probe, trig);
+            const float scoreDist = dist + penalty;
+            if (dist <= maxDistPx && scoreDist <= bestScore) {
+                bestScore = scoreDist;
+                best.valid = true;
+                best.isDoor = false;
+                best.isNpc = false;
+                best.isBuilding = true;
+                best.entityId = b.id;
+                best.action = InteractAction::INTERACT_BUILDING_FRONT;
+                best.worldPos = pPos;
+                best.highlightRect = trig;
+                best.label = bLbl;
             }
         }
     }
@@ -485,6 +693,16 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
             d.isOpen = !d.isOpen;
             audio.PlayDoor();
             return;
+        }
+        return;
+    }
+
+    if (cand.isBuilding) {
+        for (const auto& b : ctx.world.buildings) {
+            if (b.id == cand.entityId) {
+                InteractWithBuildingFront(ctx, b, audio);
+                return;
+            }
         }
         return;
     }
@@ -806,6 +1024,74 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
             }
             break;
 
+        case InteractAction::SIT_SEAT: {
+            const PropEntity* seatProp = nullptr;
+            for (const auto& p : ctx.world.props) {
+                if (p.id == cand.entityId) {
+                    seatProp = &p;
+                    break;
+                }
+            }
+            if (seatProp != nullptr) {
+                const sf::FloatRect& fc = seatProp->footCollider;
+                const float baseY = (fc.size.y > 0.0f) ? (fc.position.y + fc.size.y * 0.55f + 2.0f)
+                                                       : (seatProp->visualRect.position.y + 48.0f);
+                sf::Vector2f anchor = {seatProp->visualRect.position.x + 32.0f, baseY};
+                FacingDir face = FacingDir::SOUTH;
+                float comfort = 1.25f;
+                std::string spotName = "Bench";
+                if (seatProp->kind == PropKind::HOME_COUCH) {
+                    comfort = 1.45f;
+                    spotName = "Home Couch";
+                } else if (seatProp->kind == PropKind::WAITING_CHAIRS) {
+                    face = FacingDir::EAST;
+                    comfort = 1.15f;
+                    spotName = "Clinic Waiting Chairs";
+                } else if (seatProp->kind == PropKind::CAFE_UMBRELLA_TABLE) {
+                    anchor.x = seatProp->visualRect.position.x + 17.0f;
+                    face = FacingDir::EAST;
+                    comfort = 1.30f;
+                    spotName = "Cafe Patio Table";
+                } else if (seatProp->kind == PropKind::DINER_BOOTH) {
+                    comfort = 1.25f;
+                    spotName = (ctx.world.activeScene == SceneId::INTERIOR_DATACENTER) ? "Breakroom Booth" : "Diner Booth";
+                } else if (seatProp->kind == PropKind::LEATHER_CHAIR) {
+                    comfort = 1.35f;
+                    spotName = (ctx.world.activeScene == SceneId::INTERIOR_HOME) ? "Reading Chair" : "CTO Leather Chair";
+                } else if (seatProp->kind == PropKind::OUTDOOR_BENCH) {
+                    comfort = 1.30f;
+                    spotName = "Park Bench";
+                }
+                TriggerEntityBounce(ctx.world, seatProp->id, false, 0.28f);
+                SitTechnicianAtSpot(ctx, anchor, face, comfort, spotName, &audio);
+                if (ctx.world.activeScene == SceneId::INTERIOR_HOME) {
+                    RecordHomeVisitHarmony(ctx, audio, true);
+                }
+                SpawnFloatingParticles(ctx.world, ctx.world.activeScene,
+                                       {anchor.x, anchor.y - 34.0f},
+                                       WorldState::ParticleKind::SPARKLE, 3);
+                ctx.ui.toastText = fmt::format("Resting on {} — Recovering Energy & Stress! [F] Pass +1h | [WASD/E] Stand Up", spotName);
+                ctx.ui.toastColor = TextureStyleSpec::SCHEM_TAB_CYAN;
+                ctx.ui.toastTimer = 3.2f;
+            }
+            break;
+        }
+
+        case InteractAction::DRINK_WATER:
+        case InteractAction::READ_BOOKSHELF:
+        case InteractAction::TEND_PLANT:
+        case InteractAction::REST_CLINIC_BED:
+        case InteractAction::INSPECT_HVAC:
+        case InteractAction::INTERACT_FLAVOR_PROP: {
+            for (const auto& p : ctx.world.props) {
+                if (p.id == cand.entityId) {
+                    InteractWithWorldProp(ctx, p, audio);
+                    break;
+                }
+            }
+            break;
+        }
+
         default:
             break;
     }
@@ -816,6 +1102,10 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
 void TriggerInteraction(GameContext& ctx, const AudioBank& audio) {
     if (ctx.transition.phase != TransitionPhase::NONE || ctx.transition.inputLocked) return;
     if (ctx.tech.isPerformingTask) return;
+    if (ctx.tech.isSeated) {
+        StandUpFromSeat(ctx, &audio);
+        return;
+    }
 
     const InteractionCandidate cand = FindNearestInteraction(ctx, 46.0f);
     ExecuteInteractionCandidate(ctx, cand, audio);
@@ -898,6 +1188,10 @@ bool DropCarriedHardwareCrate(GameContext& ctx, const AudioBank& audio) {
 bool TriggerInteractionAtPoint(GameContext& ctx, sf::Vector2f worldPt, const AudioBank& audio, float maxReachPx) {
     if (ctx.transition.phase != TransitionPhase::NONE || ctx.transition.inputLocked) return false;
     if (ctx.tech.isPerformingTask) return false;
+    if (ctx.tech.isSeated) {
+        StandUpFromSeat(ctx, &audio);
+        return true;
+    }
 
     const SceneId scene = ctx.world.activeScene;
     const sf::Vector2f probe = {ctx.tech.pos.x, ctx.tech.pos.y - 6.0f};
@@ -973,6 +1267,27 @@ bool TriggerInteractionAtPoint(GameContext& ctx, sf::Vector2f worldPt, const Aud
                     clicked.label = ctx.world.printerJammed ? "Jammed Office Printer" : "Office Printer";
                 }
                 reachDist = math::DistPointToRect(probe, hitRect);
+            }
+        }
+    }
+
+    if (!clicked.valid && scene == SceneId::EXTERIOR_CITY) {
+        for (const auto& b : ctx.world.buildings) {
+            sf::FloatRect trig, clickBox;
+            sf::Vector2f pPos;
+            std::string bLbl;
+            float penalty = 0.0f;
+            if (!GetBuildingFrontSpec(b, trig, clickBox, pPos, bLbl, penalty)) continue;
+            if (math::RectContains(clickBox, worldPt)) {
+                clicked.valid = true;
+                clicked.isBuilding = true;
+                clicked.entityId = b.id;
+                clicked.action = InteractAction::INTERACT_BUILDING_FRONT;
+                clicked.worldPos = pPos;
+                clicked.highlightRect = trig;
+                clicked.label = bLbl;
+                reachDist = math::DistPointToRect(probe, trig);
+                break;
             }
         }
     }

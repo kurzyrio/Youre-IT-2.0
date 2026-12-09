@@ -104,6 +104,10 @@ void HandleHotkeys(yit::GameContext& ctx, sf::RenderWindow& window,
             ctx.tech.activeTaskAction = yit::InteractAction::NONE;
             ctx.input.ConsumeKey(sf::Keyboard::Key::Escape);
             return;
+        } else if (ctx.tech.isSeated) {
+            yit::StandUpFromSeat(ctx, &audio);
+            ctx.input.ConsumeKey(sf::Keyboard::Key::Escape);
+            return;
         } else if (ctx.appScreen == yit::AppScreen::PLAYING) {
             yit::SwitchActiveModal(ctx, yit::ActiveModal::PAUSE_MENU, audio, false);
             ctx.input.ConsumeKey(sf::Keyboard::Key::Escape);
@@ -166,6 +170,8 @@ void HandleHotkeys(yit::GameContext& ctx, sf::RenderWindow& window,
         }
         if (ctx.input.IsKeyPressed(sf::Keyboard::Key::E) || ctx.input.IsKeyPressed(sf::Keyboard::Key::Space)) {
             yit::TriggerInteraction(ctx, audio);
+        } else if (ctx.tech.isSeated && ctx.input.IsKeyPressed(sf::Keyboard::Key::F)) {
+            yit::PassTimeWhileSeated(ctx, audio);
         } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Q)) {
             yit::TriggerQuickBoltInstall(ctx, audio);
         } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::X)) {
@@ -2074,6 +2080,55 @@ int main(int argc, char** argv) {
                 ctx.screenHeight = savedH;
                 ctx.uiView = savedUiView;
             }
+
+            // 52-54. v3.4 Interactive Bench Seating (Golden Dusk), Night Lighting & Home Bed Skip-Day Modal
+            {
+                const yit::SceneId svScene = ctx.world.activeScene;
+                const sf::Vector2f svPos = ctx.tech.pos;
+                const float svTod = ctx.world.timeOfDay01;
+
+                // 52. Sitting on Park Fountain Bench at Golden Dusk (6:15 PM)
+                ctx.world.activeScene = yit::SceneId::EXTERIOR_CITY;
+                ctx.world.weather = yit::WorldState::WeatherKind::CLEAR;
+                ctx.world.weatherRainBlend = 0.0f;
+                ctx.world.weatherHeatBlend = 0.0f;
+                ctx.world.timeOfDay01 = 0.76f;
+                ctx.ui.activeModal = yit::ActiveModal::NONE;
+                for (const auto& p : ctx.world.props) {
+                    if (p.scene == yit::SceneId::EXTERIOR_CITY && p.kind == yit::PropKind::OUTDOOR_BENCH &&
+                        p.action == yit::InteractAction::SIT_SEAT && p.pos.x > 50.0f * 32.0f) {
+                        ctx.tech.pos = {p.visualRect.position.x + 32.0f, p.footCollider.position.y + p.footCollider.size.y + 8.0f};
+                        yit::TriggerInteraction(ctx, audio);
+                        break;
+                    }
+                }
+                ctx.smoothCamTarget = {ctx.tech.pos.x + 48.0f, ctx.tech.pos.y};
+                ctx.ui.toastTimer = 0.0f;
+                capture("qa_52_v34_bench_dusk.png");
+                yit::StandUpFromSeat(ctx, nullptr);
+
+                // 53. Nighttime Parisian Cafe & Plaza (9:30 PM — warm streetlamps + building window glows)
+                ctx.world.timeOfDay01 = 0.896f;
+                ctx.tech.pos = {984.0f, 1456.0f};
+                ctx.tech.facing = yit::FacingDir::NORTH;
+                ctx.smoothCamTarget = {984.0f, 1440.0f};
+                ctx.ui.toastTimer = 0.0f;
+                capture("qa_53_v34_night_cafe.png");
+
+                // 54. Home Bed Rest / Skip-Day Modal inside Cozy Family Home
+                ctx.world.activeScene = yit::SceneId::INTERIOR_HOME;
+                ctx.world.timeOfDay01 = 0.36f;
+                ctx.tech.pos = {11.0f * 32.0f, 4.4f * 32.0f};
+                ctx.smoothCamTarget = {7.0f * 32.0f, 6.0f * 32.0f};
+                yit::RestInHomeBed(ctx, audio);
+                ctx.ui.modalAnimTimer = 1.0f;
+                capture("qa_54_v34_home_bed_modal.png");
+
+                ctx.ui.activeModal = yit::ActiveModal::NONE;
+                ctx.world.activeScene = svScene;
+                ctx.tech.pos = svPos;
+                ctx.world.timeOfDay01 = svTod;
+            }
         }
 
         // Verify v3.1 Comedy, Traffic Stopping, New NPC Sheets, Toy Props & Essential NPC Mechanics
@@ -2405,10 +2460,19 @@ int main(int argc, char** argv) {
             ws4Ctx.economy.shiftActionCount = 0;
             ws4Ctx.ui.activeModal = yit::ActiveModal::NONE;
             yit::RestInHomeBed(ws4Ctx, audio);
-            const bool bedNapOk = (ws4Ctx.ui.activeModal == yit::ActiveModal::NONE) && (ws4Ctx.world.timeOfDay01 > 0.40f);
+            const bool bedModalOpened = (ws4Ctx.ui.activeModal == yit::ActiveModal::HOME_BED_REST);
+            yit::TakePowerNapInBed(ws4Ctx, audio);
+            const bool bedNapOk = bedModalOpened && (ws4Ctx.ui.activeModal == yit::ActiveModal::NONE) && (ws4Ctx.world.timeOfDay01 > 0.42f);
+            ws4Ctx.world.timeOfDay01 = 0.35f;
+            yit::SleepSkipToNextMorning(ws4Ctx, audio);
+            const bool bedEarlySkipNoExploit = (ws4Ctx.ui.activeModal == yit::ActiveModal::DAY_SUMMARY) &&
+                                               (ws4Ctx.campaign.lastDaySummary.dailyBonusPers <= 0.01);
+            ws4Ctx.ui.activeModal = yit::ActiveModal::NONE;
             ws4Ctx.world.timeOfDay01 = 0.85f;
-            yit::RestInHomeBed(ws4Ctx, audio);
-            const bool bedSleepOk = (ws4Ctx.ui.activeModal == yit::ActiveModal::DAY_SUMMARY);
+            yit::SleepSkipToNextMorning(ws4Ctx, audio);
+            const bool bedSleepOk = bedEarlySkipNoExploit &&
+                                    (ws4Ctx.ui.activeModal == yit::ActiveModal::DAY_SUMMARY) &&
+                                    (ws4Ctx.campaign.lastDaySummary.dailyBonusPers > 0.0);
             ws4Ctx.ui.activeModal = yit::ActiveModal::NONE;
 
             ws4Ctx.campaign.bonds[static_cast<size_t>(yit::NpcBondId::DR_VANCE)].xp = 500;
@@ -2536,6 +2600,121 @@ int main(int argc, char** argv) {
                         perchedBitOk ? 1 : 0, dropCrateOk ? 1 : 0, vehThreshOk ? 1 : 0, pedZeroCol ? 1 : 0);
         }
 
+        // Verify v3.4 Interactive World Props, Seating, Building Fronts, Bed Day-Skip & Exact 5-Min Day/Night Cycle
+        bool v34InteractiveDayNightPass = false;
+        {
+            yit::GameContext dCtx = ctx;
+            dCtx.appScreen = yit::AppScreen::PLAYING;
+            dCtx.ui.activeModal = yit::ActiveModal::NONE;
+            // 1. Exact 5-minute IRL day-night clock (300.0s = 1 full day -> 150s advances by exact +0.50)
+            dCtx.world.timeOfDay01 = 0.25f;
+            dCtx.economy.dayNumber = 1;
+            for (int f = 0; f < 150 * 60; ++f) {
+                yit::UpdateAtmosphereAndWeather(dCtx, audio, FIXED_DT);
+            }
+            const bool fiveMinPaceOk = (std::abs(dCtx.world.timeOfDay01 - 0.75f) < 0.005f) &&
+                                       (dCtx.economy.dayNumber == 1);
+
+            // 2. Real Midnight calendar rollover across 1.0 -> increments dayNumber & clears dailyPropUsedMask
+            dCtx.world.timeOfDay01 = 0.995f;
+            dCtx.world.dailyPropUsedMask = 0x1FFu;
+            for (int f = 0; f < 180; ++f) { // 3s crosses midnight (+0.01)
+                yit::UpdateAtmosphereAndWeather(dCtx, audio, FIXED_DT);
+            }
+            const bool midnightRolloverOk = (dCtx.economy.dayNumber == 2) &&
+                                            (dCtx.world.timeOfDay01 < 0.05f) &&
+                                            (dCtx.world.dailyPropUsedMask == 0u);
+
+            // 3. Bed Skip Day anytime -> advances dayNumber to Day 3 at 8:00 AM crisp sunrise
+            const int dayBeforeBed = dCtx.economy.dayNumber;
+            dCtx.world.timeOfDay01 = 0.35f;
+            yit::SleepSkipToNextMorning(dCtx, audio);
+            const bool bedSummaryOpen = (dCtx.ui.activeModal == yit::ActiveModal::DAY_SUMMARY);
+            yit::StartNextDayFromSummary(dCtx, audio);
+            const bool bedSkipDayOk = bedSummaryOpen &&
+                                      (dCtx.economy.dayNumber == dayBeforeBed + 1) &&
+                                      (dCtx.world.timeOfDay01 >= 0.33f && dCtx.world.timeOfDay01 <= 0.35f);
+
+            // 4. Sitting on an Outdoor Bench -> recovers Energy & Stress, [F] Pass +1h, stands up safely
+            dCtx.world.activeScene = yit::SceneId::EXTERIOR_CITY;
+            sf::Vector2f benchStandPos{};
+            bool foundBench = false;
+            for (const auto& p : dCtx.world.props) {
+                if (p.scene == yit::SceneId::EXTERIOR_CITY && p.kind == yit::PropKind::OUTDOOR_BENCH &&
+                    p.action == yit::InteractAction::SIT_SEAT) {
+                    benchStandPos = {p.visualRect.position.x + 32.0f, p.footCollider.position.y + p.footCollider.size.y + 10.0f};
+                    foundBench = true;
+                    break;
+                }
+            }
+            bool benchSitOk = false;
+            if (foundBench) {
+                dCtx.tech.pos = benchStandPos;
+                dCtx.tech.energy = 60.0f;
+                dCtx.tech.stressNoise = 50.0f;
+                const float todBeforePass = dCtx.world.timeOfDay01;
+                yit::TriggerInteraction(dCtx, audio);
+                const bool seatedNow = dCtx.tech.isSeated;
+                for (int f = 0; f < 60; ++f) {
+                    yit::UpdateLifeSim(dCtx, audio, FIXED_DT);
+                }
+                const bool sitRecovered = (dCtx.tech.energy > 64.0f) && (dCtx.tech.stressNoise < 44.0f);
+                const bool passHourOk = yit::PassTimeWhileSeated(dCtx, audio) &&
+                                        (dCtx.world.timeOfDay01 > todBeforePass + 0.03f);
+                const bool stoodUpOk = yit::StandUpFromSeat(dCtx, &audio) && !dCtx.tech.isSeated &&
+                                       (yit::math::Distance(dCtx.tech.pos, benchStandPos) < 1.0f);
+                benchSitOk = seatedNow && sitRecovered && passHourOk && stoodUpOk;
+            }
+
+            // 5. Exterior Building Fronts (Parisian Bakery Cafe -> ESPRESSO_CAFE modal, Maple Cottage -> cookie)
+            dCtx.world.activeScene = yit::SceneId::EXTERIOR_CITY;
+            dCtx.ui.activeModal = yit::ActiveModal::NONE;
+            dCtx.tech.pos = {984.0f, 1452.0f}; // Parisian Bakery Cafe doorway
+            yit::TriggerInteraction(dCtx, audio);
+            const bool cafeFrontOk = (dCtx.ui.activeModal == yit::ActiveModal::ESPRESSO_CAFE);
+            dCtx.ui.activeModal = yit::ActiveModal::NONE;
+
+            dCtx.tech.hunger = 50.0f;
+            dCtx.tech.pos = {2166.0f, 620.0f}; // Maple Cottage (House B) doorway
+            yit::TriggerInteraction(dCtx, audio);
+            const bool houseBFrontOk = (dCtx.tech.hunger > 60.0f);
+
+            // 6. Newly interactable Room & Map Props (Datacenter Water Cooler & Outdoor HVAC Chiller)
+            dCtx.world.activeScene = yit::SceneId::INTERIOR_DATACENTER;
+            dCtx.tech.energy = 60.0f;
+            dCtx.tech.stressNoise = 40.0f;
+            bool waterCoolerOk = false;
+            for (const auto& p : dCtx.world.props) {
+                if (p.scene == yit::SceneId::INTERIOR_DATACENTER && p.kind == yit::PropKind::WATER_COOLER &&
+                    p.action == yit::InteractAction::DRINK_WATER) {
+                    yit::InteractWithWorldProp(dCtx, p, audio);
+                    waterCoolerOk = (dCtx.tech.energy > 72.0f) && (dCtx.tech.stressNoise < 30.0f);
+                    break;
+                }
+            }
+            dCtx.world.activeScene = yit::SceneId::EXTERIOR_CITY;
+            dCtx.world.hvacServiceCooldown = 0.0f;
+            dCtx.server.currentTempC = 70.0f;
+            bool hvacPropOk = false;
+            for (const auto& p : dCtx.world.props) {
+                if (p.scene == yit::SceneId::EXTERIOR_CITY && p.kind == yit::PropKind::OUTDOOR_HVAC_UNIT &&
+                    p.action == yit::InteractAction::INSPECT_HVAC) {
+                    yit::InteractWithWorldProp(dCtx, p, audio);
+                    hvacPropOk = (dCtx.server.currentTempC < 67.0f);
+                    break;
+                }
+            }
+
+            v34InteractiveDayNightPass = fiveMinPaceOk && midnightRolloverOk && bedSkipDayOk &&
+                                         benchSitOk && cafeFrontOk && houseBFrontOk &&
+                                         waterCoolerOk && hvacPropOk;
+            std::printf("SMOKE_V34_INTERACTIVE_DAYNIGHT: %s (5min=%d midnight=%d bedSkip=%d bench=%d cafe=%d houseB=%d water=%d hvac=%d)\n",
+                        v34InteractiveDayNightPass ? "PASS" : "FAIL",
+                        fiveMinPaceOk ? 1 : 0, midnightRolloverOk ? 1 : 0, bedSkipDayOk ? 1 : 0,
+                        benchSitOk ? 1 : 0, cafeFrontOk ? 1 : 0, houseBFrontOk ? 1 : 0,
+                        waterCoolerOk ? 1 : 0, hvacPropOk ? 1 : 0);
+        }
+
         const bool allPass = assets.loaded && assets.auditErrors.empty() &&
                              blueprintsPass &&
                              facingEastPass && idlePreservePass &&
@@ -2556,6 +2735,7 @@ int main(int argc, char** argv) {
                              v30WorkbenchCameraPass &&
                              v31ComedyWorldToysPass &&
                              v33PolishPass &&
+                             v34InteractiveDayNightPass &&
                              roundTripErr < 0.01f;
         audio.Unload();
         assets.UnloadAll();

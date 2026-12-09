@@ -60,6 +60,16 @@ std::string FormatGameClock(float tod01) {
     return fmt::format("{}:{:02d} {}", hr12, mins, hr24 >= 12 ? "PM" : "AM");
 }
 
+const char* GetDayPhaseLabel(float tod01) {
+    const float t = std::fmod(std::max(0.0f, tod01), 1.0f);
+    if (t >= 0.21f && t < 0.31f) return "DAWN";
+    if (t >= 0.31f && t < 0.48f) return "MORNING";
+    if (t >= 0.48f && t < 0.62f) return "MIDDAY";
+    if (t >= 0.62f && t < 0.72f) return "AFTERNOON";
+    if (t >= 0.72f && t < 0.835f) return "DUSK";
+    return "NIGHT";
+}
+
 struct EffectBadge {
     const char* text;
     sf::Color accent;
@@ -1412,11 +1422,11 @@ void RenderGearAndHelpModal(sf::RenderTarget& target, GameContext& ctx,
     if (isHelp) {
         struct BindRow { const char* key; const char* desc; };
         static constexpr BindRow kLeft[7] = {
-            {"WASD / Arrows", "Move Technician"},
+            {"WASD / Arrows", "Move / Stand Up"},
             {"Shift",         "Sprint (Uses Stamina)"},
-            {"E / Click",     "Interact & Close Station"},
-            {"Q",             "Quick Bolt Carried Crate"},
-            {"X",             "Drop Crate to Mat"},
+            {"E / Click",     "Interact, Sit & Close"},
+            {"F",             "Rest +1h While Seated"},
+            {"Q / X",         "Quick Bolt / Drop Crate"},
             {"1 - 5",         "Use Bag Slot (R-Click Drop)"},
             {"Mouse Wheel",   "Zoom Camera"}
         };
@@ -2131,6 +2141,95 @@ void RenderStoryChatCoachOverlay(sf::RenderTarget& target, GameContext& ctx,
     }
 }
 
+void RenderHomeBedModal(sf::RenderTarget& target, GameContext& ctx,
+                        const AssetPack& assets, const AudioBank& audio) {
+    const HearthModalFrame mf = BeginCenteredHearthModal(target, ctx, assets, audio,
+                                                         "Home Bed  //  Rest & Skip Time", 576.0f, 366.0f);
+    if (mf.closed) return;
+    const sf::FloatRect box = mf.box;
+
+    const float pad = 22.0f;
+    const float w = box.size.x - pad * 2.0f;
+    float y = box.position.y + 52.0f;
+
+    // Minimalist live time & vitals strip
+    const sf::FloatRect statusBox{{box.position.x + pad, y}, {w, 60.0f}};
+    DrawNineSlice(target, assets.uiDialogue, statusBox, 10.0f, 10.0f, 10.0f, 10.0f);
+    const float tod = ctx.world.timeOfDay01;
+    const int iconIdx = (tod < 0.21f || tod >= 0.835f) ? 2 : ((tod < 0.31f || tod >= 0.72f) ? 1 : 0);
+    DrawStatusIcon(target, assets, iconIdx, statusBox.position.x + 14.0f, statusBox.position.y + 18.0f, 24.0f);
+    DrawUiText(target, assets,
+               fmt::format("Day {}  |  {} ({})", ctx.economy.dayNumber, FormatGameClock(tod), GetDayPhaseLabel(tod)),
+               statusBox.position.x + 48.0f, statusBox.position.y + 12.0f, 15.5f, TextureStyleSpec::UI_INK);
+    DrawUiText(target, assets,
+               fmt::format("Energy {:.0f}%   |   Mood {:.0f}%   |   Stress {:.0f}%",
+                           ctx.tech.energy, ctx.tech.mood, ctx.tech.stressNoise),
+               statusBox.position.x + 48.0f, statusBox.position.y + 35.0f, 12.5f, TextureStyleSpec::UI_MAHOGANY);
+
+    y += 74.0f;
+
+    // Option 1: Sleep Until Tomorrow (Always skips to Day N+1, 8:00 AM!)
+    const bool isEvening = (tod >= 0.70f || tod <= 0.16f);
+    const bool isTired = (ctx.tech.energy <= 45.0f);
+    const bool workedShift = (ctx.economy.shiftTimer >= 45.0f || ctx.economy.shiftActionCount >= 2);
+    const bool fullSettlement = (isEvening || isTired || workedShift);
+
+    const sf::FloatRect card1{{box.position.x + pad, y}, {w, 72.0f}};
+    DrawNineSlice(target, assets.uiSlotNormal, card1, 6.0f, 6.0f, 6.0f, 6.0f);
+    DrawRectOutline(target, card1, 2.0f, TextureStyleSpec::SCHEM_AMBER);
+    DrawUiText(target, assets, fmt::format("Sleep Until Tomorrow -> Day {} (8:00 AM)", ctx.economy.dayNumber + 1),
+               card1.position.x + 14.0f, card1.position.y + 12.0f, 15.0f, TextureStyleSpec::SCHEM_AMBER);
+    DrawUiText(target, assets,
+               fullSettlement
+                   ? "Full rest, Day Summary Ledger & Daily Bonus."
+                   : "Skips ahead to next morning ($0 idle bonus).",
+               card1.position.x + 14.0f, card1.position.y + 37.0f, 12.5f, kCardTitle);
+    const bool spaceSleep = !ctx.ui.blockModalInputThisFrame && ctx.ui.modalAnimTimer >= 0.25f &&
+                            (ctx.input.enterPressed || ctx.input.IsKeyPressed(sf::Keyboard::Key::Space));
+    if (DrawHearthButton(target, ctx, assets,
+                         {{card1.position.x + card1.size.x - 156.0f, card1.position.y + 16.0f}, {142.0f, 40.0f}},
+                         "SLEEP [Space]", true, true) || spaceSleep) {
+        ctx.input.ConsumeConfirmKeys();
+        SleepSkipToNextMorning(ctx, audio);
+        return;
+    }
+
+    y += 82.0f;
+
+    // Option 2: Power Nap (+2 Hours)
+    const sf::FloatRect card2{{box.position.x + pad, y}, {w, 64.0f}};
+    DrawNineSlice(target, assets.uiSlotNormal, card2, 6.0f, 6.0f, 6.0f, 6.0f);
+    DrawUiText(target, assets, "Power Nap (+2 Hours)", card2.position.x + 14.0f, card2.position.y + 10.0f, 15.0f, kCardTitle);
+    DrawUiText(target, assets, "+35 Energy, +10 Mood, -15 Stress & Full Stamina.",
+               card2.position.x + 14.0f, card2.position.y + 33.0f, 12.0f, kCardDesc);
+    if (DrawHearthButton(target, ctx, assets,
+                         {{card2.position.x + card2.size.x - 156.0f, card2.position.y + 12.0f}, {142.0f, 38.0f}},
+                         "NAP (+2h)", true, false)) {
+        TakePowerNapInBed(ctx, audio);
+        return;
+    }
+
+    y += 74.0f;
+
+    // Option 3: Wait Until Dusk / Night / Dawn
+    const char* waitTitle = (tod >= 0.25f && tod < 0.72f) ? "Rest Until Golden Dusk (6:00 PM)"
+                          : ((tod >= 0.72f && tod < 0.87f) ? "Rest Until Starry Night (9:30 PM)"
+                                                           : "Rest Until Golden Dawn (6:00 AM)");
+    const char* waitBtn   = (tod >= 0.25f && tod < 0.72f) ? "WAIT -> DUSK"
+                          : ((tod >= 0.72f && tod < 0.87f) ? "WAIT -> NIGHT" : "WAIT -> DAWN");
+    const sf::FloatRect card3{{box.position.x + pad, y}, {w, 64.0f}};
+    DrawNineSlice(target, assets.uiSlotNormal, card3, 6.0f, 6.0f, 6.0f, 6.0f);
+    DrawUiText(target, assets, waitTitle, card3.position.x + 14.0f, card3.position.y + 10.0f, 15.0f, kCardTitle);
+    DrawUiText(target, assets, "+22 Energy, -16 Stress & jump to the next lighting phase.",
+               card3.position.x + 14.0f, card3.position.y + 33.0f, 12.0f, kCardDesc);
+    if (DrawHearthButton(target, ctx, assets,
+                         {{card3.position.x + card3.size.x - 156.0f, card3.position.y + 12.0f}, {142.0f, 38.0f}},
+                         waitBtn, true, false)) {
+        WaitUntilNextDayPhaseInBed(ctx, audio);
+        return;
+    }
+}
+
 void RenderPauseMenuModal(sf::RenderTarget& target, GameContext& ctx,
                           const AssetPack& assets, const AudioBank& audio) {
     const HearthModalFrame mf = BeginCenteredHearthModal(target, ctx, assets, audio,
@@ -2225,6 +2324,7 @@ bool IsWorldStationModal(ActiveModal m) {
         case ActiveModal::FAMILY_PHONE:
         case ActiveModal::WORKBENCH_HUB:
         case ActiveModal::BUS_TRANSIT:
+        case ActiveModal::HOME_BED_REST:
             return true;
         default:
             return false;
@@ -2382,20 +2482,21 @@ void UpdateAndRenderUI(sf::RenderTarget& target, sf::RenderWindow& window, GameC
     int statusIconIdx = 0; // Sun
     if (ctx.world.weather == WorldState::WeatherKind::RAIN || ctx.world.weather == WorldState::WeatherKind::GRID_STORM) statusIconIdx = 3;
     else if (ctx.world.weather == WorldState::WeatherKind::HEATWAVE) statusIconIdx = 4;
-    else if (ctx.world.timeOfDay01 < 0.22f || ctx.world.timeOfDay01 > 0.82f) statusIconIdx = 2; // Moon
-    else if (ctx.world.timeOfDay01 < 0.30f || ctx.world.timeOfDay01 > 0.70f) statusIconIdx = 1; // Sunset/Dawn
+    else if (ctx.world.timeOfDay01 < 0.21f || ctx.world.timeOfDay01 >= 0.835f) statusIconIdx = 2; // Moon
+    else if (ctx.world.timeOfDay01 < 0.31f || ctx.world.timeOfDay01 >= 0.72f) statusIconIdx = 1; // Sunset/Dawn
     DrawStatusIcon(target, assets, statusIconIdx, topLeft.position.x + 14.0f, topLeft.position.y + 35.0f, 18.0f);
     const auto& fcToday = GetForecastSpec(ctx.campaign.todayForecast);
     const std::string fcTag = (ctx.campaign.todayForecast == DailyForecastKind::CLEAR_NORMAL)
                             ? "" : fmt::format("  |  {}", fcToday.shortBadge);
     DrawUiText(target, assets,
-               fmt::format("{}  |  DAY {} CH.{}  |  {}{}",
+               fmt::format("{} {}  |  DAY {} CH.{}  |  {}{}",
                            FormatGameClock(ctx.world.timeOfDay01),
+                           GetDayPhaseLabel(ctx.world.timeOfDay01),
                            ctx.economy.dayNumber,
                            ctx.campaign.chapter,
                            zoneName,
                            fcTag),
-               topLeft.position.x + 36.0f, topLeft.position.y + 37.0f, 12.0f, TextureStyleSpec::UI_INK);
+               topLeft.position.x + 36.0f, topLeft.position.y + 37.0f, 11.8f, TextureStyleSpec::UI_INK);
 
     const std::string srvBadge = ctx.server.breakerTripped
                                ? std::string("BREAKER TRIP!")
@@ -2550,29 +2651,44 @@ void UpdateAndRenderUI(sf::RenderTarget& target, sf::RenderWindow& window, GameC
 
     if (ctx.ui.activeModal == ActiveModal::NONE && !ctx.transition.inputLocked &&
         !ctx.tech.isPerformingTask && !IsStoryReadingBlocking(ctx)) {
-        const InteractionCandidate cand = FindNearestInteraction(ctx, 46.0f);
-        if (cand.valid) {
-            const bool hasQuickBolt = (cand.label.find("[Q]") != std::string::npos);
-            if (hasQuickBolt) {
-                const float qbW = 136.0f;
-                const sf::FloatRect qbBtn{{dockX0 - qbW - 8.0f, dockY - 2.0f}, {qbW, 40.0f}};
-                const float eW = std::clamp(MeasureUiTextW(assets, cand.label, 14.0f) + 28.0f, 152.0f, 224.0f);
-                const sf::FloatRect eBtn{{qbBtn.position.x - eW - 6.0f, dockY - 2.0f}, {eW, 40.0f}};
-                ctx.ui.hudExclusionRects.push_back(qbBtn);
-                ctx.ui.hudExclusionRects.push_back(eBtn);
-                if (DrawHearthButton(target, ctx, assets, qbBtn, "Quick Bolt [Q]", true, false)) {
-                    TriggerQuickBoltInstall(ctx, audio);
-                }
-                const std::string tuneLbl = fmt::format("Tune {} [E]", ctx.tech.carriedOrder.label);
-                if (DrawHearthButton(target, ctx, assets, eBtn, tuneLbl, true, true)) {
-                    TriggerInteraction(ctx, audio);
-                }
-            } else {
-                const float actW = std::clamp(MeasureUiTextW(assets, cand.label, 14.5f) + 28.0f, 156.0f, 256.0f);
-                const sf::FloatRect actBtn{{dockX0 - actW - 10.0f, dockY - 2.0f}, {actW, 40.0f}};
-                ctx.ui.hudExclusionRects.push_back(actBtn);
-                if (DrawHearthButton(target, ctx, assets, actBtn, cand.label, true, true)) {
-                    TriggerInteraction(ctx, audio);
+        if (ctx.tech.isSeated) {
+            const float restW = 124.0f;
+            const float standW = 132.0f;
+            const sf::FloatRect restBtn{{dockX0 - restW - 8.0f, dockY - 2.0f}, {restW, 40.0f}};
+            const sf::FloatRect standBtn{{restBtn.position.x - standW - 6.0f, dockY - 2.0f}, {standW, 40.0f}};
+            ctx.ui.hudExclusionRects.push_back(restBtn);
+            ctx.ui.hudExclusionRects.push_back(standBtn);
+            if (DrawHearthButton(target, ctx, assets, restBtn, "Rest +1h [F]", true, false)) {
+                PassTimeWhileSeated(ctx, audio);
+            }
+            if (DrawHearthButton(target, ctx, assets, standBtn, "Stand Up [E]", true, true)) {
+                StandUpFromSeat(ctx, &audio);
+            }
+        } else {
+            const InteractionCandidate cand = FindNearestInteraction(ctx, 46.0f);
+            if (cand.valid) {
+                const bool hasQuickBolt = (cand.label.find("[Q]") != std::string::npos);
+                if (hasQuickBolt) {
+                    const float qbW = 136.0f;
+                    const sf::FloatRect qbBtn{{dockX0 - qbW - 8.0f, dockY - 2.0f}, {qbW, 40.0f}};
+                    const float eW = std::clamp(MeasureUiTextW(assets, cand.label, 14.0f) + 28.0f, 152.0f, 224.0f);
+                    const sf::FloatRect eBtn{{qbBtn.position.x - eW - 6.0f, dockY - 2.0f}, {eW, 40.0f}};
+                    ctx.ui.hudExclusionRects.push_back(qbBtn);
+                    ctx.ui.hudExclusionRects.push_back(eBtn);
+                    if (DrawHearthButton(target, ctx, assets, qbBtn, "Quick Bolt [Q]", true, false)) {
+                        TriggerQuickBoltInstall(ctx, audio);
+                    }
+                    const std::string tuneLbl = fmt::format("Tune {} [E]", ctx.tech.carriedOrder.label);
+                    if (DrawHearthButton(target, ctx, assets, eBtn, tuneLbl, true, true)) {
+                        TriggerInteraction(ctx, audio);
+                    }
+                } else {
+                    const float actW = std::clamp(MeasureUiTextW(assets, cand.label, 14.5f) + 28.0f, 156.0f, 256.0f);
+                    const sf::FloatRect actBtn{{dockX0 - actW - 10.0f, dockY - 2.0f}, {actW, 40.0f}};
+                    ctx.ui.hudExclusionRects.push_back(actBtn);
+                    if (DrawHearthButton(target, ctx, assets, actBtn, cand.label, true, true)) {
+                        TriggerInteraction(ctx, audio);
+                    }
                 }
             }
         }
@@ -2843,6 +2959,9 @@ void UpdateAndRenderUI(sf::RenderTarget& target, sf::RenderWindow& window, GameC
             break;
         case ActiveModal::CHAPTER_FINALE:
             RenderChapterFinaleModal(target, ctx, assets, audio);
+            break;
+        case ActiveModal::HOME_BED_REST:
+            RenderHomeBedModal(target, ctx, assets, audio);
             break;
         case ActiveModal::NONE:
             break;

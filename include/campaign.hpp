@@ -72,8 +72,9 @@ struct DailyForecastSpec {
 };
 
 const DailyForecastSpec& GetForecastSpec(DailyForecastKind kind);
-void BeginEndOfDaySettlement(GameContext& ctx, const AudioBank& audio, bool fromLateCurfew = false);
+void BeginEndOfDaySettlement(GameContext& ctx, const AudioBank& audio, bool fromLateCurfew = false, bool earlyIdleSkip = false);
 void StartNextDayFromSummary(GameContext& ctx, const AudioBank& audio);
+void AdvanceMidnightDayRollover(GameContext& ctx, const AudioBank& audio);
 
 // ============================================================================
 // 5-CHAPTER DUAL-DREAM CAMPAIGN, LIVE SURGES & MORAL DILEMMAS

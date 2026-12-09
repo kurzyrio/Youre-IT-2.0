@@ -518,10 +518,11 @@ void ResetTodayLedger(GameContext& ctx) {
     d.startPersonal = ctx.economy.personalMoney;
 }
 
-void BeginEndOfDaySettlement(GameContext& ctx, const AudioBank& audio, bool fromLateCurfew) {
+void BeginEndOfDaySettlement(GameContext& ctx, const AudioBank& audio, bool fromLateCurfew, bool earlyIdleSkip) {
     auto& camp = ctx.campaign;
     auto& d = camp.today;
     d.dayNumber = ctx.economy.dayNumber;
+    d.earlyIdleSkip = earlyIdleSkip;
     d.netCompany = ctx.economy.companyMoney - d.startCompany;
     d.netPersonal = ctx.economy.personalMoney - d.startPersonal;
     d.finesPaid = ctx.server.totalFinesToday;
@@ -531,7 +532,7 @@ void BeginEndOfDaySettlement(GameContext& ctx, const AudioBank& audio, bool from
         d.debtInterestAdded = std::round(ctx.economy.companyDebt * 0.10);
         ctx.economy.companyDebt = std::min(800.0, ctx.economy.companyDebt + d.debtInterestAdded);
     }
-    d.cameHomeLate = fromLateCurfew || (ctx.world.timeOfDay01 >= 0.92f || ctx.world.timeOfDay01 <= 0.14f);
+    d.cameHomeLate = fromLateCurfew || (!earlyIdleSkip && (ctx.world.timeOfDay01 >= 0.92f || ctx.world.timeOfDay01 <= 0.14f));
     d.rentMissedToday = ctx.economy.rentOverdue;
 
     if (d.peakTokPerSec > camp.allTimePeakTokPerSec + 0.5f) {
@@ -553,27 +554,38 @@ void BeginEndOfDaySettlement(GameContext& ctx, const AudioBank& audio, bool from
     if (d.rentMissedToday) score -= 18.0f;
     if (fromLateCurfew) score -= 10.0f;
 
-    if (score >= 86.0f) d.dailyGrade = 'S';
+    if (earlyIdleSkip) {
+        d.dailyGrade = 'C';
+    } else if (score >= 86.0f) d.dailyGrade = 'S';
     else if (score >= 70.0f) d.dailyGrade = 'A';
     else if (score >= 52.0f) d.dailyGrade = 'B';
     else d.dailyGrade = 'C';
 
     // Daily Excellence Personal Bonus & Maya Studio Co-Income!
-    d.dailyBonusPers = (d.dailyGrade == 'S') ? 35.0 : ((d.dailyGrade == 'A') ? 22.0 : ((d.dailyGrade == 'B') ? 12.0 : 5.0));
-    if (camp.todayForecast == DailyForecastKind::INVESTOR_SPOT_CHECK && slaRatio >= 0.90f) {
-        ctx.economy.companyMoney += 110.0;
-        d.dailyBonusPers += 35.0;
-        AddNpcBondXp(ctx, NpcBondId::MR_HALE, 25, audio, true);
-    }
+    // Early unworked day-skip still skips straight to next morning cleanly without granting free idle bonuses.
+    if (earlyIdleSkip) {
+        d.dailyBonusPers = 0.0;
+        d.studioIncomePaid = 0.0;
+    } else {
+        d.dailyBonusPers = (d.dailyGrade == 'S') ? 35.0 : ((d.dailyGrade == 'A') ? 22.0 : ((d.dailyGrade == 'B') ? 12.0 : 5.0));
+        if (camp.todayForecast == DailyForecastKind::INVESTOR_SPOT_CHECK && slaRatio >= 0.90f) {
+            ctx.economy.companyMoney += 110.0;
+            d.dailyBonusPers += 35.0;
+            AddNpcBondXp(ctx, NpcBondId::MR_HALE, 25, audio, true);
+        }
 
-    const double tierStudio = GetHomeTierSpec(ctx.economy.homeUpgradeTier).dailyStudioIncome;
-    const double bondStudio = (GetNpcHeartLevel(ctx, NpcBondId::MAYA) >= 4) ? 25.0 : 0.0;
-    const double spouseStipend = GetSpouseArchetype(ctx.profile.spouseId).dailyStipendPers;
-    d.studioIncomePaid = tierStudio + bondStudio + spouseStipend;
+        const double tierStudio = GetHomeTierSpec(ctx.economy.homeUpgradeTier).dailyStudioIncome;
+        const double bondStudio = (GetNpcHeartLevel(ctx, NpcBondId::MAYA) >= 4) ? 25.0 : 0.0;
+        const double spouseStipend = GetSpouseArchetype(ctx.profile.spouseId).dailyStipendPers;
+        d.studioIncomePaid = tierStudio + bondStudio + spouseStipend;
+    }
 
     // Emotional Mirror: Maya reacts directly to how you actually lived today!
     const std::string pName = ctx.profile.playerName.empty() ? "Alex" : ctx.profile.playerName;
-    if (camp.mortgagePaidOff && d.dayNumber == ctx.economy.dayNumber && d.dailyGrade == 'S') {
+    if (earlyIdleSkip) {
+        d.mayaExpr = 0;
+        d.mayaReaction = fmt::format("Taking a quiet rest day, {}? Sleep tight — tomorrow starts fresh and bright!", pName);
+    } else if (camp.mortgagePaidOff && d.dayNumber == ctx.economy.dayNumber && d.dailyGrade == 'S') {
         d.mayaExpr = 1;
         d.mayaReaction = fmt::format("Zero rent, S-Rank uptime, and we're smiling under our own roof. Best day yet, {}!", pName);
     } else if (d.cookedWithMaya) {
@@ -633,7 +645,8 @@ void StartNextDayFromSummary(GameContext& ctx, const AudioBank& audio) {
     const float homeMoodBonus = (ctx.economy.homeUpgradeTier >= 2) ? 26.0f : 20.0f;
     ctx.tech.mood = std::min(100.0f, ctx.tech.mood + homeMoodBonus);
     ctx.tech.stamina = ctx.tech.maxStamina;
-    ctx.world.timeOfDay01 = 0.34f; // Crisp bright morning sunrise!
+    ctx.world.timeOfDay01 = 0.334f; // Crisp bright 8:00 AM sunrise!
+    ctx.world.dailyPropUsedMask = 0u;
 
     // Flip Tomorrow's Forecast & Supply Chain Shortage -> Today!
     camp.todayForecast = camp.tomorrowForecast;
@@ -701,6 +714,51 @@ void StartNextDayFromSummary(GameContext& ctx, const AudioBank& audio) {
     // Schedule a calm personal/moral dilemma starting Day 3 (after a 14s morning breather — never frame-0 popup spam!)
     if (ctx.economy.dayNumber >= 3 && (ctx.economy.dayNumber - camp.lastDilemmaDay) >= 2 && !camp.dilemma.active) {
         camp.pendingDilemmaDelaySec = 14.0f;
+    }
+}
+
+void AdvanceMidnightDayRollover(GameContext& ctx, const AudioBank& audio) {
+    auto& camp = ctx.campaign;
+    ctx.economy.dayNumber += 1;
+    ctx.world.dailyPropUsedMask = 0u;
+
+    camp.todayForecast = camp.tomorrowForecast;
+    camp.tomorrowForecast = RollForecast(ctx.economy.dayNumber + 1, camp.chapter);
+    ctx.server.activeShortage = ctx.server.tomorrowShortage;
+    ctx.server.tomorrowShortage = RollDailySupplyShortage(ctx.economy.dayNumber + 1, camp.chapter);
+    camp.capacitorUsedToday = false;
+    camp.freeEspressoUsedToday = false;
+    camp.dinnerPingSentToday = false;
+    if (camp.freeClinicCooldownDays > 0) camp.freeClinicCooldownDays -= 1;
+
+    if (ctx.economy.dayNumber >= 2) {
+        ctx.economy.bossStandupPending = true;
+    }
+    ctx.economy.marcusShortageBypassUsedToday = false;
+    ctx.economy.marcusDailyDealUsedToday = false;
+    ctx.economy.marcusDailyDealKind = (ctx.economy.dayNumber + camp.chapter) % 3;
+    ctx.economy.samCouponClaimedToday = false;
+    ctx.economy.samDailySpecialIdx = (ctx.economy.dayNumber * 2 + camp.chapter) % 3;
+
+    if (camp.todayForecast == DailyForecastKind::HEATWAVE_WARNING) {
+        ctx.world.weather = WorldState::WeatherKind::HEATWAVE;
+        ctx.world.weatherTimer = 120.0f;
+    } else if (camp.todayForecast == DailyForecastKind::COOL_RAIN_BONUS) {
+        ctx.world.weather = WorldState::WeatherKind::RAIN;
+        ctx.world.weatherTimer = 120.0f;
+    }
+
+    ctx.server.totalFinesToday = 0.0;
+    ctx.server.totalPowerBillsToday = 0.0;
+    ResetTodayLedger(ctx);
+
+    if (ctx.appScreen == AppScreen::PLAYING) {
+        const auto& fc = GetForecastSpec(camp.todayForecast);
+        ctx.ui.toastText = fmt::format("MIDNIGHT -> DAY {} ({}) | Sleep in Home Bed anytime to rest & settle!",
+                                       ctx.economy.dayNumber, fc.shortBadge);
+        ctx.ui.toastColor = fc.accent;
+        ctx.ui.toastTimer = 4.6f;
+        audio.PlayTicketPing();
     }
 }
 

@@ -525,18 +525,18 @@ void RebuildHomeTier(WorldState& world, int homeTier) {
 
     if (clampedTier >= 2) {
         // Tier 2: Warm Maplewood Flat — lush corner greenery & sunlit flower planter
-        addHomeProp(PropKind::PLANT_POT, 1, 9, 20.0f, 38.0f, 24.0f, 18.0f, InteractAction::NONE, "");
-        addHomeProp(PropKind::FLOWER_PLANTER, 9, 9, 18.0f, 38.0f, 28.0f, 18.0f, InteractAction::NONE, "");
+        addHomeProp(PropKind::PLANT_POT, 1, 9, 20.0f, 38.0f, 24.0f, 18.0f, InteractAction::TEND_PLANT, "Water Home Plant [E]");
+        addHomeProp(PropKind::FLOWER_PLANTER, 9, 9, 18.0f, 38.0f, 28.0f, 18.0f, InteractAction::TEND_PLANT, "Tend Sunlit Flowers [E]");
     }
     if (clampedTier >= 3) {
         // Tier 3: Maya's Sunlit Loft — Maya's creative studio desk & chilled water cooler
         addHomeProp(PropKind::NOC_DESK, 2, 10, 14.0f, 36.0f, 36.0f, 20.0f, InteractAction::TALK_FAMILY, "Maya's Design Desk [E]");
-        addHomeProp(PropKind::WATER_COOLER, 7, 6, 20.0f, 38.0f, 24.0f, 18.0f, InteractAction::USE_COFFEE_BREAK, "Fresh Infused Water [E]");
+        addHomeProp(PropKind::WATER_COOLER, 7, 6, 20.0f, 38.0f, 24.0f, 18.0f, InteractAction::DRINK_WATER, "Drink Fresh Infused Water [E]");
     }
     if (clampedTier >= 4) {
         // Tier 4: Mortgage-Free Dream Home — luxury leather reading lounge & studio study greenery!
-        addHomeProp(PropKind::LEATHER_CHAIR, 11, 9, 18.0f, 36.0f, 28.0f, 20.0f, InteractAction::NONE, "");
-        addHomeProp(PropKind::FLOWER_PLANTER, 12, 6, 18.0f, 38.0f, 28.0f, 18.0f, InteractAction::NONE, "");
+        addHomeProp(PropKind::LEATHER_CHAIR, 11, 9, 18.0f, 36.0f, 28.0f, 20.0f, InteractAction::SIT_SEAT, "Relax in Reading Chair [E]");
+        addHomeProp(PropKind::FLOWER_PLANTER, 12, 6, 18.0f, 38.0f, 28.0f, 18.0f, InteractAction::TEND_PLANT, "Tend Studio Flowers [E]");
     }
 }
 

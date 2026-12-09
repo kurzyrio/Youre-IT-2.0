@@ -27,14 +27,16 @@ bool CheckSolidCollision(const WorldState& world, SceneId scene, const sf::Float
 void MoveTechnicianWithSlidingAABB(GameContext& ctx, sf::Vector2f moveDir, float baseSpeed, float dt,
                                    const AudioBank* audio = nullptr, bool sprintHeld = false);
 
-// Interaction queries (nearest door, prop, or NPC in active scene)
+// Interaction queries (nearest door, prop, building front, or NPC in active scene)
 struct InteractionCandidate {
     bool valid = false;
     bool isDoor = false;
     bool isNpc = false;
+    bool isBuilding = false;
     int entityId = -1;
     InteractAction action = InteractAction::NONE;
     sf::Vector2f worldPos = {0.0f, 0.0f};
+    sf::FloatRect highlightRect{};
     std::string label;
 };
 
@@ -43,5 +45,11 @@ void TriggerInteraction(GameContext& ctx, const AudioBank& audio);
 bool TriggerQuickBoltInstall(GameContext& ctx, const AudioBank& audio);
 bool DropCarriedHardwareCrate(GameContext& ctx, const AudioBank& audio);
 bool TriggerInteractionAtPoint(GameContext& ctx, sf::Vector2f worldPt, const AudioBank& audio, float maxReachPx = 68.0f);
+
+// Interactive Seating helpers (Benches, Couches, Booths, Chairs, Patio Tables, Park Gazebo)
+void SitTechnicianAtSpot(GameContext& ctx, sf::Vector2f seatPos, FacingDir facing,
+                         float comfortRate, const std::string& spotName, const AudioBank* audio = nullptr);
+bool StandUpFromSeat(GameContext& ctx, const AudioBank* audio = nullptr);
+bool PassTimeWhileSeated(GameContext& ctx, const AudioBank& audio);
 
 } // namespace yit

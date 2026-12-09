@@ -230,7 +230,15 @@ enum class InteractAction : int {
     COOK_HOME_MEAL,
     SERVICE_HELPDESK_NODE,
     QUICK_INSTALL_CRATE,
-    EXORCISE_PRINTER
+    EXORCISE_PRINTER,
+    SIT_SEAT,
+    DRINK_WATER,
+    READ_BOOKSHELF,
+    TEND_PLANT,
+    REST_CLINIC_BED,
+    INSPECT_HVAC,
+    INTERACT_FLAVOR_PROP,
+    INTERACT_BUILDING_FRONT
 };
 
 struct PropEntity {
@@ -512,6 +520,8 @@ struct WorldState {
     std::vector<AmbientCritter> critters;
 
     // Dynamic Day/Night Cycle & Weather Atmosphere (coupled to Server Thermal/PSU & Shaders)
+    // Exact 5 IRL minutes (300s) for a full 24-hour in-game day!
+    static constexpr float DAY_DURATION_SEC = 300.0f;
     enum class WeatherKind : int { CLEAR = 0, RAIN = 1, HEATWAVE = 2, GRID_STORM = 3 };
     float timeOfDay01 = 0.34f; // 0.0=midnight, 0.25=6AM, 0.50=noon, 0.75=6PM; starts at crisp 8:10 AM
     WeatherKind weather = WeatherKind::CLEAR;
@@ -524,6 +534,11 @@ struct WorldState {
     float catHappyTimer = 0.0f;
     float catPetCooldown = 0.0f;
     float fountainCooldown = 0.0f;
+    float hvacServiceCooldown = 0.0f;
+    float worldPropFlavorCooldown = 0.0f;
+    // Daily one-time bonuses for interactive world props & buildings (reset each new day / midnight)
+    // bit0=HouseB, bit1=HouseC, bit2=TechLoft, bit3=ClinicBed2, bit4=MedCab, bit5=PharmCab, bit6=RecycleBin, bit7=PlantCare, bit8=ShopBench
+    uint32_t dailyPropUsedMask = 0u;
 
     // World events / feedback
     float cameraShake = 0.0f;
@@ -848,6 +863,15 @@ struct TechnicianState {
     float taskDuration = 1.5f;
     InteractAction activeTaskAction = InteractAction::NONE;
     int activeTaskTargetId = -1;
+
+    // Interactive Seating State (Benches, Couches, Booths, Patio Tables, Chairs, Gazebo)
+    bool isSeated = false;
+    sf::Vector2f preSitPos = {0.0f, 0.0f};
+    sf::Vector2f sitAnchorPos = {0.0f, 0.0f};
+    FacingDir sitFacing = FacingDir::SOUTH;
+    float sitParticleTimer = 0.0f;
+    float sitComfortRate = 1.0f;
+    std::string seatedSpotName;
 };
 
 struct FamilyMessage {
@@ -1125,7 +1149,8 @@ enum class ActiveModal : int {
     CHAPTER_ROADMAP,
     MOD_DRAFT,
     DILEMMA,
-    CHAPTER_FINALE
+    CHAPTER_FINALE,
+    HOME_BED_REST
 };
 
 // ============================================================================
@@ -1507,6 +1532,7 @@ struct DayLedgerSnapshot {
     bool cookedWithMaya = false;
     bool cameHomeLate = false;
     bool rentMissedToday = false;
+    bool earlyIdleSkip = false;
     double studioIncomePaid = 0.0;
     double dailyBonusPers = 0.0;
     char dailyGrade = 'B';
