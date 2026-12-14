@@ -209,7 +209,7 @@ void StartFreshGameAndIntro(GameContext& ctx, const AudioBank& audio, bool skipI
 
     if (skipIntro) {
         ctx.world.activeScene = SceneId::EXTERIOR_CITY;
-        ctx.tech.pos = {19.5f * TextureStyleSpec::TILE_SIZE, 22.4f * TextureStyleSpec::TILE_SIZE};
+        ctx.tech.pos = {17.5f * TextureStyleSpec::TILE_SIZE, 19.0f * TextureStyleSpec::TILE_SIZE};
         ctx.tech.facing = FacingDir::NORTH;
         ctx.smoothCamTarget = {ctx.tech.pos.x, ctx.tech.pos.y - 14.0f};
         ctx.appScreen = AppScreen::PLAYING;
@@ -300,16 +300,17 @@ void RenderSettingsModal(sf::RenderTarget& target, sf::RenderWindow& window, Gam
     }
     y += 52.0f;
 
-    // Pause & Wait on Story Cards Toggle
-    DrawUiText(target, assets, "Story Card Manual Pace", x0, y + 9.0f, 16.0f, TextureStyleSpec::UI_INK);
+    // Coach Mark Spotlight Tutorial Toggle
+    DrawUiText(target, assets, "Coach Mark Spotlights", x0, y + 9.0f, 16.0f, TextureStyleSpec::UI_INK);
     const sf::FloatRect waitBtn{{x0 + rw - 196.0f, y + 2.0f}, {196.0f, 34.0f}};
     if (DrawHearthButton(target, ctx, assets, waitBtn,
-                         ctx.settings.storyWaitForConfirm ? "WAIT [SPACE]: ON" : "AUTO-HIDE: ON",
-                         true, ctx.settings.storyWaitForConfirm)) {
-        ctx.settings.storyWaitForConfirm = !ctx.settings.storyWaitForConfirm;
+                         ctx.settings.tutorialSpotlightsEnabled ? "SPOTLIGHTS: ON" : "SPOTLIGHTS: OFF",
+                         true, ctx.settings.tutorialSpotlightsEnabled)) {
+        ctx.settings.tutorialSpotlightsEnabled = !ctx.settings.tutorialSpotlightsEnabled;
         SaveSettingsToDisk(ctx.settings, ctx.borderlessFullscreen);
         audio.PlayClick();
     }
+    ctx.settings.storyWaitForConfirm = true; // NPC Story cards always pause & sync cleanly
 }
 
 void UpdateAndRenderTitleMenu(sf::RenderTarget& target, sf::RenderWindow& window, GameContext& ctx,
@@ -322,11 +323,11 @@ void UpdateAndRenderTitleMenu(sf::RenderTarget& target, sf::RenderWindow& window
     }
     ctx.ui.modalAnimTimer = std::min(1.0f, ctx.ui.modalAnimTimer + dt * 5.0f);
 
-    // Live animated exterior city diorama camera gently sweeping past SE Grand Fountain Park & Koi Pond!
+    // Live animated exterior village diorama camera sweeping across Willowbrook Canal, Fountain Square & Bistro Patio!
     const SceneId savedScene = ctx.world.activeScene;
     ctx.world.activeScene = SceneId::EXTERIOR_CITY;
-    const float panX = 62.5f * 32.0f + std::sin(ctx.titleCamPhase * 0.20f) * 160.0f;
-    const float panY = 47.5f * 32.0f + std::cos(ctx.titleCamPhase * 0.14f) * 32.0f;
+    const float panX = 44.0f * 32.0f + std::sin(ctx.titleCamPhase * 0.20f) * 180.0f;
+    const float panY = 36.5f * 32.0f + std::cos(ctx.titleCamPhase * 0.14f) * 44.0f;
     UpdateDioramaCamera(ctx, window, {panX, panY}, 1.65f);
 
     RenderWorldScene(target, ctx, assets);
@@ -453,7 +454,7 @@ void UpdateAndRenderTitleMenu(sf::RenderTarget& target, sf::RenderWindow& window
     const std::string foot = "Click or Press [Space / Enter] to Play";
     const float fw = MeasureUiTextW(assets, foot, 14.0f);
     DrawUiText(target, assets, foot, (sw - fw) * 0.5f, sh - 34.0f, 14.0f, {251, 236, 203, 235});
-    DrawUiText(target, assets, "v3.3", sw - 52.0f, sh - 32.0f, 13.0f, {220, 210, 194, 210});
+    DrawUiText(target, assets, "v4.0", sw - 52.0f, sh - 32.0f, 13.0f, {220, 210, 194, 210});
 
     if (ctx.ui.activeModal == ActiveModal::SETTINGS_MENU) {
         RenderSettingsModal(target, window, ctx, assets, audio);

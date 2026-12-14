@@ -11,8 +11,8 @@ namespace yit {
 
 namespace {
 
-constexpr float WORLD_W_PX = 96.0f * TextureStyleSpec::TILE_SIZE;
-constexpr float WORLD_H_PX = 64.0f * TextureStyleSpec::TILE_SIZE;
+constexpr float WORLD_W_PX = 82.0f * TextureStyleSpec::TILE_SIZE;
+constexpr float WORLD_H_PX = 56.0f * TextureStyleSpec::TILE_SIZE;
 constexpr float PORTAL_MARGIN = 88.0f;
 
 sf::Vector2f DirUnit(FacingDir dir) {
@@ -149,22 +149,22 @@ std::string PickContextualPedBanter(const GameContext& ctx, const PedestrianEnti
 }
 
 const std::array<std::array<sf::Vector2f, 4>, 8> kPedLoops = {{
-    // Loop 0: NW Tech & Hardware Campus Perimeter (verified clear of streetlights, benches & hedges)
-    {{ {9.2f, 8.6f}, {43.25f, 8.6f}, {43.25f, 29.45f}, {9.2f, 29.45f} }},
-    // Loop 1: NE Maplewood Residential Perimeter
-    {{ {48.75f, 8.6f}, {86.8f, 8.6f}, {86.8f, 29.45f}, {48.75f, 29.45f} }},
-    // Loop 2: SE Fountain Park & Hospital Perimeter
-    {{ {48.75f, 34.7f}, {86.8f, 34.7f}, {86.8f, 56.6f}, {48.75f, 56.6f} }},
-    // Loop 3: SW ByteMart, Cafe & Transit Perimeter
-    {{ {9.2f, 34.7f}, {43.25f, 34.7f}, {43.25f, 56.6f}, {9.2f, 56.6f} }},
-    // Loop 4: Central Avenue Crosswalk Plaza (aligned dead-center across all 4 zebra crosswalks!)
-    {{ {43.25f, 29.45f}, {48.75f, 29.45f}, {48.75f, 34.7f}, {43.25f, 34.7f} }},
-    // Loop 5: SE Grand Fountain & Koi Pond Promenade (clear of benches, trees & water)
-    {{ {50.3f, 46.5f}, {65.2f, 46.5f}, {65.2f, 56.5f}, {50.3f, 56.5f} }},
-    // Loop 6: SW Cafe Patio & Market Stroll (clear of planters & umbrella tables)
-    {{ {10.5f, 46.55f}, {39.5f, 46.55f}, {39.5f, 46.85f}, {10.5f, 46.85f} }},
-    // Loop 7: NE Maplewood Community Garden Walk (clear of fences, hedges & trees)
-    {{ {50.25f, 21.85f}, {84.75f, 21.85f}, {84.75f, 26.55f}, {50.25f, 26.55f} }}
+    // Loop 0: Central Avenue North Sidewalk West (clean lane south of benches/lamps/hydrants)
+    {{ {7.2f, 25.30f}, {47.5f, 25.30f}, {47.5f, 25.65f}, {7.2f, 25.65f} }},
+    // Loop 1: Central Avenue South Sidewalk West (Market & Gazebo frontage)
+    {{ {7.2f, 30.75f}, {47.2f, 30.75f}, {47.2f, 31.25f}, {7.2f, 31.25f} }},
+    // Loop 2: Tech Courtyard Cobblestone Spine (Datacenter <-> Hardware <-> Loft)
+    {{ {16.5f, 19.45f}, {47.5f, 19.45f}, {47.5f, 20.25f}, {16.5f, 20.25f} }},
+    // Loop 3: North Wooden Footbridge Scenic Stroll (Canal Promenade <-> Maplewood Home Lane)
+    {{ {48.6f, 17.35f}, {62.0f, 17.35f}, {62.0f, 17.65f}, {48.6f, 17.65f} }},
+    // Loop 4: South Wooden Footbridge Promenade (Fountain Square <-> Hospital Lagoon Walk)
+    {{ {46.5f, 40.15f}, {56.8f, 40.15f}, {56.8f, 40.85f}, {46.5f, 40.85f} }},
+    // Loop 5: Crosswalk #1 (Datacenter Plaza <-> ByteMart)
+    {{ {17.1f, 24.3f}, {17.1f, 31.3f}, {17.9f, 31.3f}, {17.9f, 24.3f} }},
+    // Loop 6: Crosswalk #2 (Hardware Shop <-> Bistro Cafe)
+    {{ {33.1f, 24.3f}, {33.1f, 31.3f}, {33.9f, 31.3f}, {33.9f, 24.3f} }},
+    // Loop 7: Maplewood East Sidewalk & Hospital Crosswalk #3
+    {{ {65.1f, 24.3f}, {65.1f, 31.3f}, {65.9f, 31.3f}, {65.9f, 24.3f} }}
 }};
 
 int GetCrosswalkCount(const WorldState& w) {
@@ -341,9 +341,10 @@ void UpdateAmbientCrittersAndFx(GameContext& ctx, float dt) {
         const float phase = static_cast<float>(i) * 1.73f;
 
         if (c.kind == WorldState::CritterKind::KOI_FISH) {
-            // Peaceful golden koi gliding inside the SE Park Pond (tiles x=54..61, y=51.0..53.5)
-            const float pondCx = (57.6f + 2.4f * std::sin(c.animTimer * 0.42f + phase)) * T;
-            const float pondCy = (52.2f + 0.95f * std::sin(c.animTimer * 0.78f + phase * 1.6f)) * T;
+            // Peaceful golden koi gliding inside the Willowbrook Koi Lagoon (tiles x=50.5..54.5, y=32.5..37.5 & 42.5..47.0)
+            const float baseY = (i % 2 == 0) ? 35.2f : 44.8f;
+            const float pondCx = (52.4f + 1.45f * std::sin(c.animTimer * 0.45f + phase)) * T;
+            const float pondCy = (baseY + 1.85f * std::sin(c.animTimer * 0.62f + phase * 1.5f)) * T;
             c.facingRight = (pondCx >= c.pos.x);
             c.pos = {pondCx, pondCy};
             continue;
@@ -410,29 +411,76 @@ void UpdateAmbientCrittersAndFx(GameContext& ctx, float dt) {
         }
     }
 
-    // Gentle chimney smoke wisps above Home (54.2, 11.4) and Artisan Cafe (28.6, 38.4)
+    // Gentle chimney smoke wisps above Family Home (60.2, 8.8) and Parisian Bistro Cafe (28.4, 33.6)
     w.chimneyEmitTimer += dt;
     if (w.chimneyEmitTimer >= 0.85f) {
         w.chimneyEmitTimer = 0.0f;
         const auto kindA = ((static_cast<int>(ctx.simTime * 2.0) % 2) == 0)
                          ? WorldState::ParticleKind::SMOKE_A
                          : WorldState::ParticleKind::SMOKE_B;
-        SpawnFloatingParticles(w, SceneId::EXTERIOR_CITY, {54.2f * T, 11.3f * T}, kindA, 1);
-        SpawnFloatingParticles(w, SceneId::EXTERIOR_CITY, {28.6f * T, 38.3f * T}, kindA, 1);
+        SpawnFloatingParticles(w, SceneId::EXTERIOR_CITY, {60.2f * T, 8.8f * T}, kindA, 1);
+        SpawnFloatingParticles(w, SceneId::EXTERIOR_CITY, {28.4f * T, 33.6f * T}, kindA, 1);
     }
 
-    // Drifting spring blossom petals across Maplewood Orchard & Central Fountain Park
+    // Drifting spring blossom petals across Maplewood Lane & Grand Canal Fountain Square
     if (!raining) {
         w.petalEmitTimer += dt;
         if (w.petalEmitTimer >= 1.15f) {
             w.petalEmitTimer = 0.0f;
             const float r = std::sin(static_cast<float>(ctx.simTime) * 3.7f);
             SpawnFloatingParticles(w, SceneId::EXTERIOR_CITY,
-                                   {(64.0f + r * 9.0f) * T, 23.5f * T},
+                                   {(61.0f + r * 6.0f) * T, 19.0f * T},
                                    WorldState::ParticleKind::PETAL, 1);
             SpawnFloatingParticles(w, SceneId::EXTERIOR_CITY,
-                                   {(57.5f - r * 7.0f) * T, 44.0f * T},
+                                   {(41.5f - r * 5.0f) * T, 39.5f * T},
                                    WorldState::ParticleKind::PETAL, 1);
+        }
+    }
+
+    // Animated Courier Delivery Van pulling into the Datacenter Outdoor Delivery Bay (x=11.5, y=23.0)!
+    if (w.crateDropBounceTimer > 0.0f) {
+        w.crateDropBounceTimer = std::max(0.0f, w.crateDropBounceTimer - dt);
+    }
+    if (w.courierActive) {
+        const sf::Vector2f bayCorner = {11.8f * T, 26.85f * T};
+        const sf::Vector2f baySpot   = {11.8f * T, 23.15f * T};
+        if (w.courierPhase == 0) {
+            // Phase 0: Drive West down Central Village Ave to Bay entrance, then turn North into Bay
+            if (w.courierPos.x > bayCorner.x + 3.0f) {
+                w.courierDir = FacingDir::WEST;
+                w.courierPos.x = std::max(bayCorner.x, w.courierPos.x - 165.0f * dt);
+            } else if (w.courierPos.y > baySpot.y + 2.0f) {
+                w.courierDir = FacingDir::NORTH;
+                w.courierPos.y = std::max(baySpot.y, w.courierPos.y - 98.0f * dt);
+            } else {
+                w.courierPos = baySpot;
+                w.courierDir = FacingDir::NORTH;
+                w.courierPhase = 1;
+                w.courierTimer = 2.2f;
+                SpawnFloatingParticles(w, SceneId::EXTERIOR_CITY, {baySpot.x, baySpot.y - 24.0f},
+                                       WorldState::ParticleKind::SPARKLE, 5);
+                SpawnWorldSpeechBubble(w, SceneId::EXTERIOR_CITY, {baySpot.x, baySpot.y - 44.0f},
+                                       "EXPRESS SILICON DELIVERY!", 2.4f,
+                                       {224, 242, 254, 255}, TextureStyleSpec::SCHEM_TAB_CYAN);
+            }
+        } else if (w.courierPhase == 1) {
+            w.courierTimer -= dt;
+            if (w.courierTimer <= 0.0f) {
+                w.courierPhase = 2;
+            }
+        } else {
+            // Phase 2: Back out onto Central Ave Eastbound & cruise smoothly off-screen
+            const float exitY = 28.85f * T;
+            if (w.courierPos.y < exitY - 2.0f) {
+                w.courierDir = FacingDir::SOUTH;
+                w.courierPos.y = std::min(exitY, w.courierPos.y + 92.0f * dt);
+            } else {
+                w.courierDir = FacingDir::EAST;
+                w.courierPos.x += 175.0f * dt;
+                if (w.courierPos.x > WORLD_W_PX + 96.0f) {
+                    w.courierActive = false;
+                }
+            }
         }
     }
 }
@@ -458,29 +506,23 @@ void InitTraffic(WorldState& world) {
         world.vehicles.push_back(v);
     };
 
-    // Primary East-West Avenue (rows 30..33: WB=30.85, EB=32.85)
-    spawnCar(VehicleKind::SEDAN,        FacingDir::WEST, 24.0f, 30.85f, 148.0f);
-    spawnCar(VehicleKind::DELIVERY_VAN, FacingDir::WEST, 62.0f, 30.85f, 128.0f);
-    spawnCar(VehicleKind::TAXI,         FacingDir::WEST, 84.0f, 30.85f, 152.0f);
-    spawnCar(VehicleKind::CITY_BUS,     FacingDir::EAST, 16.0f, 32.85f, 118.0f);
-    spawnCar(VehicleKind::POLICE_CAR,   FacingDir::EAST, 56.0f, 32.85f, 164.0f);
+    // Central Village Avenue (rows 26..29: WB=26.85, EB=28.85) — calm village speeds!
+    spawnCar(VehicleKind::SEDAN,        FacingDir::WEST, 24.0f, 26.85f, 124.0f);
+    spawnCar(VehicleKind::DELIVERY_VAN, FacingDir::WEST, 58.0f, 26.85f, 112.0f);
+    spawnCar(VehicleKind::CITY_BUS,     FacingDir::EAST, 18.0f, 28.85f, 106.0f);
+    spawnCar(VehicleKind::TAXI,         FacingDir::EAST, 52.0f, 28.85f, 128.0f);
 
-    // North & South Perimeter Streets (rows 4..7 and 58..61)
-    spawnCar(VehicleKind::AMBULANCE,    FacingDir::WEST, 72.0f,  4.85f, 166.0f);
-    spawnCar(VehicleKind::SEDAN,        FacingDir::EAST, 30.0f,  6.85f, 144.0f);
-    spawnCar(VehicleKind::TAXI,         FacingDir::WEST, 52.0f, 58.85f, 148.0f);
-    spawnCar(VehicleKind::DELIVERY_VAN, FacingDir::EAST, 22.0f, 60.85f, 126.0f);
+    // North & South Ring Boulevards (rows 2..5 and 50..53)
+    spawnCar(VehicleKind::AMBULANCE,    FacingDir::WEST, 64.0f,  2.85f, 142.0f);
+    spawnCar(VehicleKind::SEDAN,        FacingDir::EAST, 26.0f,  4.85f, 126.0f);
+    spawnCar(VehicleKind::TAXI,         FacingDir::WEST, 48.0f, 50.85f, 130.0f);
+    spawnCar(VehicleKind::DELIVERY_VAN, FacingDir::EAST, 22.0f, 52.85f, 114.0f);
 
-    // Primary North-South Boulevard (cols 44..47: SB=44.85, NB=46.85)
-    spawnCar(VehicleKind::DELIVERY_VAN, FacingDir::SOUTH, 44.85f, 14.0f, 126.0f);
-    spawnCar(VehicleKind::SEDAN,        FacingDir::SOUTH, 44.85f, 44.0f, 142.0f);
-    spawnCar(VehicleKind::AMBULANCE,    FacingDir::NORTH, 46.85f, 18.0f, 162.0f);
-    spawnCar(VehicleKind::TAXI,         FacingDir::NORTH, 46.85f, 50.0f, 148.0f);
-
-    // West & East Perimeter Collector Streets (cols 4..7 and 88..91)
-    spawnCar(VehicleKind::POLICE_CAR,   FacingDir::SOUTH,  4.85f, 22.0f, 156.0f);
-    spawnCar(VehicleKind::CITY_BUS,     FacingDir::NORTH, 90.85f, 42.0f, 118.0f);
-    spawnCar(VehicleKind::SEDAN,        FacingDir::SOUTH, 88.85f, 16.0f, 140.0f);
+    // West & East Ring Avenues (cols 2..5 and 76..79)
+    spawnCar(VehicleKind::POLICE_CAR,   FacingDir::SOUTH,  2.85f, 18.0f, 138.0f);
+    spawnCar(VehicleKind::SEDAN,        FacingDir::NORTH,  4.85f, 38.0f, 124.0f);
+    spawnCar(VehicleKind::SEDAN,        FacingDir::SOUTH, 76.85f, 14.0f, 122.0f);
+    spawnCar(VehicleKind::CITY_BUS,     FacingDir::NORTH, 78.85f, 40.0f, 106.0f);
 
     // 22 Lively Animated Sidewalk Pedestrians walking all 4 redesigned districts, park fountain & cafe plaza
     struct PedSeed { int loop; int wp; float frac; int variant; float speed; };
@@ -551,27 +593,28 @@ void InitTraffic(WorldState& world) {
         c.stateTimer = 0.8f + std::fmod(phase, 1.5f);
         world.critters.push_back(c);
     };
-    // Sparrows around SE Grand Fountain, SW Cafe Patio, NE Orchard
-    addCritter(WorldState::CritterKind::SPARROW, 54.0f, 48.0f, 0.2f);
-    addCritter(WorldState::CritterKind::SPARROW, 61.0f, 48.2f, 1.1f);
-    addCritter(WorldState::CritterKind::SPARROW, 57.5f, 44.5f, 2.4f);
-    addCritter(WorldState::CritterKind::SPARROW, 52.0f, 43.0f, 3.0f);
-    addCritter(WorldState::CritterKind::SPARROW, 25.0f, 45.2f, 0.7f);
-    addCritter(WorldState::CritterKind::SPARROW, 34.0f, 45.0f, 1.9f);
-    addCritter(WorldState::CritterKind::SPARROW, 60.0f, 24.5f, 2.8f);
-    addCritter(WorldState::CritterKind::SPARROW, 73.0f, 24.5f, 3.6f);
-    // Butterflies over Maplewood Community Orchard & SE Park planters
-    addCritter(WorldState::CritterKind::BUTTERFLY_MONARCH, 58.0f, 23.5f, 0.4f);
-    addCritter(WorldState::CritterKind::BUTTERFLY_BLUE,    66.5f, 25.0f, 1.5f);
-    addCritter(WorldState::CritterKind::BUTTERFLY_MONARCH, 76.0f, 24.0f, 2.2f);
-    addCritter(WorldState::CritterKind::BUTTERFLY_BLUE,    54.5f, 49.0f, 0.9f);
-    addCritter(WorldState::CritterKind::BUTTERFLY_MONARCH, 62.5f, 50.5f, 1.8f);
-    addCritter(WorldState::CritterKind::BUTTERFLY_BLUE,    51.5f, 41.5f, 2.9f);
-    addCritter(WorldState::CritterKind::BUTTERFLY_MONARCH, 64.5f, 41.5f, 3.7f);
-    // Golden Koi swimming in the SE Park Pond (tiles x=53..62, y=50..54)
-    addCritter(WorldState::CritterKind::KOI_FISH, 56.0f, 52.0f, 0.0f);
-    addCritter(WorldState::CritterKind::KOI_FISH, 58.5f, 52.4f, 2.1f);
-    addCritter(WorldState::CritterKind::KOI_FISH, 60.0f, 51.8f, 4.2f);
+    // Sparrows around Market Fountain Square, Cafe Patio & Maplewood Garden
+    addCritter(WorldState::CritterKind::SPARROW, 38.0f, 43.0f, 0.2f);
+    addCritter(WorldState::CritterKind::SPARROW, 44.0f, 43.5f, 1.1f);
+    addCritter(WorldState::CritterKind::SPARROW, 41.5f, 38.5f, 2.4f);
+    addCritter(WorldState::CritterKind::SPARROW, 27.5f, 45.2f, 0.7f);
+    addCritter(WorldState::CritterKind::SPARROW, 32.5f, 44.8f, 1.9f);
+    addCritter(WorldState::CritterKind::SPARROW, 59.5f, 19.5f, 2.8f);
+    addCritter(WorldState::CritterKind::SPARROW, 63.0f, 20.0f, 3.6f);
+    addCritter(WorldState::CritterKind::SPARROW, 60.5f, 45.5f, 1.5f);
+    // Butterflies over Maplewood Garden, Canal Towpaths & Wellness Blossom Park
+    addCritter(WorldState::CritterKind::BUTTERFLY_MONARCH, 59.0f, 18.5f, 0.4f);
+    addCritter(WorldState::CritterKind::BUTTERFLY_BLUE,    68.5f, 19.5f, 1.5f);
+    addCritter(WorldState::CritterKind::BUTTERFLY_MONARCH, 48.8f, 13.5f, 2.2f);
+    addCritter(WorldState::CritterKind::BUTTERFLY_BLUE,    48.0f, 35.5f, 0.9f);
+    addCritter(WorldState::CritterKind::BUTTERFLY_MONARCH, 57.5f, 45.5f, 1.8f);
+    addCritter(WorldState::CritterKind::BUTTERFLY_BLUE,    69.5f, 45.5f, 2.9f);
+    addCritter(WorldState::CritterKind::BUTTERFLY_MONARCH, 37.5f, 38.0f, 3.7f);
+    // Golden Koi swimming in Willowbrook Koi Lagoon (tiles x=50..54, y=32..47)
+    addCritter(WorldState::CritterKind::KOI_FISH, 51.5f, 34.5f, 0.0f);
+    addCritter(WorldState::CritterKind::KOI_FISH, 53.0f, 36.2f, 2.1f);
+    addCritter(WorldState::CritterKind::KOI_FISH, 52.0f, 44.5f, 4.2f);
+    addCritter(WorldState::CritterKind::KOI_FISH, 53.4f, 46.0f, 1.3f);
 }
 
 void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
@@ -585,8 +628,10 @@ void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
     const sf::FloatRect playerFoot = GetPlayerFootBox(ctx.tech.pos);
     const bool playerOutdoors = (ctx.appScreen == AppScreen::PLAYING && ctx.world.activeScene == SceneId::EXTERIOR_CITY);
 
-    const int hRoads[] = {4, 30, 58};
-    const int vRoads[] = {4, 44, 88};
+    const int hRoads[] = {2, 26, 50};
+    const int vRoads[] = {2, 76};
+    constexpr int kNumHRoads = 3;
+    constexpr int kNumVRoads = 2;
     const int totalCrosswalks = GetCrosswalkCount(ctx.world);
 
     auto checkCrosswalkNeedsYield = [&](int cwIdx, bool& outPlayerOnCw) -> bool {
@@ -643,16 +688,16 @@ void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
         }
 
         int curInterId = -1;
-        int curVc = 44;
-        int curHr = 30;
+        int curVc = 2;
+        int curHr = 26;
         bool insideAnyIntersection = false;
-        for (int vi = 0; vi < 3; ++vi) {
-            for (int hi = 0; hi < 3; ++hi) {
+        for (int vi = 0; vi < kNumVRoads; ++vi) {
+            for (int hi = 0; hi < kNumHRoads; ++hi) {
                 const sf::FloatRect ib{{static_cast<float>(vRoads[vi] * 32), static_cast<float>(hRoads[hi] * 32)},
                                        {128.0f, 128.0f}};
                 if (math::RectIntersects(myBox, ib)) {
                     insideAnyIntersection = true;
-                    curInterId = hi * 3 + vi;
+                    curInterId = hi * kNumVRoads + vi;
                     curVc = vRoads[vi];
                     curHr = hRoads[hi];
                     break;
@@ -734,16 +779,16 @@ void UpdateTraffic(GameContext& ctx, const AudioBank& audio, float dt) {
             v.blockedWaitTimer = std::max(0.0f, v.blockedWaitTimer - dt * 2.0f);
         }
 
-        // 3. Randomized 9-Intersection Turn Planning & Right-of-Way
+        // 3. Randomized 6-Intersection Ring Turn Planning & Right-of-Way
         bool approachingAnyInter = false;
         if (!insideAnyIntersection) {
-            for (int vi = 0; vi < 3; ++vi) {
-                for (int hi = 0; hi < 3; ++hi) {
+            for (int vi = 0; vi < kNumVRoads; ++vi) {
+                for (int hi = 0; hi < kNumHRoads; ++hi) {
                     const sf::FloatRect ib{{static_cast<float>(vRoads[vi] * 32), static_cast<float>(hRoads[hi] * 32)},
                                            {128.0f, 128.0f}};
                     if (!math::RectIntersects(lookAhead, ib)) continue;
                     approachingAnyInter = true;
-                    const int interId = hi * 3 + vi;
+                    const int interId = hi * kNumVRoads + vi;
                     if (v.activeIntersectionId != interId) {
                         v.activeIntersectionId = interId;
                         const uint32_t roll = NextTrafficRand(v.rngSeed) % 100u;

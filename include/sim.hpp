@@ -73,13 +73,17 @@ bool CanAffordPendingUpgrade(const GameContext& ctx, PendingUpgradeKind kind, in
 bool ApplyPendingHardwareUpgrade(GameContext& ctx, PendingUpgradeKind kind, int clusterIdx, int tuneRank, const AudioBank& audio);
 
 // Physical Hardware Ordering, Delivery Drop Mat & Station-Based Minigame Installation (v2.5)
-const char* GetInstallStationName(PendingUpgradeKind kind);
+const char* GetInstallStationName(PendingUpgradeKind kind, int clusterIdx = 0);
 bool IsStationValidForOrder(InteractAction stationAction, PendingUpgradeKind kind);
+bool IsPropValidForOrder(const PropEntity& prop, const HardwareOrder& order);
 int CountQueuedOrdersOfKind(const GameContext& ctx, PendingUpgradeKind kind, int clusterIdx = -1);
 bool CanOrderHardwareUpgrade(const GameContext& ctx, PendingUpgradeKind kind, int clusterIdx, std::string* outReason = nullptr);
 bool OrderHardwareUpgrade(GameContext& ctx, PendingUpgradeKind kind, int clusterIdx,
                           const std::string& label, const AudioBank& audio);
 bool CompleteCarriedHardwareInstall(GameContext& ctx, int rank, const AudioBank& audio);
+void TriggerCourierDelivery(GameContext& ctx, const std::string& label);
+void PushNotification(GameContext& ctx, const std::string& title, const std::string& detail = "",
+                      sf::Color accent = TextureStyleSpec::SCHEM_GREEN, int iconKind = 0, float durationSec = 4.2f);
 
 // Life-sim & Dual-Currency Economy (Mood state machine + Personal Money purchases)
 void InitLifeSim(TechnicianState& tech, EconomyState& econ);

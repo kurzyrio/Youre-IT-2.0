@@ -103,6 +103,7 @@ bool AssetPack::LoadAll(const std::string& assetRoot) {
 
     ok &= LoadPointTexture(base + "/textures/characters/player_idle.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, playerIdle, auditErrors);
     ok &= LoadPointTexture(base + "/textures/characters/player_walking.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, playerWalk, auditErrors);
+    ok &= LoadPointTexture(base + "/textures/characters/player_actions.png", TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE, playerActions, auditErrors);
     for (int i = 0; i < 6; ++i) {
         ok &= LoadPointTexture(base + "/textures/characters/player_" + std::to_string(i) + "_idle.png",
                                TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE,
@@ -110,6 +111,9 @@ bool AssetPack::LoadAll(const std::string& assetRoot) {
         ok &= LoadPointTexture(base + "/textures/characters/player_" + std::to_string(i) + "_walking.png",
                                TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE,
                                playerWalkVariants[static_cast<size_t>(i)], auditErrors);
+        ok &= LoadPointTexture(base + "/textures/characters/player_" + std::to_string(i) + "_actions.png",
+                               TextureStyleSpec::CHARACTER_FRAME_SIZE, TextureStyleSpec::CHARACTER_FRAME_SIZE,
+                               playerActionVariants[static_cast<size_t>(i)], auditErrors);
         ok &= LoadPointTexture(base + "/textures/portraits/portrait_player_" + std::to_string(i) + ".png",
                                64, 64, playerPortraits[static_cast<size_t>(i)], auditErrors);
     }
@@ -198,6 +202,7 @@ bool AssetPack::LoadAll(const std::string& assetRoot) {
     ok &= LoadPointTexture(base + "/textures/ui/slider_track.png", 72, 18, uiSliderTrack, auditErrors);
     ok &= LoadPointTexture(base + "/textures/ui/slider_grabber.png", 28, 28, uiSliderGrabber, auditErrors);
     ok &= LoadPointTexture(base + "/textures/ui/ui_icons.png", 32, 32, uiIcons, auditErrors);
+    ok &= LoadPointTexture(base + "/textures/ui/food_items.png", 48, 48, foodItems, auditErrors);
     ok &= LoadPointTexture(base + "/textures/ui/item_cards.png", 64, 64, itemCards, auditErrors);
 
     const std::string cursorPath = base + "/textures/ui/cursor_pixel.png";
@@ -273,8 +278,10 @@ void AssetPack::UnloadAll() {
 
     playerIdle = sf::Texture{};
     playerWalk = sf::Texture{};
+    playerActions = sf::Texture{};
     for (auto& t : playerIdleVariants) t = sf::Texture{};
     for (auto& t : playerWalkVariants) t = sf::Texture{};
+    for (auto& t : playerActionVariants) t = sf::Texture{};
     for (auto& t : playerPortraits) t = sf::Texture{};
     portraitBoss = sf::Texture{};
     portraitFamily = sf::Texture{};
@@ -346,6 +353,7 @@ void AssetPack::UnloadAll() {
     uiSliderTrack = sf::Texture{};
     uiSliderGrabber = sf::Texture{};
     uiIcons = sf::Texture{};
+    foodItems = sf::Texture{};
     itemCards = sf::Texture{};
     uiCursor = sf::Texture{};
 

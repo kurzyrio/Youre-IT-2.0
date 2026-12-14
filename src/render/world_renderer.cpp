@@ -1,5 +1,6 @@
 #include "render.hpp"
 #include "math_utils.hpp"
+#include "progression.hpp"
 #include "sim.hpp"
 #include "ui.hpp"
 #include "world.hpp"
@@ -41,7 +42,7 @@ inline bool IsSwayingFoliage(PropKind k) {
 struct YSortableDraw {
     float footY = 0.0f;
     int tieOrder = 0;
-    enum class Kind { WALL_TILE, DOOR, BUILDING, PROP, VEHICLE, NPC, PEDESTRIAN, CRITTER, PLAYER } kind = Kind::PROP;
+    enum class Kind { WALL_TILE, DOOR, BUILDING, PROP, VEHICLE, COURIER_VAN, NPC, PEDESTRIAN, CRITTER, PLAYER } kind = Kind::PROP;
     int indexA = 0;
     int indexB = 0;
 };
@@ -189,9 +190,9 @@ void DrawPropEntity(sf::RenderTarget& target, const PropEntity& prop,
                            {168, 152, 134, dustA});
         }
         if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE &&
-            IsStationValidForOrder(prop.action, ctx.tech.carriedOrder.kind)) {
+            IsPropValidForOrder(prop, ctx.tech.carriedOrder)) {
             const bool pulse = (static_cast<int>(ctx.simTime * 5.0) % 2 == 0);
-            DrawRectOutline(target, shroudDst, 2.0f,
+            DrawRectOutline(target, shroudDst, 2.5f,
                             pulse ? TextureStyleSpec::SCHEM_GREEN : TextureStyleSpec::SCHEM_TAB_CYAN);
         } else if (highlighted) {
             DrawRectOutline(target, shroudDst, 1.0f, TextureStyleSpec::SCHEM_AMBER);
@@ -224,6 +225,12 @@ void DrawPropEntity(sf::RenderTarget& target, const PropEntity& prop,
         {static_cast<float>(TextureStyleSpec::PROP_CELL_SIZE),
          static_cast<float>(TextureStyleSpec::PROP_CELL_SIZE)}
     };
+
+    // Elastic drop-in bounce when a courier hardware crate just landed on the Drop Mat!
+    if (prop.kind == PropKind::HARDWARE_CRATE && ctx.world.crateDropBounceTimer > 0.0f) {
+        const float bt = ctx.world.crateDropBounceTimer;
+        dst.position.y -= std::round(std::abs(std::sin(bt * 16.0f)) * bt * 18.0f);
+    }
 
     // v3.1 Haunted NOC Printer rattle + springy squash-and-stretch bounce on interacted props!
     if (prop.kind == PropKind::OFFICE_PRINTER && ctx.world.printerJammed) {
@@ -338,9 +345,9 @@ void DrawPropEntity(sf::RenderTarget& target, const PropEntity& prop,
 
     if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE &&
         ctx.tech.carriedOrder.kind != PendingUpgradeKind::NONE &&
-        IsStationValidForOrder(prop.action, ctx.tech.carriedOrder.kind)) {
+        IsPropValidForOrder(prop, ctx.tech.carriedOrder)) {
         const bool pulse = (static_cast<int>(ctx.simTime * 5.0) % 2 == 0);
-        DrawRectOutline(target, prop.visualRect, 2.0f,
+        DrawRectOutline(target, prop.visualRect, 2.5f,
                         pulse ? TextureStyleSpec::SCHEM_GREEN : TextureStyleSpec::SCHEM_TAB_CYAN);
     } else if (highlighted) {
         DrawRectOutline(target, prop.visualRect, 1.0f, TextureStyleSpec::SCHEM_AMBER);
@@ -628,6 +635,9 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
             const auto& v = ctx.world.vehicles[static_cast<size_t>(i)];
             yList.push_back({v.footY(), 3, YSortableDraw::Kind::VEHICLE, i, 0});
         }
+        if (ctx.world.courierActive) {
+            yList.push_back({ctx.world.courierPos.y + 18.0f, 3, YSortableDraw::Kind::COURIER_VAN, 0, 0});
+        }
         for (int i = 0; i < static_cast<int>(ctx.world.pedestrians.size()); ++i) {
             const auto& ped = ctx.world.pedestrians[static_cast<size_t>(i)];
             yList.push_back({ped.pos.y, 4, YSortableDraw::Kind::PEDESTRIAN, i, 0});
@@ -692,6 +702,28 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
             }
             case YSortableDraw::Kind::VEHICLE: {
                 DrawVehicleEntity(target, ctx.world.vehicles[static_cast<size_t>(item.indexA)], ctx, assets);
+                break;
+            }
+            case YSortableDraw::Kind::COURIER_VAN: {
+                const int col = VehicleSheetCol(ctx.world.courierDir);
+                const float bob = (ctx.world.courierPhase == 2)
+                                  ? std::round(std::sin(static_cast<float>(ctx.simTime) * 20.0f) * 0.6f) : 0.0f;
+                const sf::FloatRect dst{
+                    {std::round(ctx.world.courierPos.x - 40.0f), std::round(ctx.world.courierPos.y - 44.0f + bob)},
+                    {static_cast<float>(TextureStyleSpec::VEHICLE_CELL_SIZE),
+                     static_cast<float>(TextureStyleSpec::VEHICLE_CELL_SIZE)}
+                };
+                if (HasTexture(assets.vehicles[2])) {
+                    DrawSubSprite(target, assets.vehicles[2],
+                                  {{col * TextureStyleSpec::VEHICLE_CELL_SIZE, 0},
+                                   {TextureStyleSpec::VEHICLE_CELL_SIZE, TextureStyleSpec::VEHICLE_CELL_SIZE}},
+                                  dst);
+                }
+                // Amber hazard flashers & subtle delivery parcel icon while unloading at Datacenter Delivery Bay!
+                if (ctx.world.courierPhase == 2 && (static_cast<int>(ctx.simTime * 7.0) % 2 == 0)) {
+                    DrawFilledRect(target, {{dst.position.x + 12.0f, dst.position.y + 28.0f}, {6.0f, 5.0f}}, {255, 196, 42, 240});
+                    DrawFilledRect(target, {{dst.position.x + 62.0f, dst.position.y + 28.0f}, {6.0f, 5.0f}}, {255, 196, 42, 240});
+                }
                 break;
             }
             case YSortableDraw::Kind::CRITTER: {
@@ -825,6 +857,9 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
             }
             case YSortableDraw::Kind::PLAYER: {
                 const int cid = std::clamp(ctx.profile.characterId, 0, 5);
+                const sf::Texture& actSheet = HasTexture(assets.playerActionVariants[static_cast<size_t>(cid)])
+                                            ? assets.playerActionVariants[static_cast<size_t>(cid)]
+                                            : assets.playerActions;
                 const sf::Texture& varSheet = ctx.tech.isMoving
                                             ? assets.playerWalkVariants[static_cast<size_t>(cid)]
                                             : assets.playerIdleVariants[static_cast<size_t>(cid)];
@@ -836,24 +871,69 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
                     tint = (static_cast<int>(ctx.tech.hitFlashTimer * 18.0f) % 2 == 0)
                            ? sf::Color{255, 100, 100, 255} : sf::Color::White;
                 }
-                // Expressive walk stride hop, caffeine Turbo Jitters 1px X-vibration, & tinkering bob!
                 const float jitterX = (ctx.tech.caffeineJitterTimer > 0.0f)
                                     ? std::round(std::sin(static_cast<float>(ctx.simTime) * 65.0f) * 1.1f)
                                     : 0.0f;
                 const float strideHop = ctx.tech.isSeated
-                                      ? (3.0f + std::sin(static_cast<float>(ctx.simTime) * 2.2f) * 0.6f)
+                                      ? 0.0f
                                       : (ctx.tech.isMoving
                                          ? ((ctx.tech.walkAnimFrame % 2 == 1) ? (ctx.tech.isSprinting ? -2.0f : -1.0f) : 0.0f)
-                                         : (ctx.tech.isPerformingTask ? std::sin(static_cast<float>(ctx.simTime) * 16.0f) * 1.2f : 0.0f));
-                const float pSquash = ctx.tech.isSeated
-                                    ? (0.91f + std::sin(static_cast<float>(ctx.simTime) * 2.2f) * 0.012f)
-                                    : (ctx.tech.isMoving
-                                       ? ((ctx.tech.walkAnimFrame % 2 == 1) ? (ctx.tech.isSprinting ? 1.045f : 1.03f) : 0.985f)
-                                       : (1.0f + std::sin(static_cast<float>(ctx.simTime) * 3.0f) * 0.016f));
-                DrawCharacterFrame(target, sheet, {ctx.tech.pos.x + jitterX, ctx.tech.pos.y + strideHop},
-                                   ctx.tech.facing, ctx.tech.isSeated ? 0 : ctx.tech.walkAnimFrame, tint,
-                                   !ctx.tech.isSeated,
-                                   pSquash, strideHop < -0.5f ? 0.86f : 1.0f);
+                                         : (ctx.tech.happyEmoteTimer > 0.0f
+                                            ? -std::abs(std::sin(static_cast<float>(ctx.simTime) * 12.0f)) * 4.5f : 0.0f));
+
+                // v4.0 Dedicated Character Action Pose Sheet (Front Sit, Profile Sit, Tinker/Work, Eat/Sip & Celebrate!)
+                bool drewActionPose = false;
+                if (HasTexture(actSheet) && !ctx.tech.isMoving) {
+                    int actRow = -1;
+                    int actCol = 0;
+                    bool flipX = false;
+                    if (ctx.tech.isSeated) {
+                        if (ctx.tech.facing == FacingDir::WEST || ctx.tech.facing == FacingDir::EAST) {
+                            actRow = 1; // Side profile L-sit (faces WEST natively; mirror for EAST)
+                            flipX = (ctx.tech.facing == FacingDir::EAST);
+                        } else {
+                            actRow = 0; // Front-facing cozy sit
+                        }
+                        actCol = static_cast<int>(ctx.simTime * 2.0) % 4;
+                    } else if (ctx.tech.isPerformingTask) {
+                        actRow = 2; // Animated tinkering/wrenching pose
+                        actCol = static_cast<int>(ctx.simTime * 7.5) % 4;
+                    } else if (ctx.tech.eatEmoteTimer > 0.0f) {
+                        actRow = 3; // Warm sipping/eating animation
+                        actCol = static_cast<int>(ctx.simTime * 5.0) % 2;
+                    } else if (ctx.tech.happyEmoteTimer > 0.0f) {
+                        actRow = 3; // Celebratory arms-up hop
+                        actCol = 2 + (static_cast<int>(ctx.simTime * 6.0) % 2);
+                    }
+
+                    if (actRow >= 0) {
+                        if (!ctx.tech.isSeated) {
+                            sf::CircleShape shadow(9.0f, 20);
+                            shadow.setOrigin({9.0f, 9.0f});
+                            shadow.setScale({1.0f, 4.0f / 9.0f});
+                            shadow.setPosition(math::RoundVec({ctx.tech.pos.x + jitterX, ctx.tech.pos.y}));
+                            shadow.setFillColor({22, 18, 28, 118});
+                            target.draw(shadow);
+                        }
+                        sf::Sprite sp(actSheet, {{actCol * 48, actRow * 48}, {48, 48}});
+                        sp.setOrigin({24.0f, 45.0f});
+                        sp.setPosition(math::RoundVec({ctx.tech.pos.x + jitterX, ctx.tech.pos.y + strideHop}));
+                        sp.setScale({flipX ? -1.0f : 1.0f, 1.0f});
+                        sp.setColor(tint);
+                        target.draw(sp);
+                        drewActionPose = true;
+                    }
+                }
+
+                if (!drewActionPose) {
+                    const float pSquash = ctx.tech.isMoving
+                                        ? ((ctx.tech.walkAnimFrame % 2 == 1) ? (ctx.tech.isSprinting ? 1.045f : 1.03f) : 0.985f)
+                                        : (1.0f + std::sin(static_cast<float>(ctx.simTime) * 3.0f) * 0.016f);
+                    DrawCharacterFrame(target, sheet, {ctx.tech.pos.x + jitterX, ctx.tech.pos.y + strideHop},
+                                       ctx.tech.facing, ctx.tech.walkAnimFrame, tint,
+                                       !ctx.tech.isSeated,
+                                       pSquash, strideHop < -0.5f ? 0.86f : 1.0f);
+                }
 
                 if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE) {
                     const float crateBob = ctx.tech.isMoving ? (strideHop * 1.15f) : std::sin(static_cast<float>(ctx.simTime) * 3.0f) * 0.8f;
@@ -877,13 +957,6 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
                                          ? TextureStyleSpec::SCHEM_RED
                                          : (ratio > 0.35f ? TextureStyleSpec::SCHEM_TAB_CYAN : TextureStyleSpec::SCHEM_AMBER);
                     DrawFilledRect(target, {{bx + 1.0f, by + 1.0f}, {std::round(26.0f * ratio), 3.0f}}, sCol);
-                }
-
-                if (ctx.tech.moodBracket == MoodBracket::SAD_BURNOUT &&
-                    static_cast<int>(ctx.simTime * 2.0) % 2 == 0) {
-                    DrawFilledRect(target,
-                                   {{ctx.tech.pos.x + 8.0f, ctx.tech.pos.y - 44.0f}, {6.0f, 6.0f}},
-                                   TextureStyleSpec::SCHEM_RED);
                 }
 
                 // Electric Cyan-Gold Flow Overdrive aura around player while IN THE ZONE!
@@ -1023,6 +1096,75 @@ void DrawWorldSceneDirect(sf::RenderTarget& target, const GameContext& ctx, cons
 void DrawWorldOverlayUI(sf::RenderTarget& target, const GameContext& ctx, const AssetPack& assets) {
     target.setView(ctx.worldView);
 
+    // v4.0 Location Guide Arrow & Ground Target Beacon for active task / tutorial / upgrade / map pin!
+    if (ctx.appScreen == AppScreen::PLAYING && ctx.ui.activeModal == ActiveModal::NONE) {
+        const ObjectiveWaypoint wp = ResolveActiveObjectiveWaypoint(ctx);
+        if (wp.valid) {
+            const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(ctx.simTime) * 5.0f);
+            const float bob = std::sin(static_cast<float>(ctx.simTime) * 6.0f) * 3.5f;
+
+            // Pulsing ground target ring directly on the exact destination door or hardware prop
+            const float ringR = 14.0f + pulse * 4.5f;
+            sf::CircleShape ring(ringR, 24);
+            ring.setOrigin({ringR, ringR});
+            ring.setScale({1.0f, 0.58f});
+            ring.setPosition(wp.worldPos);
+            ring.setFillColor({wp.accent.r, wp.accent.g, wp.accent.b, 38});
+            ring.setOutlineThickness(2.0f);
+            ring.setOutlineColor(wp.accent);
+            target.draw(ring);
+
+            // Bouncing overhead pixel diamond-chevron right above the exact target prop/door
+            const sf::Vector2f chevTip{wp.worldPos.x, wp.worldPos.y - 26.0f + bob};
+            sf::VertexArray chev(sf::PrimitiveType::Triangles, 3);
+            chev[0] = sf::Vertex{{chevTip.x - 7.0f, chevTip.y - 10.0f}, wp.accent};
+            chev[1] = sf::Vertex{{chevTip.x + 7.0f, chevTip.y - 10.0f}, wp.accent};
+            chev[2] = sf::Vertex{{chevTip.x,        chevTip.y},         sf::Color::White};
+            target.draw(chev);
+
+            // Orbiting directional arrow around the player whenever target is > 82px away
+            const sf::Vector2f playerCenter{ctx.tech.pos.x, ctx.tech.pos.y - 14.0f};
+            const sf::Vector2f delta = wp.worldPos - playerCenter;
+            const float distPx = math::Length(delta);
+            if (distPx > 82.0f) {
+                const sf::Vector2f dir = delta / distPx;
+                const sf::Vector2f perp{-dir.y, dir.x};
+                const sf::Vector2f tip = playerCenter + dir * (40.0f + pulse * 3.5f);
+                const sf::Vector2f baseCenter = playerCenter + dir * (28.0f + pulse * 3.5f);
+
+                sf::VertexArray arrowBg(sf::PrimitiveType::Triangles, 3);
+                arrowBg[0] = sf::Vertex{tip + dir * 2.0f, TextureStyleSpec::OUTLINE_PLUM};
+                arrowBg[1] = sf::Vertex{baseCenter + perp * 8.0f - dir * 1.5f, TextureStyleSpec::OUTLINE_PLUM};
+                arrowBg[2] = sf::Vertex{baseCenter - perp * 8.0f - dir * 1.5f, TextureStyleSpec::OUTLINE_PLUM};
+                target.draw(arrowBg);
+
+                sf::VertexArray arrowFg(sf::PrimitiveType::Triangles, 3);
+                arrowFg[0] = sf::Vertex{tip, sf::Color::White};
+                arrowFg[1] = sf::Vertex{baseCenter + perp * 6.0f, wp.accent};
+                arrowFg[2] = sf::Vertex{baseCenter - perp * 6.0f, wp.accent};
+                target.draw(arrowFg);
+
+                // Compact crisp 1:1 screen-space waypoint tag beside the arrow
+                const int meters = std::max(1, static_cast<int>(std::round(distPx / 24.0f)));
+                const std::string tag = fmt::format("{} ({}m)", wp.label, meters);
+                const sf::Vector2f scrPos = WorldToScreenExact(ctx, tip + dir * 18.0f);
+                const float sw = static_cast<float>(std::max(1, ctx.screenWidth));
+                const float sh = static_cast<float>(std::max(1, ctx.screenHeight));
+                target.setView(ctx.uiView);
+                const float fs = 12.0f;
+                const float tw = MeasureUiTextW(assets, tag, fs);
+                const float bw = tw + 14.0f;
+                const float bh = 21.0f;
+                const float bx = std::round(std::clamp(scrPos.x - bw * 0.5f, 14.0f, std::max(14.0f, sw - bw - 14.0f)));
+                const float by = std::round(std::clamp(scrPos.y - bh * 0.5f, 64.0f, std::max(64.0f, sh - bh - 78.0f)));
+                DrawFilledRect(target, {{bx, by}, {bw, bh}}, {24, 18, 30, 218});
+                DrawRectOutline(target, {{bx, by}, {bw, bh}}, 1.5f, wp.accent);
+                DrawUiText(target, assets, tag, bx + 7.0f, by + 3.0f, fs, TextureStyleSpec::UI_PARCHMENT);
+                target.setView(ctx.worldView);
+            }
+        }
+    }
+
     // Active physical task progress bar right above player
     if (ctx.tech.isPerformingTask) {
         const float ratio = std::clamp(ctx.tech.taskProgress / std::max(0.1f, ctx.tech.taskDuration), 0.0f, 1.0f);
@@ -1140,6 +1282,48 @@ void DrawWorldOverlayUI(sf::RenderTarget& target, const GameContext& ctx, const 
         DrawUiText(target, assets, pText, bx + 8.0f, by + 4.0f, fontSize, TextureStyleSpec::UI_PARCHMENT);
         target.setView(ctx.worldView);
     }
+
+    // v4.0 Diegetic Overhead Health & Status Warning Pills above player (max 2 stacked, crisp 1:1 screen-space)
+    if (ctx.appScreen == AppScreen::PLAYING && ctx.ui.activeModal == ActiveModal::NONE) {
+        struct OverheadWarn { std::string label; sf::Color col; };
+        std::vector<OverheadWarn> warns;
+        if (ctx.tech.collapseWarningTimer > 0.1f) {
+            warns.push_back({"COLLAPSE!", TextureStyleSpec::SCHEM_RED});
+        } else if (ctx.tech.health < 35.0f) {
+            warns.push_back({fmt::format("LOW HP {:.0f}%", ctx.tech.health), TextureStyleSpec::SCHEM_RED});
+        }
+        if (ctx.tech.hunger < 22.0f && warns.size() < 2) {
+            warns.push_back({"HUNGRY", TextureStyleSpec::SCHEM_AMBER});
+        }
+        if (ctx.tech.energy < 20.0f && warns.size() < 2) {
+            warns.push_back({"TIRED", TextureStyleSpec::SCHEM_TAB_CYAN});
+        }
+        if (ctx.tech.stressNoise > 75.0f && warns.size() < 2) {
+            warns.push_back({"STRESS!", TextureStyleSpec::SCHEM_RED});
+        }
+        if (!warns.empty()) {
+            const float sw = static_cast<float>(std::max(1, ctx.screenWidth));
+            const float sh = static_cast<float>(std::max(1, ctx.screenHeight));
+            const float bob = std::sin(static_cast<float>(ctx.simTime) * 4.5f) * 2.0f;
+            const sf::Vector2f headScr = WorldToScreenExact(ctx, {ctx.tech.pos.x, ctx.tech.pos.y - 54.0f});
+            target.setView(ctx.uiView);
+            float curY = std::clamp(headScr.y - 26.0f + bob, 60.0f, std::max(60.0f, sh - 110.0f));
+            for (const auto& w : warns) {
+                const float fs = 11.5f;
+                const float tw = MeasureUiTextW(assets, w.label, fs);
+                const float pw = tw + 18.0f;
+                const float ph = 20.0f;
+                const float px = std::round(std::clamp(headScr.x - pw * 0.5f, 12.0f, std::max(12.0f, sw - pw - 12.0f)));
+                const float py = std::round(curY);
+                DrawFilledRect(target, {{px, py}, {pw, ph}}, {28, 16, 26, 232});
+                DrawFilledRect(target, {{px + 2.0f, py + 2.0f}, {4.0f, ph - 4.0f}}, w.col);
+                DrawRectOutline(target, {{px, py}, {pw, ph}}, 1.5f, w.col);
+                DrawUiText(target, assets, w.label, px + 10.0f, py + 3.0f, fs, sf::Color::White);
+                curY -= 23.0f;
+            }
+            target.setView(ctx.worldView);
+        }
+    }
 }
 
 void ComputeAtmosphereFactors(const GameContext& ctx, float& outNight, float& outSunset) {
@@ -1203,22 +1387,25 @@ void CollectDynamicLights(const GameContext& ctx, float nightF, float sunsetF,
 
     const float lampStrength = std::clamp(nightF * 1.15f + sunsetF * 0.55f + ctx.world.weatherRainBlend * 0.30f, 0.0f, 1.25f);
     if (ctx.world.activeScene == SceneId::EXTERIOR_CITY) {
-        // 1. Fountain cool-cyan ambient water glow
-        addLight({58.0f * 32.0f, 47.0f * 32.0f}, 0.22f, 0.35f + nightF * 0.55f, {0.35f, 0.85f, 1.0f});
+        // 1. Grand Market Fountain & Willowbrook Canal / Koi Lagoon cool cerulean water shimmer
+        addLight({41.0f * 32.0f, 41.5f * 32.0f}, 0.22f, 0.35f + nightF * 0.55f, {0.35f, 0.85f, 1.0f});
+        addLight({52.0f * 32.0f, 16.5f * 32.0f}, 0.20f, 0.22f + nightF * 0.42f, {0.30f, 0.78f, 0.98f});
+        addLight({52.0f * 32.0f, 40.0f * 32.0f}, 0.24f, 0.24f + nightF * 0.48f, {0.30f, 0.82f, 0.98f});
 
-        // 2. Building landmark glows (Datacenter cyan sign, Hospital emerald cross, Cafe/Home/Neighborhood warm windows)
+        // 2. Willowbrook Village 82x56 building landmark glows
         if (lampStrength > 0.15f) {
-            addLight({19.5f * 32.0f, 17.5f * 32.0f}, 0.30f, lampStrength * 0.74f, {0.32f, 0.88f, 1.0f});  // Datacenter HQ
-            addLight({34.0f * 32.0f, 18.0f * 32.0f}, 0.24f, lampStrength * 0.62f, {0.48f, 0.86f, 1.0f});  // Volt & Fin Hardware
-            addLight({77.5f * 32.0f, 43.0f * 32.0f}, 0.28f, lampStrength * 0.66f, {0.42f, 0.96f, 0.78f}); // Hospital
-            addLight({18.5f * 32.0f, 41.5f * 32.0f}, 0.26f, lampStrength * 0.64f, {1.0f, 0.82f, 0.48f});  // ByteMart
-            addLight({31.0f * 32.0f, 42.0f * 32.0f}, 0.25f, lampStrength * 0.70f, {1.0f, 0.74f, 0.40f});  // Parisian Cafe
-            addLight({56.5f * 32.0f, 16.0f * 32.0f}, 0.24f, lampStrength * 0.70f, {1.0f, 0.78f, 0.44f});  // Family Home
-            addLight({67.0f * 32.0f, 16.5f * 32.0f}, 0.22f, lampStrength * 0.58f, {1.0f, 0.78f, 0.46f});  // Maple Cottage B
-            addLight({78.0f * 32.0f, 16.5f * 32.0f}, 0.22f, lampStrength * 0.58f, {1.0f, 0.76f, 0.44f});  // Tudor Cottage C
-            addLight({16.0f * 32.0f, 52.5f * 32.0f}, 0.24f, lampStrength * 0.60f, {1.0f, 0.80f, 0.48f});  // Brick Apartment
-            addLight({37.0f * 32.0f, 52.5f * 32.0f}, 0.24f, lampStrength * 0.62f, {0.72f, 0.82f, 1.0f});  // Indie Studio Loft
-            addLight({58.0f * 32.0f, 40.5f * 32.0f}, 0.22f, lampStrength * 0.64f, {1.0f, 0.84f, 0.52f});  // Park Gazebo Lantern
+            addLight({17.0f * 32.0f, 14.5f * 32.0f}, 0.30f, lampStrength * 0.76f, {0.32f, 0.88f, 1.0f});  // AI Datacenter HQ
+            addLight({33.0f * 32.0f, 15.0f * 32.0f}, 0.24f, lampStrength * 0.62f, {0.48f, 0.86f, 1.0f});  // Volt & Fin Hardware
+            addLight({44.0f * 32.0f, 15.0f * 32.0f}, 0.22f, lampStrength * 0.60f, {0.72f, 0.82f, 1.0f});  // Indie Studio Loft
+            addLight({61.5f * 32.0f, 13.5f * 32.0f}, 0.25f, lampStrength * 0.72f, {1.0f, 0.78f, 0.44f});  // Player Family Home
+            addLight({70.0f * 32.0f, 13.5f * 32.0f}, 0.22f, lampStrength * 0.58f, {1.0f, 0.78f, 0.46f});  // Maple Cottage
+            addLight({16.0f * 32.0f, 37.5f * 32.0f}, 0.26f, lampStrength * 0.66f, {1.0f, 0.82f, 0.48f});  // ByteMart & Diner
+            addLight({29.0f * 32.0f, 38.0f * 32.0f}, 0.25f, lampStrength * 0.70f, {1.0f, 0.74f, 0.40f});  // Parisian Bistro Cafe
+            addLight({41.0f * 32.0f, 35.5f * 32.0f}, 0.22f, lampStrength * 0.66f, {1.0f, 0.84f, 0.52f});  // Village Gazebo
+            addLight({66.0f * 32.0f, 38.0f * 32.0f}, 0.28f, lampStrength * 0.68f, {0.42f, 0.96f, 0.78f}); // Metro Hospital
+        }
+        if (ctx.world.courierActive) {
+            addLight(ctx.world.courierPos, 0.18f, 0.55f + lampStrength * 0.45f, {1.0f, 0.82f, 0.38f});
         }
 
         // 3. Streetlights casting warm golden pools onto sidewalks & crosswalks

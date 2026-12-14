@@ -164,7 +164,7 @@ void SitTechnicianAtSpot(GameContext& ctx, sf::Vector2f seatPos, FacingDir facin
     ctx.tech.sitParticleTimer = 1.4f;
     ctx.tech.seatedSpotName = spotName;
     if (audio != nullptr) {
-        audio->PlaySlotSwitch();
+        audio->PlaySit();
     }
 }
 
@@ -194,7 +194,7 @@ bool StandUpFromSeat(GameContext& ctx, const AudioBank* audio) {
     ctx.tech.pos = restore;
     ctx.tech.seatedSpotName.clear();
     if (audio != nullptr) {
-        audio->PlaySlotSwitch();
+        audio->PlaySit();
     }
     return true;
 }
@@ -514,11 +514,12 @@ void UpdateTransition(GameContext& ctx, float dt) {
         ctx.ui.locationBannerTimer = 2.6f;
 
         if (!tr.arrivalDialogue.empty()) {
-            ctx.ui.dialogueSpeaker = tr.medicalWarp ? "Dr. Elena Vance" : "Location";
-            ctx.ui.dialogueText = tr.arrivalDialogue;
-            ctx.ui.dialoguePortraitId = tr.medicalWarp ? 12 : -1;
-            ctx.ui.dialoguePortraitExpr = tr.medicalWarp ? 2 : 0;
-            ctx.ui.dialogueTimer = tr.medicalWarp ? 6.5f : 3.0f;
+            ShowSyncedNpcDialogue(ctx,
+                                  tr.medicalWarp ? "Dr. Elena Vance" : "Arrival Notice",
+                                  tr.arrivalDialogue,
+                                  tr.medicalWarp ? 12 : -1,
+                                  tr.medicalWarp ? 2 : 0,
+                                  tr.medicalWarp ? "URGENT CARE" : "LOCATION");
         }
         tr.phase = TransitionPhase::FADE_IN;
     } else if (tr.phase == TransitionPhase::FADE_IN) {
@@ -622,14 +623,15 @@ InteractionCandidate FindNearestInteraction(const GameContext& ctx, float maxDis
                              : fmt::format("Pick Up: {} [E]", front.label);
             } else if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE &&
                        ctx.tech.carriedOrder.kind != PendingUpgradeKind::NONE) {
-                if (IsStationValidForOrder(p.action, ctx.tech.carriedOrder.kind)) {
-                    best.label = fmt::format("Tune: {} [E] | Quick Bolt [Q]", ctx.tech.carriedOrder.label);
+                if (IsPropValidForOrder(p, ctx.tech.carriedOrder)) {
+                    best.label = fmt::format("Install & Tune: {} [E]", ctx.tech.carriedOrder.label);
                 } else if ((p.action == InteractAction::INSPECT_RACK ||
                             (p.action == InteractAction::RESET_BREAKER && !ctx.server.breakerTripped) ||
                             (p.action == InteractAction::CLEAN_RADIATOR && ctx.server.dustLevel < 0.06f) ||
                             (p.action == InteractAction::CRIMP_FIBER && !ctx.server.fiberLoose) ||
                             p.action == InteractAction::USE_WORKBENCH)) {
-                    best.label = fmt::format("Requires {} ([X] Drop Crate)", GetInstallStationName(ctx.tech.carriedOrder.kind));
+                    best.label = fmt::format("Requires {} ([X] Drop Crate)",
+                                             GetInstallStationName(ctx.tech.carriedOrder.kind, ctx.tech.carriedOrder.clusterIdx));
                 }
             } else if (p.kind == PropKind::OFFICE_PRINTER) {
                 best.label = ctx.world.printerJammed
@@ -707,11 +709,15 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
         return;
     }
 
-    // Track which cluster was clicked if interacting directly with a physical rack
+    // Locate interacted prop & track cluster selection
+    const PropEntity* targetProp = nullptr;
     if (!cand.isNpc) {
         for (const auto& p : ctx.world.props) {
-            if (p.id == cand.entityId && p.clusterRef >= 0 && p.clusterRef < 3) {
-                ctx.server.selectedClusterIdx = p.clusterRef;
+            if (p.id == cand.entityId) {
+                targetProp = &p;
+                if (p.clusterRef >= 0 && p.clusterRef < 3) {
+                    ctx.server.selectedClusterIdx = p.clusterRef;
+                }
                 break;
             }
         }
@@ -722,7 +728,10 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
         if (ctx.tech.carriedOrder.kind == PendingUpgradeKind::NONE) {
             ctx.tech.carriedOrder = {PendingUpgradeKind::INSTALL_CRATE, ctx.server.selectedClusterIdx, "Server Core Crate", 0.0f};
         }
-        if (IsStationValidForOrder(stationAct, ctx.tech.carriedOrder.kind)) {
+        const bool validHere = (targetProp != nullptr)
+                               ? IsPropValidForOrder(*targetProp, ctx.tech.carriedOrder)
+                               : IsStationValidForOrder(stationAct, ctx.tech.carriedOrder.kind);
+        if (validHere) {
             if (ctx.tech.carriedOrder.kind == PendingUpgradeKind::INSTALL_CRATE) {
                 ctx.tech.carriedOrder.clusterIdx = std::clamp(ctx.server.selectedClusterIdx, 0, 2);
             }
@@ -730,11 +739,10 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
             return true;
         }
         audio.PlayAlert();
-        ctx.ui.toastText = fmt::format("Carry [{}] to {} [E] (or press [X] to return crate to Drop Mat)!",
-                                       ctx.tech.carriedOrder.label,
-                                       GetInstallStationName(ctx.tech.carriedOrder.kind));
-        ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
-        ctx.ui.toastTimer = 3.2f;
+        PushNotification(ctx, "Wrong Upgrade Station",
+                         fmt::format("Carry {} to {}", ctx.tech.carriedOrder.label,
+                                     GetInstallStationName(ctx.tech.carriedOrder.kind, ctx.tech.carriedOrder.clusterIdx)),
+                         TextureStyleSpec::SCHEM_AMBER, 3, 3.4f);
         return true;
     };
 
@@ -787,10 +795,10 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
                 }
                 ctx.tech.heldItem = HeldItemKind::HARDWARE_CRATE;
                 ctx.tech.carriedOrder = picked;
-                ctx.ui.toastText = fmt::format("Picked up {}! Carry to {} [E] to start install minigame.",
-                                               picked.label, GetInstallStationName(picked.kind));
-                ctx.ui.toastColor = TextureStyleSpec::SCHEM_TAB_CYAN;
-                ctx.ui.toastTimer = 3.8f;
+                PushNotification(ctx, "Crate Picked Up",
+                                 fmt::format("Carry {} to {} [E]", picked.label,
+                                             GetInstallStationName(picked.kind, picked.clusterIdx)),
+                                 TextureStyleSpec::SCHEM_TAB_CYAN, 1, 3.8f);
                 audio.PlayCoin();
             }
             break;
@@ -962,21 +970,21 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
             break;
 
         case InteractAction::READ_MAILBOX:
-            ctx.ui.dialogueSpeaker = "Home Mailbox";
-            ctx.ui.dialogueText = fmt::format("Home Rent Due: ${:.0f} Personal (Due in {:.0f}s). Pay via Family Panel [M].",
-                                              ctx.economy.rentDueAmount, ctx.economy.rentTimerSec);
-            ctx.ui.dialogueTimer = 4.5f;
+            ShowSyncedNpcDialogue(
+                ctx, "Home Mailbox",
+                fmt::format("Home Rent Due: ${:.0f} Personal (Due in {:.0f}s). Open Family Phone [P] to settle rent or check messages.",
+                            ctx.economy.rentDueAmount, ctx.economy.rentTimerSec),
+                -1, 0, "MAILBOX", "scene:exterior");
             audio.PlayClick();
             break;
 
         case InteractAction::USE_WORKBENCH:
             if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE) {
                 audio.PlayErrorBuzz();
-                const char* destName = GetInstallStationName(ctx.tech.carriedOrder.kind);
-                ctx.ui.toastText = fmt::format("Workbench is for Repairs & Prep! Carry [{}] to {} [E] or press [X] to drop.",
-                                               ctx.tech.carriedOrder.label, destName);
-                ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
-                ctx.ui.toastTimer = 3.4f;
+                const char* destName = GetInstallStationName(ctx.tech.carriedOrder.kind, ctx.tech.carriedOrder.clusterIdx);
+                PushNotification(ctx, "Wrong Station",
+                                 fmt::format("Carry {} to {} [E] (or [X] Drop)", ctx.tech.carriedOrder.label, destName),
+                                 TextureStyleSpec::SCHEM_AMBER, 3, 3.4f);
                 break;
             }
             // Always open Workbench Hub; active Ticket #3 appears as an in-modal banner button!
@@ -1034,33 +1042,50 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
             }
             if (seatProp != nullptr) {
                 const sf::FloatRect& fc = seatProp->footCollider;
-                const float baseY = (fc.size.y > 0.0f) ? (fc.position.y + fc.size.y * 0.55f + 2.0f)
-                                                       : (seatProp->visualRect.position.y + 48.0f);
-                sf::Vector2f anchor = {seatProp->visualRect.position.x + 32.0f, baseY};
+                const float propMidX = seatProp->visualRect.position.x + 32.0f;
+                const bool approachLeft = (ctx.tech.pos.x < propMidX);
+                const float baseY = (fc.size.y > 0.0f) ? (fc.position.y + fc.size.y * 0.45f)
+                                                       : (seatProp->visualRect.position.y + 44.0f);
+                sf::Vector2f anchor = {propMidX, baseY};
                 FacingDir face = FacingDir::SOUTH;
                 float comfort = 1.25f;
                 std::string spotName = "Bench";
                 if (seatProp->kind == PropKind::HOME_COUCH) {
+                    anchor = {seatProp->visualRect.position.x + (approachLeft ? 22.0f : 42.0f),
+                              seatProp->visualRect.position.y + 44.0f};
+                    face = FacingDir::SOUTH;
                     comfort = 1.45f;
                     spotName = "Home Couch";
                 } else if (seatProp->kind == PropKind::WAITING_CHAIRS) {
-                    face = FacingDir::EAST;
-                    comfort = 1.15f;
-                    spotName = "Clinic Waiting Chairs";
+                    // v4.0 Fix: Hospital waiting chairs face SOUTH (front-facing twin cushions!)
+                    anchor = {seatProp->visualRect.position.x + (approachLeft ? 20.0f : 44.0f),
+                              seatProp->visualRect.position.y + 44.0f};
+                    face = FacingDir::SOUTH;
+                    comfort = 1.20f;
+                    spotName = "Hospital Waiting Chair";
                 } else if (seatProp->kind == PropKind::CAFE_UMBRELLA_TABLE) {
-                    anchor.x = seatProp->visualRect.position.x + 17.0f;
-                    face = FacingDir::EAST;
+                    anchor = {seatProp->visualRect.position.x + (approachLeft ? 15.0f : 49.0f),
+                              seatProp->visualRect.position.y + 44.0f};
+                    face = approachLeft ? FacingDir::EAST : FacingDir::WEST;
                     comfort = 1.30f;
                     spotName = "Cafe Patio Table";
                 } else if (seatProp->kind == PropKind::DINER_BOOTH) {
+                    anchor = {seatProp->visualRect.position.x + (approachLeft ? 16.0f : 48.0f),
+                              seatProp->visualRect.position.y + 44.0f};
+                    face = approachLeft ? FacingDir::EAST : FacingDir::WEST;
                     comfort = 1.25f;
                     spotName = (ctx.world.activeScene == SceneId::INTERIOR_DATACENTER) ? "Breakroom Booth" : "Diner Booth";
                 } else if (seatProp->kind == PropKind::LEATHER_CHAIR) {
+                    anchor = {propMidX, seatProp->visualRect.position.y + 44.0f};
+                    face = FacingDir::SOUTH;
                     comfort = 1.35f;
                     spotName = (ctx.world.activeScene == SceneId::INTERIOR_HOME) ? "Reading Chair" : "CTO Leather Chair";
                 } else if (seatProp->kind == PropKind::OUTDOOR_BENCH) {
+                    anchor = {seatProp->visualRect.position.x + (approachLeft ? 22.0f : 42.0f),
+                              seatProp->visualRect.position.y + 44.0f};
+                    face = FacingDir::SOUTH;
                     comfort = 1.30f;
-                    spotName = "Park Bench";
+                    spotName = "Canal Bench";
                 }
                 TriggerEntityBounce(ctx.world, seatProp->id, false, 0.28f);
                 SitTechnicianAtSpot(ctx, anchor, face, comfort, spotName, &audio);
@@ -1070,9 +1095,9 @@ void ExecuteInteractionCandidate(GameContext& ctx, const InteractionCandidate& c
                 SpawnFloatingParticles(ctx.world, ctx.world.activeScene,
                                        {anchor.x, anchor.y - 34.0f},
                                        WorldState::ParticleKind::SPARKLE, 3);
-                ctx.ui.toastText = fmt::format("Resting on {} — Recovering Energy & Stress! [F] Pass +1h | [WASD/E] Stand Up", spotName);
-                ctx.ui.toastColor = TextureStyleSpec::SCHEM_TAB_CYAN;
-                ctx.ui.toastTimer = 3.2f;
+                PushNotification(ctx, fmt::format("Resting on {}", spotName),
+                                 "Recovering Energy & Stress | [F] +1h | [Move/E] Stand",
+                                 TextureStyleSpec::SCHEM_TAB_CYAN, 0, 3.2f);
             }
             break;
         }
@@ -1111,57 +1136,9 @@ void TriggerInteraction(GameContext& ctx, const AudioBank& audio) {
     ExecuteInteractionCandidate(ctx, cand, audio);
 }
 
-bool TriggerQuickBoltInstall(GameContext& ctx, const AudioBank& audio) {
-    if (ctx.transition.phase != TransitionPhase::NONE || ctx.transition.inputLocked) return false;
-    if (ctx.tech.isPerformingTask) return false;
-    if (ctx.tech.heldItem != HeldItemKind::HARDWARE_CRATE) return false;
-
-    if (ctx.tech.carriedOrder.kind == PendingUpgradeKind::NONE) {
-        ctx.tech.carriedOrder = {PendingUpgradeKind::INSTALL_CRATE, ctx.server.selectedClusterIdx, "Server Core Crate", 0.0f};
-    }
-
-    // Search station props directly so nearby doors or Bit the Cat never steal Quick Bolt [Q]!
-    const SceneId scene = ctx.world.activeScene;
-    const sf::Vector2f probe = {ctx.tech.pos.x, ctx.tech.pos.y - 6.0f};
-    const PropEntity* bestProp = nullptr;
-    float bestDist = 52.0f;
-    for (const auto& p : ctx.world.props) {
-        if (p.scene != scene || p.action == InteractAction::NONE) continue;
-        if (p.kind == PropKind::HARDWARE_CRATE) continue;
-        const sf::FloatRect hitRect = (p.isSolid && p.footCollider.size.x > 0.0f)
-                                    ? p.footCollider
-                                    : sf::FloatRect{{p.visualRect.position.x + 14.0f, p.visualRect.position.y + 24.0f},
-                                                    {36.0f, 34.0f}};
-        const float dist = math::DistPointToRect(probe, hitRect);
-        const bool isMatch = IsStationValidForOrder(p.action, ctx.tech.carriedOrder.kind);
-        const float effDist = isMatch ? std::max(0.0f, dist - 14.0f) : dist;
-        if (dist <= 52.0f && effDist <= bestDist) {
-            bestDist = effDist;
-            bestProp = &p;
-        }
-    }
-    if (!bestProp) return false;
-
-    if (bestProp->clusterRef >= 0 && bestProp->clusterRef < 3) {
-        ctx.server.selectedClusterIdx = bestProp->clusterRef;
-    }
-
-    if (!IsStationValidForOrder(bestProp->action, ctx.tech.carriedOrder.kind)) {
-        audio.PlayAlert();
-        ctx.ui.toastText = fmt::format("Carry [{}] to {} to Quick Bolt [Q] or Tune [E] (or [X] Drop)!",
-                                       ctx.tech.carriedOrder.label,
-                                       GetInstallStationName(ctx.tech.carriedOrder.kind));
-        ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
-        ctx.ui.toastTimer = 2.8f;
-        return false;
-    }
-
-    if (ctx.tech.carriedOrder.kind == PendingUpgradeKind::INSTALL_CRATE) {
-        ctx.tech.carriedOrder.clusterIdx = std::clamp(ctx.server.selectedClusterIdx, 0, 2);
-    }
-    StartPhysicalTask(ctx, InteractAction::QUICK_INSTALL_CRATE, bestProp->id, 0.95f);
-    audio.PlayRepair();
-    return true;
+bool TriggerQuickBoltInstall(GameContext& /*ctx*/, const AudioBank& /*audio*/) {
+    // v4.0: Quick Bolt [Q] easy button removed — players perform hands-on hardware installation via [E].
+    return false;
 }
 
 bool DropCarriedHardwareCrate(GameContext& ctx, const AudioBank& audio) {

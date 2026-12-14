@@ -258,7 +258,7 @@ void RenderDaySummaryModal(sf::RenderTarget& target, GameContext& ctx, const Ass
     if (sum.earlyIdleSkip) {
         DrawUiText(target, assets, "REST DAY SKIP  |  $0 IDLE BONUS",
                    payBox.position.x + 12.0f, payBox.position.y + 10.0f, 14.5f, TextureStyleSpec::SCHEM_AMBER);
-        DrawUiText(target, assets, "Skipped ahead to next morning — work a shift for full Daily Grade Bonus!",
+        DrawUiText(target, assets, "Skipped ahead to next morning - work a shift for full Daily Grade Bonus!",
                    payBox.position.x + 12.0f, payBox.position.y + 34.0f, 11.5f, kCardTitle);
     } else {
         DrawUiText(target, assets, fmt::format("DAILY GRADE BONUS: +${:.0f} PERS", sum.dailyBonusPers),

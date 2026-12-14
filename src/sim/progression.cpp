@@ -198,12 +198,20 @@ int CountUnlockedAchievements(const ProgressionState& prog) {
 }
 
 void QueueStoryChat(ProgressionState& prog, const StoryChatEntry& entry) {
+    if (!entry.contextKey.empty()) {
+        if (prog.chatActive && prog.activeChat.contextKey == entry.contextKey && prog.activeChat.text == entry.text) {
+            return;
+        }
+        for (const auto& q : prog.chatQueue) {
+            if (q.contextKey == entry.contextKey) return;
+        }
+    }
     if (!prog.chatActive && prog.storyChatCooldown <= 0.0f) {
         prog.chatActive = true;
         prog.activeChat = entry;
         prog.activeChatTimer = entry.durationSec;
         prog.storyTypewriterChars = 0.0f;
-        prog.storyOpenGraceTimer = 0.45f;
+        prog.storyOpenGraceTimer = 0.35f;
         return;
     }
     if (prog.chatQueue.size() >= 4) {
@@ -219,15 +227,68 @@ void DismissActiveStoryChat(ProgressionState& prog) {
         prog.chatActive = true;
         prog.activeChatTimer = prog.activeChat.durationSec;
         prog.storyTypewriterChars = 0.0f;
-        prog.storyOpenGraceTimer = 0.45f;
+        prog.storyOpenGraceTimer = 0.35f;
         prog.storyChatCooldown = 0.0f;
     } else {
         prog.chatActive = false;
         prog.activeChatTimer = 0.0f;
         prog.storyTypewriterChars = 0.0f;
         prog.storyOpenGraceTimer = 0.0f;
-        prog.storyChatCooldown = 5.0f; // Calm 5s breather before next unprompted story popup!
+        prog.storyChatCooldown = 3.5f; // Calm breather before next unprompted story popup
     }
+}
+
+void PruneStaleStoryQueue(GameContext& ctx) {
+    auto isContextStillValid = [&](const std::string& key) -> bool {
+        if (key.empty()) return true;
+        if (key == "scene:datacenter") return ctx.world.activeScene == SceneId::INTERIOR_DATACENTER;
+        if (key == "scene:home")       return ctx.world.activeScene == SceneId::INTERIOR_HOME;
+        if (key == "scene:exterior")   return ctx.world.activeScene == SceneId::EXTERIOR_CITY;
+        if (key == "crisis:breaker")   return ctx.server.breakerTripped || ctx.server.currentTempC >= 78.0f;
+        if (key == "crisis:fiber")     return ctx.server.fiberLoose;
+        if (key == "crisis:breach")    return ctx.server.hackerBreachActive;
+        if (key == "crisis:ticket")    return ctx.server.helpdesk.active;
+        if (key == "modal:schematic")  return ctx.ui.activeModal == ActiveModal::SERVER_SCHEMATIC;
+        if (key == "modal:admin")      return ctx.ui.activeModal == ActiveModal::ADMIN_DESK;
+        if (key == "modal:hardware")   return ctx.ui.activeModal == ActiveModal::HARDWARE_SHOP;
+        if (key == "modal:shop")       return ctx.ui.activeModal == ActiveModal::RETAIL_DINER_SHOP ||
+                                              ctx.ui.activeModal == ActiveModal::DINER_MENU ||
+                                              ctx.ui.activeModal == ActiveModal::ESPRESSO_CAFE;
+        if (key == "modal:clinic")     return ctx.ui.activeModal == ActiveModal::CLINIC_DIALOG ||
+                                              ctx.ui.activeModal == ActiveModal::CLINIC_KIOSK;
+        if (key == "modal:boss")       return ctx.ui.activeModal == ActiveModal::BOSS_OFFICE;
+        return true;
+    };
+
+    auto& q = ctx.progression.chatQueue;
+    for (auto it = q.begin(); it != q.end();) {
+        if (!isContextStillValid(it->contextKey)) {
+            it = q.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void ShowSyncedNpcDialogue(GameContext& ctx, const std::string& speaker, const std::string& text,
+                           int portraitId, int expr, const std::string& badgeTitle,
+                           const std::string& contextKey) {
+    if (text.empty()) return;
+    StoryChatEntry entry;
+    entry.badgeTitle = badgeTitle.empty() ? "CONVERSATION" : badgeTitle;
+    entry.speaker = speaker;
+    entry.text = text;
+    entry.portraitId = portraitId;
+    entry.portraitExpr = expr;
+    entry.isAchievement = false;
+    entry.durationSec = 18.0f;
+    entry.contextKey = contextKey;
+
+    // Immediate interactive dialogue replaces cooldown so talking to an NPC responds right away!
+    if (!ctx.progression.chatActive) {
+        ctx.progression.storyChatCooldown = 0.0f;
+    }
+    QueueStoryChat(ctx.progression, entry);
 }
 
 bool TryUnlockAchievement(GameContext& ctx, AchievementId id, const AudioBank& audio) {
@@ -286,61 +347,71 @@ bool TriggerTutorial(GameContext& ctx, TutorialId id, const AudioBank& audio) {
             tip.speaker = "Mr. Hale (CTO)";
             tip.portraitId = 10;
             tip.portraitExpr = 1;
-            tip.text = "Welcome to the Server Hall! Inspect a Rack [E] for live circuits, use the NOC Admin PC for upgrades, and service Breaker, Fiber & Radiator along the north wall.";
+            tip.contextKey = "scene:datacenter";
+            tip.text = "Welcome to the Server Hall! Inspect Rack C1 [E] for live circuits, use the NOC Admin PC to order upgrades, and tend the Breaker, Fiber & Radiator along the north wall.";
             break;
         case TutorialId::OPEN_SCHEMATIC:
             tip.speaker = playerName;
             tip.portraitId = cid;
             tip.portraitExpr = 0;
-            tip.text = "Live 7-stage pipeline! Traffic flows Uplink -> Tokenizer -> Batch Queues -> Compute Clusters -> Billing ($ CORP). Watch out for 83C heat or PSU redlines!";
+            tip.contextKey = "modal:schematic";
+            tip.text = "Live 7-stage telemetry! Traffic flows Uplink -> Tokenizer -> Batch Queues -> Compute Clusters -> Billing ($ CORP). Keep thermals under 83C and PSU out of the red.";
             break;
         case TutorialId::OPEN_ADMIN_PC:
             tip.speaker = "Mr. Hale (CTO)";
             tip.portraitId = 10;
             tip.portraitExpr = 0;
-            tip.text = "Order parts with Company Money ($ CORP) on Tab 1 - couriers deliver crates to the Datacenter Drop Mat! Pick up each crate [E] and carry it to its Rack/Breaker/Fiber/Radiator to play its install minigame!";
+            tip.contextKey = "modal:admin";
+            tip.text = "Order parts with Company Money ($ CORP) on Tab 1 - our courier drops crates on the Datacenter Drop Mat! Pick up each crate [E] and carry it to its exact glowing station to install it.";
             break;
         case TutorialId::OPEN_HARDWARE_SHOP:
             tip.speaker = "Sam (Hardware Clerk)";
             tip.portraitId = 13;
             tip.portraitExpr = 1;
-            tip.text = "Welcome to Volt & Fin! Order bulk Core Crates with Company Money - they ship straight to your Datacenter Drop Mat so you can carry and bolt them in!";
+            tip.contextKey = "modal:hardware";
+            tip.text = "Welcome to Volt & Fin! Order bulk Core Crates and spare Fuses, Paste, or Fiber Kits with Company Money - couriers rush crates right to your Datacenter Drop Mat.";
             break;
         case TutorialId::OPEN_BYTEMART_DINER:
             tip.speaker = "Sam (ByteMart)";
             tip.portraitId = 13;
             tip.portraitExpr = 1;
+            tip.contextKey = "modal:shop";
             tip.text = "Food, coffee, and Personal Gear spend Personal Money ($ PERS). Keeping Mood HAPPY boosts walk speed +20%, repair speed +30%, and unlocks Overclock surges!";
             break;
         case TutorialId::OPEN_CLINIC:
             tip.speaker = "Dr. Elena Vance";
             tip.portraitId = 12;
             tip.portraitExpr = 0;
-            tip.text = "Remember our Vitals Kiosk gives a FREE daily checkup once per day! Keep noise stress under 65% or burnout will cause repair fumbles and lock Overclocks.";
+            tip.contextKey = "modal:clinic";
+            tip.text = "Our Vitals Kiosk offers a FREE daily checkup once per day! Keep noise stress under 65% so burnout never causes repair fumbles.";
             break;
         case TutorialId::OPEN_FAMILY_HOME:
             tip.speaker = GetSpouseDisplayName(ctx.profile);
             tip.portraitId = 11;
             tip.portraitExpr = 1;
-            tip.text = fmt::format("{} Sleep in our bed to restore 100% Energy & advance days, or open Family Phone [M] for bills.",
+            tip.contextKey = "scene:home";
+            tip.text = fmt::format("{} Sleep in our bed to restore 100% Energy & wrap up the day, or open Family Phone [P] for messages and rent.",
                                    GetSpouseArchetype(ctx.profile.spouseId).homeGreeting);
             break;
         case TutorialId::OPEN_BOSS_OFFICE:
             tip.speaker = "Mr. Hale (CTO)";
             tip.portraitId = 10;
             tip.portraitExpr = 1;
-            tip.text = "Stop by whenever you hit a major request milestone! I sign off on capital grants for strong uptime, and we can always chat for a free stress-relief boost.";
+            tip.contextKey = "modal:boss";
+            tip.text = "Stop by whenever you hit a request milestone! I sign off on capital grants for strong uptime, and we can always chat for a free stress-relief boost.";
             break;
         case TutorialId::FIRST_THERMAL_OR_BREAKER:
             tip.speaker = playerName;
             tip.portraitId = cid;
             tip.portraitExpr = 2;
+            tip.contextKey = "crisis:breaker";
             tip.text = "Hardware alarm! Walk to the Cooling Radiator [E] to blast dust away before 83C throttling hits, or flip the Main Breaker Panel [E] if power tripped!";
             break;
         case TutorialId::FIRST_FIBER_LOOSE:
             tip.speaker = playerName;
             tip.portraitId = cid;
             tip.portraitExpr = 2;
+            tip.contextKey = "crisis:fiber";
             tip.text = "Fiber uplink slipped -55%! Head to the Fiber Patch Panel on the top utility wall [E] to re-crimp the trunk cable back to full speed.";
             break;
         case TutorialId::FIRST_HACKER_BREACH:
@@ -348,6 +419,7 @@ bool TriggerTutorial(GameContext& ctx, TutorialId id, const AudioBank& audio) {
             tip.speaker = "Zero-Day Vex (Hacker)";
             tip.portraitId = 14;
             tip.portraitExpr = 0;
+            tip.contextKey = "crisis:breach";
             tip.text = "Nice little AI cluster you've got here! I'm slicing your Company earnings by 55% until you stop me at your NOC Admin PC or click [DEFEND BREACH]!";
             tip.durationSec = 10.5f;
             break;
@@ -356,7 +428,8 @@ bool TriggerTutorial(GameContext& ctx, TutorialId id, const AudioBank& audio) {
             tip.speaker = "Mr. Hale (CTO)";
             tip.portraitId = 10;
             tip.portraitExpr = 1;
-            tip.text = "A local neighbor needs urgent IT help! Hold [Shift] to Sprint (or hop the $3 Metro Bus at the SW Hub) to solve the ticket before the timer expires for big tips & Flow Streaks!";
+            tip.contextKey = "crisis:ticket";
+            tip.text = "A local neighbor needs urgent IT help! Hold [Shift] to Sprint (or hop the $3 Village Shuttle at the Bus Stop) to solve the ticket before the timer expires!";
             tip.durationSec = 10.5f;
             break;
         case TutorialId::SPRINT_INTRO:
@@ -364,7 +437,7 @@ bool TriggerTutorial(GameContext& ctx, TutorialId id, const AudioBank& audio) {
             tip.speaker = playerName;
             tip.portraitId = cid;
             tip.portraitExpr = 1;
-            tip.text = "Nice burst! Holding [Shift] boosts sprint speed +55% using your foot Stamina bar. Speed Sneakers and Espresso make your sprint last much longer!";
+            tip.text = "Nice burst! Holding [Shift] boosts sprint speed +55% using your Stamina bar. Sprint Runners and Espresso make your sprint last much longer!";
             tip.durationSec = 7.5f;
             break;
         default:
@@ -400,28 +473,19 @@ void UpdateProgression(GameContext& ctx, const AudioBank& audio, float dt) {
             audio.PlayVoiceBlip(prog.activeChat.portraitId, ctx.profile.spouseId);
         }
 
-        // Manual-advance by default (storyWaitForConfirm = true): NEVER auto-vanish before user reads!
-        if (!ctx.settings.storyWaitForConfirm && curChars >= static_cast<int>(fullLen)) {
-            const float pace = (ctx.ui.activeModal != ActiveModal::NONE) ? 0.45f : 0.75f;
-            prog.activeChatTimer -= dt * pace;
-            if (prog.activeChatTimer <= 0.0f) {
-                prog.chatActive = false;
-                prog.activeChatTimer = 0.0f;
-                prog.storyTypewriterChars = 0.0f;
-                prog.storyChatCooldown = 5.0f;
-            }
-        }
+        // v4.0: Active NPC story/talking cards strictly wait for explicit user confirm (never drift out of sync!)
     } else {
         if (prog.storyChatCooldown > 0.0f) {
             prog.storyChatCooldown = std::max(0.0f, prog.storyChatCooldown - dt);
         }
+        PruneStaleStoryQueue(ctx);
         if (prog.storyChatCooldown <= 0.0f && !prog.chatQueue.empty()) {
             prog.activeChat = prog.chatQueue.front();
             prog.chatQueue.pop_front();
             prog.chatActive = true;
             prog.activeChatTimer = prog.activeChat.durationSec;
             prog.storyTypewriterChars = 0.0f;
-            prog.storyOpenGraceTimer = 0.45f;
+            prog.storyOpenGraceTimer = 0.35f;
         }
     }
 
@@ -695,8 +759,8 @@ FlowObjective GetActiveFlowObjective(const GameContext& ctx) {
     if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE) {
         const std::string pLbl = ctx.tech.carriedOrder.label.empty() ? "Hardware Crate" : ctx.tech.carriedOrder.label;
         return {
-            fmt::format("INSTALL [{}]: Carry to {} [E] for install minigame",
-                        pLbl, GetInstallStationName(ctx.tech.carriedOrder.kind)),
+            fmt::format("INSTALL [{}]: Carry to {} [E]",
+                        pLbl, GetInstallStationName(ctx.tech.carriedOrder.kind, ctx.tech.carriedOrder.clusterIdx)),
             TextureStyleSpec::SCHEM_GREEN,
             true,
             false
@@ -755,7 +819,7 @@ FlowObjective GetActiveFlowObjective(const GameContext& ctx) {
     }
     if (ctx.economy.rentOverdue) {
         return {
-            fmt::format("RENT OVERDUE: Pay ${:.0f} Pers via Family Phone [M]", ctx.economy.rentDueAmount),
+            fmt::format("RENT OVERDUE: Pay ${:.0f} Pers via Family Phone [P]", ctx.economy.rentDueAmount),
             TextureStyleSpec::SCHEM_AMBER,
             true,
             false
@@ -867,7 +931,7 @@ MissionTrackerView BuildMissionTrackerView(const GameContext& ctx) {
                              ctx.campaign.contractSla01 * 100.0f),
                  ch1.goals[0].completed);
         pushStep("Pay Home Rent On Time",
-                 fmt::format("Press [M] Family -> Pay ${:.0f} Pers", ctx.economy.rentDueAmount),
+                 fmt::format("Press [P] Phone -> Pay ${:.0f} Pers", ctx.economy.rentDueAmount),
                  ch1.goals[1].completed);
         pushStep("Launch Spotlight Surge",
                  ch1.readyForClimax ? "Press [J] Goals -> Launch Climax!" : "Reach 65+ TOK/s peak & unlock!",
@@ -931,7 +995,7 @@ MissionTrackerView BuildMissionTrackerView(const GameContext& ctx) {
     }
     if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE) {
         pushTask("CARRYING CRATE",
-                 fmt::format("Install at {} [E]/[Q]", GetInstallStationName(ctx.tech.carriedOrder.kind)),
+                 fmt::format("Install at {} [E]", GetInstallStationName(ctx.tech.carriedOrder.kind, ctx.tech.carriedOrder.clusterIdx)),
                  TextureStyleSpec::SCHEM_GREEN, true);
     } else if (!ctx.server.deliveredCrates.empty() || ctx.server.pendingDeliveryCrates > 0) {
         pushTask("CRATE DELIVERED!", "Pick up at Datacenter Drop Mat [E]", TextureStyleSpec::SCHEM_TAB_CYAN, true);
@@ -949,7 +1013,7 @@ MissionTrackerView BuildMissionTrackerView(const GameContext& ctx) {
         pushTask("MOD CARD READY!", "Press [J] Goals -> Draft 1 of 3!", TextureStyleSpec::SCHEM_AMBER, true);
     }
     if (ctx.economy.rentOverdue) {
-        pushTask("RENT OVERDUE!", fmt::format("Pay ${:.0f} Pers in Family [M]", ctx.economy.rentDueAmount),
+        pushTask("RENT OVERDUE!", fmt::format("Pay ${:.0f} Pers in Phone [P]", ctx.economy.rentDueAmount),
                  TextureStyleSpec::SCHEM_RED, true);
     }
     if (mv.sideTaskCount < 3 && (ctx.tech.hunger < 32.0f || ctx.tech.energy < 28.0f)) {
@@ -968,6 +1032,193 @@ MissionTrackerView BuildMissionTrackerView(const GameContext& ctx) {
     }
 
     return mv;
+}
+
+ObjectiveWaypoint ResolveActiveObjectiveWaypoint(const GameContext& ctx) {
+    ObjectiveWaypoint wp{};
+    const SceneId curScene = ctx.world.activeScene;
+
+    auto routeToScene = [&](SceneId destScene, const std::string& label, sf::Color accent) -> ObjectiveWaypoint {
+        ObjectiveWaypoint out{};
+        out.targetScene = destScene;
+        out.accent = accent;
+        if (curScene == SceneId::EXTERIOR_CITY) {
+            for (const auto& d : ctx.world.doors) {
+                if (d.scene == SceneId::EXTERIOR_CITY && d.isScenePortal && d.destScene == destScene) {
+                    const sf::FloatRect b = d.GetBounds();
+                    out.valid = true;
+                    out.worldPos = {b.position.x + b.size.x * 0.5f, b.position.y + b.size.y * 0.5f};
+                    out.label = label;
+                    out.isCrossSceneDoor = true;
+                    return out;
+                }
+            }
+        } else {
+            for (const auto& d : ctx.world.doors) {
+                if (d.scene == curScene && d.isScenePortal && d.destScene == SceneId::EXTERIOR_CITY) {
+                    const sf::FloatRect b = d.GetBounds();
+                    out.valid = true;
+                    out.worldPos = {b.position.x + b.size.x * 0.5f, b.position.y + b.size.y * 0.5f};
+                    out.label = fmt::format("Exit -> {}", label);
+                    out.isCrossSceneDoor = true;
+                    return out;
+                }
+            }
+        }
+        return out;
+    };
+
+    auto targetPropInScene = [&](SceneId targetScene, auto pred, const std::string& label, sf::Color accent) -> ObjectiveWaypoint {
+        if (curScene != targetScene) {
+            return routeToScene(targetScene, label, accent);
+        }
+        for (const auto& p : ctx.world.props) {
+            if (p.scene == targetScene && pred(p)) {
+                ObjectiveWaypoint out{};
+                out.valid = true;
+                out.targetScene = targetScene;
+                out.worldPos = {p.visualRect.position.x + p.visualRect.size.x * 0.5f,
+                                p.visualRect.position.y + p.visualRect.size.y * 0.55f};
+                out.label = label;
+                out.targetPropId = p.id;
+                out.accent = accent;
+                return out;
+            }
+        }
+        return ObjectiveWaypoint{};
+    };
+
+    // 1. Carrying a hardware crate -> guide ONLY to its exact matching target station/rack!
+    if (ctx.tech.heldItem == HeldItemKind::HARDWARE_CRATE &&
+        ctx.tech.carriedOrder.kind != PendingUpgradeKind::NONE) {
+        const std::string stName = GetInstallStationName(ctx.tech.carriedOrder.kind, ctx.tech.carriedOrder.clusterIdx);
+        wp = targetPropInScene(SceneId::INTERIOR_DATACENTER,
+                               [&](const PropEntity& p) { return IsPropValidForOrder(p, ctx.tech.carriedOrder); },
+                               stName, TextureStyleSpec::SCHEM_GREEN);
+        if (wp.valid) return wp;
+    }
+
+    // 2. Delivered crate waiting on Drop Mat -> guide directly to the Drop Mat crate
+    if (!ctx.server.deliveredCrates.empty() || ctx.server.pendingDeliveryCrates > 0) {
+        if (curScene != SceneId::INTERIOR_DATACENTER) {
+            return routeToScene(SceneId::INTERIOR_DATACENTER, "Datacenter Drop Mat", TextureStyleSpec::SCHEM_TAB_CYAN);
+        }
+        wp = targetPropInScene(SceneId::INTERIOR_DATACENTER,
+                               [](const PropEntity& p) { return p.action == InteractAction::INSTALL_CRATE; },
+                               "Drop Mat Crate", TextureStyleSpec::SCHEM_TAB_CYAN);
+        if (wp.valid) return wp;
+        ObjectiveWaypoint fallback{};
+        fallback.valid = true;
+        fallback.targetScene = SceneId::INTERIOR_DATACENTER;
+        fallback.worldPos = {4.0f * 32.0f, 17.0f * 32.0f};
+        fallback.label = "Drop Mat Crate";
+        fallback.accent = TextureStyleSpec::SCHEM_TAB_CYAN;
+        return fallback;
+    }
+
+    // 3. Urgent Operations Crises
+    if (ctx.server.hackerBreachActive) {
+        wp = targetPropInScene(SceneId::INTERIOR_DATACENTER,
+                               [](const PropEntity& p) { return p.action == InteractAction::OPEN_ADMIN_DESK; },
+                               "Counter-Hack PC", TextureStyleSpec::SCHEM_RED);
+        if (wp.valid) return wp;
+    }
+    if (ctx.server.breakerTripped) {
+        if (ctx.server.spareFuses <= 0) {
+            return routeToScene(SceneId::INTERIOR_HARDWARE_SHOP, "Volt & Fin (Fuses)", TextureStyleSpec::SCHEM_RED);
+        }
+        wp = targetPropInScene(SceneId::INTERIOR_DATACENTER,
+                               [](const PropEntity& p) { return p.action == InteractAction::RESET_BREAKER; },
+                               "Main Breaker", TextureStyleSpec::SCHEM_RED);
+        if (wp.valid) return wp;
+    }
+    if (ctx.server.overheatDamageTimer > 0.5f || ctx.server.currentTempC >= 80.0f || ctx.server.dustLevel >= 0.65f) {
+        wp = targetPropInScene(SceneId::INTERIOR_DATACENTER,
+                               [](const PropEntity& p) { return p.action == InteractAction::CLEAN_RADIATOR; },
+                               "Cooling Radiator", TextureStyleSpec::SCHEM_HEAT);
+        if (wp.valid) return wp;
+    }
+    if (ctx.server.fiberLoose) {
+        wp = targetPropInScene(SceneId::INTERIOR_DATACENTER,
+                               [](const PropEntity& p) { return p.action == InteractAction::CRIMP_FIBER; },
+                               "Fiber Patch Panel", TextureStyleSpec::SCHEM_AMBER);
+        if (wp.valid) return wp;
+    }
+
+    // 4. Active On-Call Helpdesk Ticket
+    if (ctx.server.helpdesk.active) {
+        const int hk = ctx.server.helpdesk.kind;
+        if (hk == 0) {
+            wp = targetPropInScene(SceneId::INTERIOR_CLINIC,
+                                   [](const PropEntity& p) { return p.action == InteractAction::SERVICE_HELPDESK_NODE; },
+                                   "Clinic Diagnostic", TextureStyleSpec::SCHEM_TAB_CYAN);
+        } else if (hk == 1) {
+            wp = targetPropInScene(SceneId::EXTERIOR_CITY,
+                                   [](const PropEntity& p) { return p.action == InteractAction::SERVICE_OUTDOOR_FIBER; },
+                                   "Outdoor Fiber Box", TextureStyleSpec::SCHEM_TAB_CYAN);
+        } else if (hk == 2) {
+            wp = targetPropInScene(SceneId::INTERIOR_RETAIL_DINER,
+                                   [](const PropEntity& p) { return p.action == InteractAction::BUY_FOOD_STORE; },
+                                   "ByteMart Counter", TextureStyleSpec::SCHEM_TAB_CYAN);
+        } else {
+            wp = targetPropInScene(SceneId::INTERIOR_DATACENTER,
+                                   [](const PropEntity& p) { return p.action == InteractAction::USE_WORKBENCH; },
+                                   "Repair Workbench", TextureStyleSpec::SCHEM_TAB_CYAN);
+        }
+        if (wp.valid) return wp;
+    }
+
+    // 5. Custom Town Map Waypoint Pin
+    if (ctx.ui.mapPinActive) {
+        if (curScene == SceneId::EXTERIOR_CITY) {
+            ObjectiveWaypoint pin{};
+            pin.valid = true;
+            pin.targetScene = SceneId::EXTERIOR_CITY;
+            pin.worldPos = ctx.ui.mapPinWorldPos;
+            pin.label = ctx.ui.mapPinLabel.empty() ? "Map Pin" : ctx.ui.mapPinLabel;
+            pin.accent = TextureStyleSpec::SCHEM_TAB_CYAN;
+            return pin;
+        }
+        return routeToScene(SceneId::EXTERIOR_CITY,
+                            ctx.ui.mapPinLabel.empty() ? "Map Pin" : ctx.ui.mapPinLabel,
+                            TextureStyleSpec::SCHEM_TAB_CYAN);
+    }
+
+    // 6. First-Time Shift / Tutorial Onboarding Steps (crystal-clear step-by-step guidance!)
+    if (!IsAchievementUnlocked(ctx.progression, AchievementId::FIRST_BOOT)) {
+        return routeToScene(SceneId::INTERIOR_DATACENTER, "AI Datacenter HQ", TextureStyleSpec::SCHEM_AMBER);
+    }
+    if (!IsAchievementUnlocked(ctx.progression, AchievementId::PIPELINE_INSPECTOR)) {
+        wp = targetPropInScene(SceneId::INTERIOR_DATACENTER,
+                               [](const PropEntity& p) { return p.action == InteractAction::INSPECT_RACK && p.clusterRef == 0; },
+                               "Cluster C1 Rack", TextureStyleSpec::SCHEM_AMBER);
+        if (wp.valid) return wp;
+    }
+    if (ctx.progression.upgradesBought == 0 && ctx.server.inTransitOrders.empty()) {
+        wp = targetPropInScene(SceneId::INTERIOR_DATACENTER,
+                               [](const PropEntity& p) { return p.action == InteractAction::OPEN_ADMIN_DESK; },
+                               "NOC Admin PC", TextureStyleSpec::SCHEM_BLUE);
+        if (wp.valid) return wp;
+    }
+    if (ctx.progression.maintenanceDone == 0 && ctx.campaign.chapter == 1) {
+        wp = targetPropInScene(SceneId::INTERIOR_DATACENTER,
+                               [](const PropEntity& p) { return p.action == InteractAction::CLEAN_RADIATOR; },
+                               "Cooling Radiator", TextureStyleSpec::SCHEM_AMBER);
+        if (wp.valid) return wp;
+    }
+
+    // 7. Gentle Late-Night / Low-Vitals Cozy Reminder
+    if (ctx.world.timeOfDay01 >= (21.5f / 24.0f) || ctx.tech.energy < 22.0f) {
+        wp = targetPropInScene(SceneId::INTERIOR_HOME,
+                               [](const PropEntity& p) { return p.action == InteractAction::SLEEP_HOME_BED; },
+                               "Home Bed", TextureStyleSpec::SCHEM_TAB_CYAN);
+        if (wp.valid) return wp;
+    }
+    if (ctx.tech.hunger < 24.0f && CountInventoryUsedSlots(ctx) == 0) {
+        return routeToScene(SceneId::INTERIOR_RETAIL_DINER, "ByteMart Diner", TextureStyleSpec::SCHEM_AMBER);
+    }
+
+    return wp;
 }
 
 } // namespace yit

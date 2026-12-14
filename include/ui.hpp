@@ -34,6 +34,13 @@ bool DrawHearthButton(sf::RenderTarget& target, GameContext& ctx, const AssetPac
 void DrawHearthProgress(sf::RenderTarget& target, const AssetPack& assets,
                         const sf::FloatRect& bounds, float ratio,
                         sf::Color fillTint = sf::Color::White);
+void BeginUiClipViewport(sf::RenderTarget& target, const GameContext& ctx, const sf::FloatRect& clipRect);
+void EndUiClipViewport(sf::RenderTarget& target, const GameContext& ctx);
+void DrawFoodIcon(sf::RenderTarget& target, const AssetPack& assets, int foodIdx, float x, float y, float size);
+void DrawCoachMarkSpotlight(sf::RenderTarget& target, GameContext& ctx, const AssetPack& assets,
+                            const AudioBank& audio, const sf::FloatRect& holeRect,
+                            const std::string& title, const std::string& hint, int spotlightBit = -1);
+const char* KeyToShortName(sf::Keyboard::Key key);
 
 // Onboarding, Portrait & Story UI primitives
 void DrawCheckerboardBackdrop(sf::RenderTarget& target, float width, float height, float animTime);

@@ -160,7 +160,7 @@ void PreparePromotionCutscene(GameContext& ctx, int newChapter, bool isGrandFina
             cs.quoteSpeaker = spName;
             cs.quotePortraitId = 11;
             cs.quotePortraitExpr = 1;
-            cs.quoteText = fmt::format("We actually made it past our first month with room to breathe, {}! I'm proud of you.", pName);
+            cs.quoteText = fmt::format("We made it through our first big milestone stretch with room to breathe, {}! I'm so proud of you.", pName);
             break;
         case 3:
             cs.badge = "CHAPTER 2 CLEARED  //  PROMOTION!";
@@ -584,7 +584,7 @@ void BeginEndOfDaySettlement(GameContext& ctx, const AudioBank& audio, bool from
     const std::string pName = ctx.profile.playerName.empty() ? "Alex" : ctx.profile.playerName;
     if (earlyIdleSkip) {
         d.mayaExpr = 0;
-        d.mayaReaction = fmt::format("Taking a quiet rest day, {}? Sleep tight — tomorrow starts fresh and bright!", pName);
+        d.mayaReaction = fmt::format("Taking a quiet rest day, {}? Sleep tight - tomorrow starts fresh and bright!", pName);
     } else if (camp.mortgagePaidOff && d.dayNumber == ctx.economy.dayNumber && d.dailyGrade == 'S') {
         d.mayaExpr = 1;
         d.mayaReaction = fmt::format("Zero rent, S-Rank uptime, and we're smiling under our own roof. Best day yet, {}!", pName);
@@ -786,13 +786,13 @@ ChapterStatusView EvaluateChapterStatus(const GameContext& ctx) {
     if (ch == 1) {
         v.title = "Chapter 1: Keeping the Lights On";
         v.climaxName = "Local News Spotlight Surge";
-        v.goals[0] = {"Complete 1 AI Workload Contract", ctx.progression.contractsCompleted >= 1};
+        v.goals[0] = {"Reach Day 3+ & Complete 2 AI Contracts", ctx.economy.dayNumber >= 3 && ctx.progression.contractsCompleted >= 2};
         v.goals[1] = {"Pay Home Rent on time (or own home)", ctx.progression.rentsPaidOnTime >= 1 || ctx.campaign.mortgagePaidOff};
-        v.goals[2] = {"Reach 65+ TOK/s peak server output", ctx.progression.maxThroughputTok >= 65.0f};
+        v.goals[2] = {"Reach 75+ TOK/s peak server output", ctx.progression.maxThroughputTok >= 75.0f};
     } else if (ch == 2) {
         v.title = "Chapter 2: The Midnight Spike";
         v.climaxName = "CodePilot Launch Rush";
-        v.goals[0] = {"Unlock Compute Cluster C2", ctx.server.clusters[1].unlocked};
+        v.goals[0] = {"Unlock Compute Cluster C2 (Day 5+)", ctx.server.clusters[1].unlocked && ctx.economy.dayNumber >= 5};
         v.goals[1] = {"Repel Zero-Day Vex (Counter-Hack)", ctx.server.hackerAttacksDefended >= 1};
         v.goals[2] = {"Upgrade Home Tier 2 OR Maya Heart Lv2",
                       ctx.economy.homeUpgradeTier >= 2 || GetNpcHeartLevel(ctx, NpcBondId::MAYA) >= 2};

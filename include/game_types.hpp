@@ -520,12 +520,13 @@ struct WorldState {
     std::vector<AmbientCritter> critters;
 
     // Dynamic Day/Night Cycle & Weather Atmosphere (coupled to Server Thermal/PSU & Shaders)
-    // Exact 5 IRL minutes (300s) for a full 24-hour in-game day!
-    static constexpr float DAY_DURATION_SEC = 300.0f;
+    // Exact 5 IRL minutes (300s) for a full 16-hour waking workday (07:00 AM -> 11:00 PM @ 18.75s/hr -> 450s/24h)!
+    static constexpr float WAKING_DAY_SEC = 300.0f;
+    static constexpr float DAY_DURATION_SEC = 450.0f;
     enum class WeatherKind : int { CLEAR = 0, RAIN = 1, HEATWAVE = 2, GRID_STORM = 3 };
-    float timeOfDay01 = 0.34f; // 0.0=midnight, 0.25=6AM, 0.50=noon, 0.75=6PM; starts at crisp 8:10 AM
+    float timeOfDay01 = 7.0f / 24.0f; // Starts at peaceful 07:00 AM morning!
     WeatherKind weather = WeatherKind::CLEAR;
-    float weatherTimer = 135.0f;
+    float weatherTimer = 190.0f;
     float weatherRainBlend = 0.0f;
     float weatherHeatBlend = 0.0f;
     float lightningFlash = 0.0f;
@@ -539,6 +540,15 @@ struct WorldState {
     // Daily one-time bonuses for interactive world props & buildings (reset each new day / midnight)
     // bit0=HouseB, bit1=HouseC, bit2=TechLoft, bit3=ClinicBed2, bit4=MedCab, bit5=PharmCab, bit6=RecycleBin, bit7=PlantCare, bit8=ShopBench
     uint32_t dailyPropUsedMask = 0u;
+
+    // Animated Courier Delivery Van & Drop-Mat Arrival Juice
+    bool courierActive = false;
+    int courierPhase = 0; // 0=arriving to bay, 1=parked unloading, 2=departing
+    float courierTimer = 0.0f;
+    sf::Vector2f courierPos = {0.0f, 0.0f};
+    FacingDir courierDir = FacingDir::WEST;
+    std::string courierCargoLabel;
+    float crateDropBounceTimer = 0.0f;
 
     // World events / feedback
     float cameraShake = 0.0f;
@@ -864,7 +874,7 @@ struct TechnicianState {
     InteractAction activeTaskAction = InteractAction::NONE;
     int activeTaskTargetId = -1;
 
-    // Interactive Seating State (Benches, Couches, Booths, Patio Tables, Chairs, Gazebo)
+    // Interactive Seating & Expressive Character Animation State
     bool isSeated = false;
     sf::Vector2f preSitPos = {0.0f, 0.0f};
     sf::Vector2f sitAnchorPos = {0.0f, 0.0f};
@@ -872,6 +882,8 @@ struct TechnicianState {
     float sitParticleTimer = 0.0f;
     float sitComfortRate = 1.0f;
     std::string seatedSpotName;
+    float eatEmoteTimer = 0.0f;   // Cozy sipping/eating animation on Row 3 cols 0-1
+    float happyEmoteTimer = 0.0f; // Joyful hop animation on Row 3 cols 2-3
 };
 
 struct FamilyMessage {
@@ -889,7 +901,7 @@ struct EconomyState {
     float salaryRateFraction = 0.22f; // 22% owner revenue share draw on shift cycle
     double shiftRevenueAccum = 0.0;   // Tracks gross Company revenue earned during current shift
     float shiftTimer = 0.0f;
-    float shiftPeriodSec = 90.0f;     // 90s shift (3 shifts = 270s day on Mid)
+    float shiftPeriodSec = 150.0f;    // 2 calm shifts per 5-minute IRL waking day!
     int shiftActionCount = 0;         // Performance pay gate: 0 actions = $0 shift paycheck!
     float shiftPerformanceScore = 0.0f; // 0..100 live performance meter (F/D/C/B/A/S)
     char lastShiftGrade = '-';
@@ -903,7 +915,7 @@ struct EconomyState {
     float familyHappiness = 82.0f;
     float rentDueAmount = 80.0f;
     float lateRentFees = 0.0f;     // Compounding +$25 penalty when rent goes overdue!
-    float rentTimerSec = 360.0f;
+    float rentTimerSec = 780.0f;
     bool rentOverdue = false;
     int homeUpgradeTier = 1; // 1..4
     int groceriesStock = 2;
@@ -989,12 +1001,12 @@ struct DifficultySpec {
 
 inline const DifficultySpec& GetDifficultySpec(DifficultyLevel diff) {
     static constexpr std::array<DifficultySpec, 3> kSpecs = {{
-        {DifficultyLevel::JUNIOR, "Junior", "JUNIOR", "Relaxed bills & forgiving fines",
-         520.0, 240.0, 1.20f, 0.85f,  60.0f, 420.0f, 0.70f, 0.65f, 0.90f, 20.0, 30.0, 0.55f, 0.65f},
-        {DifficultyLevel::MID,    "Mid",    "MID",    "Real bills, prereqs & SLA fines",
-         420.0, 180.0, 1.00f, 1.00f,  80.0f, 360.0f, 1.00f, 1.00f, 1.00f, 35.0, 24.0, 1.00f, 1.00f},
-        {DifficultyLevel::SENIOR, "Senior", "SENIOR", "Hardcore OpEx, burnout & brutal SLA",
-         320.0, 135.0, 0.90f, 1.18f, 105.0f, 300.0f, 1.30f, 1.40f, 1.12f, 55.0, 18.0, 1.45f, 1.40f}
+        {DifficultyLevel::JUNIOR, "Junior", "JUNIOR", "Cozy slow pace & forgiving bills",
+         540.0, 260.0, 1.22f, 0.85f,  60.0f, 900.0f, 0.48f, 0.45f, 0.84f, 18.0, 34.0, 0.45f, 0.55f},
+        {DifficultyLevel::MID,    "Mid",    "MID",    "Calm cozy career & steady bills",
+         440.0, 200.0, 1.02f, 1.00f,  80.0f, 780.0f, 0.68f, 0.72f, 0.95f, 30.0, 28.0, 0.80f, 0.82f},
+        {DifficultyLevel::SENIOR, "Senior", "SENIOR", "Serious Ops, heat & strict SLA",
+         330.0, 145.0, 0.92f, 1.18f, 110.0f, 540.0f, 1.15f, 1.35f, 1.14f, 55.0, 20.0, 1.45f, 1.35f}
     }};
     const int idx = (diff == DifficultyLevel::JUNIOR) ? 0 : (diff == DifficultyLevel::SENIOR ? 2 : 1);
     return kSpecs[static_cast<size_t>(idx)];
@@ -1073,12 +1085,30 @@ inline std::string FormatSpouseText(const PlayerProfile& profile, std::string te
     return text;
 }
 
+struct KeyBindings {
+    sf::Keyboard::Key moveUp = sf::Keyboard::Key::W;
+    sf::Keyboard::Key moveDown = sf::Keyboard::Key::S;
+    sf::Keyboard::Key moveLeft = sf::Keyboard::Key::A;
+    sf::Keyboard::Key moveRight = sf::Keyboard::Key::D;
+    sf::Keyboard::Key interact = sf::Keyboard::Key::E;
+    sf::Keyboard::Key sprint = sf::Keyboard::Key::LShift;
+    sf::Keyboard::Key openMap = sf::Keyboard::Key::M;
+    sf::Keyboard::Key openPhone = sf::Keyboard::Key::P;
+    sf::Keyboard::Key openGoals = sf::Keyboard::Key::J;
+    sf::Keyboard::Key openGear = sf::Keyboard::Key::G;
+    sf::Keyboard::Key openTrophies = sf::Keyboard::Key::T;
+    sf::Keyboard::Key openPause = sf::Keyboard::Key::Escape;
+};
+
 struct SettingsState {
-    float bgmVolume = 0.65f;
+    float bgmVolume = 0.55f;
     float sfxVolume = 0.85f;
     bool autoAdvanceStory = false;
     bool tutorialChatsEnabled = true;
-    bool storyWaitForConfirm = true; // Story cards wait calmly for [Space] / Continue -> instead of auto-vanishing!
+    bool tutorialSpotlightsEnabled = true;
+    bool storyWaitForConfirm = true; // Strictly enforced on NPC story cards!
+    float scrollSensitivity = 1.0f;
+    KeyBindings keys{};
 };
 
 struct SaveSummary {
@@ -1150,7 +1180,9 @@ enum class ActiveModal : int {
     MOD_DRAFT,
     DILEMMA,
     CHAPTER_FINALE,
-    HOME_BED_REST
+    HOME_BED_REST,
+    TOWN_MAP,
+    CONTROL_SETTINGS
 };
 
 // ============================================================================
@@ -1360,10 +1392,11 @@ struct StoryChatEntry {
     std::string badgeTitle;   // e.g. "TUTORIAL TIP" or "ACHIEVEMENT!"
     std::string speaker;
     std::string text;
-    int portraitId = 0;       // 0..5 = player char, 10=Boss, 11=Maya, 12=Dr.Vance, 13=Sam
+    int portraitId = 0;       // 0..5 = player char, 10=Boss, 11=Maya, 12=Dr.Vance, 13=Sam, 14=Vex, -2=Bit
     int portraitExpr = 0;     // 0=neutral, 1=happy, 2=surprised
     bool isAchievement = false;
     float durationSec = 10.5f;
+    std::string contextKey;   // Validates relevance before showing (auto-prunes stale/out-of-sync cards!)
 };
 
 struct AchievementBannerState {
@@ -1445,6 +1478,42 @@ struct UiState {
     bool returnToPauseMenu = false;
     bool blockModalInputThisFrame = false;
     std::vector<sf::FloatRect> hudExclusionRects;
+
+    // v4.0 Readable Stacked Notification Feed (never overwrites concurrent alerts/deliveries!)
+    struct NotificationCard {
+        std::string title;
+        std::string detail;
+        sf::Color accent = TextureStyleSpec::SCHEM_GREEN;
+        int iconKind = 0; // 0=info, 1=delivery, 2=coin, 3=warning, 4=heart, 5=alert
+        float life = 4.2f;
+        float maxLife = 4.2f;
+        float slideAnim01 = 0.0f;
+    };
+    std::vector<NotificationCard> notifications;
+
+    // v4.0 Family Phone Scrollable Viewport State
+    float phoneScrollY = 0.0f;
+    float phoneMaxScrollY = 0.0f;
+    bool phoneDraggingScroll = false;
+
+    // v4.0 Interactive Town Map Custom Pin State
+    bool mapPinActive = false;
+    sf::Vector2f mapPinWorldPos = {0.0f, 0.0f};
+    std::string mapPinLabel;
+
+    // v4.0 Rebindable Control Settings Capture State (-1 = none, 0..11 = action slot)
+    int rebindingActionIdx = -1;
+
+    // v4.0 Interactive Coach Mark / Spotlight Tutorial Overlay
+    struct SpotlightOverlay {
+        bool active = false;
+        sf::FloatRect targetScreenRect{};
+        std::string title;
+        std::string hint;
+        std::string stepKey;
+    };
+    SpotlightOverlay activeSpotlight{};
+    uint32_t dismissedSpotlightsMask = 0u;
 };
 
 // ============================================================================

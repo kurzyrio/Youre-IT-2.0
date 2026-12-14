@@ -1,86 +1,105 @@
 #pragma once
 
 #include "game_types.hpp"
+#include <SFML/Audio/Music.hpp>
 #include <SFML/Audio/Sound.hpp>
 #include <SFML/Audio/SoundBuffer.hpp>
 #include <deque>
+#include <memory>
 #include <optional>
 #include <random>
+#include <string>
+#include <vector>
 
 namespace yit {
 
+struct SfxPool {
+    std::vector<sf::SoundBuffer> variants;
+    mutable size_t lastIdx = 0;
+
+    bool empty() const { return variants.empty(); }
+};
+
+enum class MusicMood : int {
+    NONE = 0,
+    TITLE = 1,
+    TOWN_COZY = 2,
+    DATACENTER_FOCUS = 3,
+    CRISIS = 4
+};
+
 struct AudioBank {
-    sf::SoundBuffer bufClick;
-    sf::SoundBuffer bufCoin;
-    sf::SoundBuffer bufDoor;
-    sf::SoundBuffer bufImpact;
-    sf::SoundBuffer bufAlert;
-    sf::SoundBuffer bufBreaker;
-    sf::SoundBuffer bufRepair;
-    sf::SoundBuffer bufFootstepTile;
-    sf::SoundBuffer bufFootstepWood;
-    sf::SoundBuffer bufFootstepOutdoor;
-    sf::SoundBuffer bufVending;
-    sf::SoundBuffer bufHeal;
-    sf::SoundBuffer bufRackOpen;
+    // sfx-skill exported 16-bit 48 kHz WAV variant pools (warm tactile cozy foley)
+    SfxPool sfxClick;
+    SfxPool sfxType;
+    SfxPool sfxSlot;
+    SfxPool sfxModalOpen;
+    SfxPool sfxModalClose;
+    SfxPool sfxError;
+    SfxPool sfxSwitchChar;
+    SfxPool sfxCoin;
+    SfxPool sfxCashRegister;
+    SfxPool sfxQuestStep;
+    SfxPool sfxQuestComplete;
+    SfxPool sfxFanfare;
+    SfxPool sfxStepTile;
+    SfxPool sfxStepWood;
+    SfxPool sfxStepOutdoor;
+    SfxPool sfxDoor;
+    SfxPool sfxSit;
+    SfxPool sfxImpact;
+    SfxPool sfxDelivery;
+    SfxPool sfxRackOpen;
+    SfxPool sfxBreaker;
+    SfxPool sfxRepair;
+    SfxPool sfxCircuitSnap;
+    SfxPool sfxAirBlast;
+    SfxPool sfxPasteSquirt;
+    SfxPool sfxCyberZap;
+    SfxPool sfxAlert;
+    SfxPool sfxTicketPing;
+    SfxPool sfxHackerAlert;
+    SfxPool sfxVending;
+    SfxPool sfxHeal;
+    SfxPool sfxBagPickup;
+    SfxPool sfxEatCrunch;
+    SfxPool sfxDrinkSip;
+    SfxPool sfxSizzle;
+    SfxPool sfxSprintBurst;
+    SfxPool sfxWaterSplash;
+    SfxPool sfxCatPurr;
+    SfxPool sfxCatMrrp;
+    SfxPool sfxCarHorn;
+    SfxPool sfxBoing;
+    SfxPool sfxBonk;
+    SfxPool sfxPrinterJam;
+    SfxPool sfxSadTrombone;
+
+    // Seamless stereo ambience loops (sfx-skill)
     sf::SoundBuffer bufFanHum;
-    sf::SoundBuffer bufTitleBgm;
-    sf::SoundBuffer bufIntroBgm;
-    sf::SoundBuffer bufFanfare;
-    sf::SoundBuffer bufTypeBlip;
-    sf::SoundBuffer bufSwitchChar;
-    sf::SoundBuffer bufHackerAlert;
-    sf::SoundBuffer bufAirBlast;
-    sf::SoundBuffer bufCircuitSnap;
-    sf::SoundBuffer bufCyberZap;
-    sf::SoundBuffer bufSprintBurst;
-    sf::SoundBuffer bufCatPurr;
-    sf::SoundBuffer bufWaterSplash;
-    sf::SoundBuffer bufPasteSquirt;
-    sf::SoundBuffer bufSizzle;
-    sf::SoundBuffer bufTicketPing;
-    sf::SoundBuffer bufPlayBgm;
-    sf::SoundBuffer bufBreachBgm;
     sf::SoundBuffer bufRainLoop;
 
-    // v2.9 Tactile Missions, Inventory & UI SFX Suite
-    sf::SoundBuffer bufQuestStep;
-    sf::SoundBuffer bufQuestComplete;
-    sf::SoundBuffer bufBagPickup;
-    sf::SoundBuffer bufSlotSwitch;
-    sf::SoundBuffer bufEatCrunch;
-    sf::SoundBuffer bufDrinkSip;
-    sf::SoundBuffer bufCashRegister;
-    sf::SoundBuffer bufErrorBuzz;
-    sf::SoundBuffer bufModalOpen;
-    sf::SoundBuffer bufModalClose;
-
-    // v3.1 Procedural Comedy & Living-World SFX Suite
-    sf::SoundBuffer bufCarHorn;
-    sf::SoundBuffer bufBoing;
-    sf::SoundBuffer bufBonk;
-    sf::SoundBuffer bufPrinterJam;
-    sf::SoundBuffer bufSadTrombone;
-    sf::SoundBuffer bufCatMrrp;
-
-    // Polyphonic voice pool (deque avoids moving active sf::Sound handles on push_back)
+    // Polyphonic voice pool + persistent ambient voices
     mutable std::deque<sf::Sound> activeVoices;
     mutable std::mt19937 pitchRng{0x51A7F00Du};
     std::optional<sf::Sound> fanHumVoice;
-    std::optional<sf::Sound> titleBgmVoice;
-    std::optional<sf::Sound> introBgmVoice;
-    std::optional<sf::Sound> playBgmVoice;
-    std::optional<sf::Sound> breachBgmVoice;
     std::optional<sf::Sound> rainVoice;
 
+    // 4 Mood-distinct streaming stereo BGM tracks with hard/clean cut transitions
+    std::unique_ptr<sf::Music> musicTitle;
+    std::unique_ptr<sf::Music> musicTown;
+    std::unique_ptr<sf::Music> musicDatacenter;
+    std::unique_ptr<sf::Music> musicCrisis;
+
+    MusicMood activeMood = MusicMood::NONE;
+    MusicMood pendingMood = MusicMood::NONE;
+    float musicFadeVol = 0.0f;
+    bool musicCuttingOut = false;
+
     float fanHumVol = 0.0f;
-    float titleBgmCurVol = 0.0f;
-    float introBgmCurVol = 0.0f;
-    float playBgmCurVol = 0.0f;
-    float breachBgmCurVol = 0.0f;
     float rainCurVol = 0.0f;
     float sfxGain = 0.85f;
-    float bgmGain = 0.65f;
+    float bgmGain = 0.55f;
     bool initialized = false;
 
     void Init();
@@ -88,7 +107,9 @@ struct AudioBank {
     void PlayClick() const;
     void PlayCoin() const;
     void PlayDoor() const;
+    void PlaySit() const;
     void PlayImpact() const;
+    void PlayDeliveryArrive() const;
     void PlayAlert() const;
     void PlayBreaker() const;
     void PlayRepair() const;
@@ -128,14 +149,18 @@ struct AudioBank {
     void PlayPrinterJam() const;
     void PlaySadTrombone() const;
     void PlayCatMrrp() const;
-    void UpdateDatacenterHum(bool inDatacenter, bool breakerTripped, float fanRpmRatio, float dt);
+
+    void UpdateDatacenterHum(bool inDatacenter, bool breakerTripped, float fanRpmRatio, float dt,
+                             bool paused = false);
     void UpdateMusic(AppScreen screen, float bgmVolume01, float sfxVolume01, float dt,
-                     bool breachActive = false, bool inHome = false, bool isRaining = false,
+                     bool breachActive = false, bool inDatacenter = false, bool isRaining = false,
                      bool paused = false, bool windowFocused = true);
 
 private:
+    void PlayPool(const SfxPool& pool, float pitchMin, float pitchMax, float volume01) const;
     void PlayBuffer(const sf::SoundBuffer& buf, float pitch, float volume01) const;
     float NextPitchJitter(float minP, float maxP) const;
+    sf::Music* GetMusicForMood(MusicMood mood) const;
 };
 
 } // namespace yit

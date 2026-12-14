@@ -18,6 +18,7 @@ qa_*.png
 
 # Non-essential development, tooling, art pipeline & documentation
 /art/
+/audio_design/
 /tools/
 /docs/
 GEMINI.md

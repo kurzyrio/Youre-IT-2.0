@@ -26,13 +26,48 @@ bool SpendPersonal(GameContext& ctx, double cost, const AudioBank& audio) {
 
 void PushFamilyMsg(EconomyState& econ, const std::string& sender, const std::string& text, bool positive) {
     econ.messages.push_back({sender, text, positive});
-    if (econ.messages.size() > 8) {
+    if (econ.messages.size() > 28) {
         econ.messages.erase(econ.messages.begin());
     }
     econ.unreadPhoneAlert = true;
 }
 
 } // namespace
+
+void PushNotification(GameContext& ctx, const std::string& title, const std::string& detail,
+                      sf::Color accent, int iconKind, float durationSec) {
+    if (title.empty()) return;
+    // Deduplicate identical active top headline to avoid spam
+    for (auto& n : ctx.ui.notifications) {
+        if (n.title == title && n.detail == detail) {
+            n.life = std::max(n.life, durationSec);
+            n.maxLife = std::max(n.maxLife, durationSec);
+            return;
+        }
+    }
+    UiState::NotificationCard card;
+    card.title = title;
+    card.detail = detail;
+    card.accent = accent;
+    card.iconKind = iconKind;
+    card.life = durationSec;
+    card.maxLife = durationSec;
+    card.slideAnim01 = 0.0f;
+    ctx.ui.notifications.push_back(std::move(card));
+    if (ctx.ui.notifications.size() > 4u) {
+        ctx.ui.notifications.erase(ctx.ui.notifications.begin());
+    }
+}
+
+void TriggerCourierDelivery(GameContext& ctx, const std::string& label) {
+    const float T = static_cast<float>(TextureStyleSpec::TILE_SIZE);
+    ctx.world.courierActive = true;
+    ctx.world.courierPhase = 0;
+    ctx.world.courierTimer = 0.0f;
+    ctx.world.courierPos = {28.5f * T, 26.85f * T};
+    ctx.world.courierDir = FacingDir::WEST;
+    ctx.world.courierCargoLabel = label;
+}
 
 void RecomputeMoodAndModifiers(TechnicianState& tech, const EconomyState& econ, int characterId, int spouseId) {
     if (tech.mood >= 70.0f) {
@@ -184,6 +219,7 @@ void ApplyCharacterStartingPerk(GameContext& ctx) {
     ctx.economy.rentDueAmount = diff.rentAmount;
     ctx.economy.lateRentFees = 0.0f;
     ctx.economy.rentTimerSec = diff.rentPeriodSec;
+    ctx.economy.shiftTimer = 0.0f;
     ctx.economy.shiftRevenueAccum = 0.0;
     ctx.economy.shiftActionCount = 0;
     ctx.economy.shiftPerformanceScore = 0.0f;
@@ -215,14 +251,14 @@ void ApplyCharacterStartingPerk(GameContext& ctx) {
 
 void InitLifeSim(TechnicianState& tech, EconomyState& econ) {
     tech = TechnicianState{};
-    tech.pos = {19.5f * TextureStyleSpec::TILE_SIZE, 22.4f * TextureStyleSpec::TILE_SIZE};
+    tech.pos = {17.5f * TextureStyleSpec::TILE_SIZE, 19.0f * TextureStyleSpec::TILE_SIZE};
     tech.facing = FacingDir::NORTH;
     tech.inventory[0] = {InventoryItemKind::ICED_ESPRESSO, 1};
     tech.selectedInvSlot = 0;
 
     econ = EconomyState{};
     econ.messages.clear();
-    PushFamilyMsg(econ, "Maya", "Have a great first shift at the Datacenter! Call home [M] anytime.", true);
+    PushFamilyMsg(econ, "Maya", "Have a cozy first shift at the Datacenter! Open Phone [P] anytime.", true);
     econ.unreadPhoneAlert = false;
 
     RecomputeMoodAndModifiers(tech, econ, 0);
@@ -616,14 +652,17 @@ void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt) {
         }
     }
 
-    // Fair, unhurried survival needs drain scaled cleanly by difficulty, archetype & spouse perk
+    // Calm, cozy survival needs drain scaled cleanly by difficulty, archetype & spouse perk
+    // (Slow & enjoyable on Junior/Mid; genuinely demanding on Senior!)
     const auto& diff = GetDifficultySpec(ctx.profile.difficulty);
     const auto& arch = GetCharacterArchetypes()[static_cast<size_t>(std::clamp(ctx.profile.characterId, 0, 5))];
     const auto& spArch = GetSpouseArchetype(ctx.profile.spouseId);
     econ.bossPepCooldown = std::max(0.0f, econ.bossPepCooldown - dt);
+    if (tech.eatEmoteTimer > 0.0f) tech.eatEmoteTimer = std::max(0.0f, tech.eatEmoteTimer - dt);
+    if (tech.happyEmoteTimer > 0.0f) tech.happyEmoteTimer = std::max(0.0f, tech.happyEmoteTimer - dt);
     const float moveDrain = tech.isSeated ? 0.0f
-                                          : ((tech.isMoving ? 0.26f : 0.11f) * arch.energyDrainMult * diff.needsDrainMult);
-    tech.hunger = std::max(0.0f, tech.hunger - 0.13f * diff.needsDrainMult * spArch.hungerDrainMult * dt);
+                                          : ((tech.isMoving ? 0.19f : 0.07f) * arch.energyDrainMult * diff.needsDrainMult);
+    tech.hunger = std::max(0.0f, tech.hunger - 0.095f * diff.needsDrainMult * spArch.hungerDrainMult * dt);
     tech.energy = std::max(0.0f, tech.energy - moveDrain * dt);
 
     // Interactive Seating Recovery (Benches, Couches, Booths, Chairs, Cafe Patio Tables, Gazebo)
@@ -794,8 +833,11 @@ void UpdateLifeSim(GameContext& ctx, const AudioBank& audio, float dt) {
                 econ.rentOverdue = true;
                 econ.familyHappiness = std::max(0.0f, econ.familyHappiness - 8.0f);
                 PushFamilyMsg(econ, GetSpouseDisplayName(ctx.profile),
-                              fmt::format("Rent & Utilities (${:.0f} Pers) are due! Open Family Panel [M].", econ.rentDueAmount),
+                              fmt::format("Rent & Utilities (${:.0f} Pers) are due! Open Family Phone [P].", econ.rentDueAmount),
                               false);
+                PushNotification(ctx, "Rent & Utilities Due",
+                                 fmt::format("${:.0f} Pers due - open Family Phone [P]", econ.rentDueAmount),
+                                 TextureStyleSpec::SCHEM_AMBER, 3, 5.0f);
                 audio.PlayAlert();
             } else {
                 // Compounding +$25 late fee when overdue rent goes unpaid!
@@ -1018,6 +1060,7 @@ bool UseInventorySlot(GameContext& ctx, int slotIdx, const AudioBank& audio) {
         }
         if (sp.isDrink) audio.PlayDrinkSip();
         else audio.PlayEatCrunch();
+        ctx.tech.eatEmoteTimer = 1.6f;
         if (sp.speedBoostSec > 0.0f) {
             RegisterCaffeineIntake(ctx, sp.speedBoostSec, audio);
         }
@@ -1343,19 +1386,21 @@ bool BuyHardwareCrateDelivery(GameContext& ctx, const AudioBank& audio) {
         return false;
     }
     ctx.economy.companyMoney -= cratePrice;
-    const float eta = (GetNpcHeartLevel(ctx, NpcBondId::MERCHANTS) >= 3) ? 1.5f : 3.0f;
+    const float eta = (GetNpcHeartLevel(ctx, NpcBondId::MERCHANTS) >= 3) ? 2.8f : 4.5f;
+    const int targetCl = std::clamp(ctx.server.selectedClusterIdx, 0, 2);
     ctx.server.inTransitOrders.push_back({
         PendingUpgradeKind::INSTALL_CRATE,
-        std::clamp(ctx.server.selectedClusterIdx, 0, 2),
+        targetCl,
         "Bulk Server Core Crate",
         eta
     });
+    TriggerCourierDelivery(ctx, "Bulk Server Core Crate");
     RecordPlayerAction(ctx, 10.0f);
     AddNpcBondXp(ctx, NpcBondId::MERCHANTS, 14, audio);
     audio.PlayCoin();
-    ctx.ui.toastText = fmt::format("Dispatched Core Crate (${:.0f} Corp) -> Arriving at Drop Mat in {:.1f}s!", cratePrice, eta);
-    ctx.ui.toastColor = TextureStyleSpec::SCHEM_BLUE;
-    ctx.ui.toastTimer = 3.4f;
+    PushNotification(ctx, "Crate Dispatched",
+                     fmt::format("Core Crate (${:.0f} Corp) -> ETA {:.0f}s to Drop Mat", cratePrice, eta),
+                     TextureStyleSpec::SCHEM_BLUE, 1, 4.0f);
     return true;
 }
 
@@ -2107,9 +2152,9 @@ bool TryUseWishingFountain(GameContext& ctx, const AudioBank& audio) {
     if (!SpendPersonal(ctx, 1.0, audio)) return false;
     ctx.world.fountainCooldown = 35.0f;
     audio.PlayWaterSplash();
-    SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {58.0f * 32.0f, 47.0f * 32.0f},
+    SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {41.0f * 32.0f, 41.5f * 32.0f},
                            WorldState::ParticleKind::COIN, 2);
-    SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {58.0f * 32.0f, 46.5f * 32.0f},
+    SpawnFloatingParticles(ctx.world, ctx.world.activeScene, {41.0f * 32.0f, 41.0f * 32.0f},
                            WorldState::ParticleKind::SPARKLE, 5);
 
     const int roll = static_cast<int>(ctx.simTime * 19.0 + ctx.economy.dayNumber * 5) % 3;
@@ -2142,10 +2187,10 @@ bool TryUseWishingFountain(GameContext& ctx, const AudioBank& audio) {
 bool RideMetroBus(GameContext& ctx, int stopIdx, const AudioBank& audio) {
     struct StopSpec { const char* name; sf::Vector2f tilePos; };
     static constexpr StopSpec kStops[4] = {
-        {"NW Tech & Hardware Campus",       {19.5f, 22.4f}},
-        {"NE Maplewood Family Home",        {56.5f, 20.4f}},
-        {"SW ByteMart, Cafe & Bus Hub",     {37.5f, 39.4f}},
-        {"SE Grand Fountain Park & Clinic", {65.5f, 48.0f}}
+        {"NW Tech Courtyard & Hardware",     {23.5f, 24.4f}},
+        {"NE Maplewood Family Home",         {64.5f, 24.4f}},
+        {"SW Market Square & Bistro Cafe",   {15.5f, 47.4f}},
+        {"SE Wellness Park & Urgent Care",   {66.5f, 43.2f}}
     };
     if (stopIdx < 0 || stopIdx >= 4) return false;
     if (!SpendPersonal(ctx, 3.0, audio)) return false;
@@ -2225,10 +2270,11 @@ bool PetServerCat(GameContext& ctx, const AudioBank& audio) {
         "Bit inspects your lanyard, approves your uptime, and demands extra chin scratches.",
         "Mew! Bit chased a stray dust bunny away from the breakroom espresso bar."
     };
-    ctx.ui.dialogueSpeaker = "Bit (Server Cat)";
-    ctx.ui.dialogueText = kCatLines[ctx.tech.catPetsCount % 4];
-    ctx.ui.dialoguePortraitId = -2;
-    ctx.ui.dialogueTimer = 3.8f;
+    SpawnWorldSpeechBubble(ctx.world, ctx.world.activeScene, {catPos.x, catPos.y - 18.0f},
+                           "PURRR... *HAPPY BLINK*", 2.8f, {255, 244, 232, 255}, TextureStyleSpec::SCHEM_AMBER);
+    PushNotification(ctx, "Bit the Server Cat", kCatLines[ctx.tech.catPetsCount % 4],
+                     {255, 168, 206, 255}, 4, 4.0f);
+    ctx.tech.happyEmoteTimer = 1.2f;
     NotifyCatPetted(ctx, audio);
     return true;
 }
@@ -2443,6 +2489,7 @@ void InteractWithWorldProp(GameContext& ctx, const PropEntity& prop, const Audio
         ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 6.0f);
         ctx.tech.stressNoise = std::max(0.0f, ctx.tech.stressNoise - 14.0f);
         ctx.tech.stamina = ctx.tech.maxStamina;
+        ctx.tech.eatEmoteTimer = 1.25f;
         if (ctx.world.activeScene == SceneId::INTERIOR_HOME) {
             RecordHomeVisitHarmony(ctx, audio, true);
         }
@@ -2491,55 +2538,49 @@ void InteractWithWorldProp(GameContext& ctx, const PropEntity& prop, const Audio
             if (prop.pos.x > 7.5f * 32.0f) {
                 // Bedroom Bedside Journal -> live career reflection & tomorrow preview!
                 const auto& nextFc = GetForecastSpec(ctx.campaign.tomorrowForecast);
-                ctx.ui.dialogueSpeaker = "Bedside Journal";
-                ctx.ui.dialogueText = fmt::format(
-                    "Day {} (Streak {}) | All-Time Peak: {:.0f} TOK/s | Contracts: {}. Tomorrow's forecast looks like '{}'!",
-                    ctx.economy.dayNumber, ctx.campaign.dayStreakCount + 1,
-                    std::max(ctx.campaign.allTimePeakTokPerSec, ctx.campaign.today.peakTokPerSec),
-                    ctx.progression.contractsCompleted, nextFc.headline);
-                ctx.ui.dialoguePortraitId = std::clamp(ctx.profile.characterId, 0, 5);
-                ctx.ui.dialoguePortraitExpr = 1;
-                ctx.ui.dialogueTimer = 5.2f;
+                ShowSyncedNpcDialogue(
+                    ctx, "Bedside Journal",
+                    fmt::format(
+                        "Day {} (Streak {}) | All-Time Peak: {:.0f} TOK/s | Contracts: {}. Tomorrow's forecast looks like '{}'!",
+                        ctx.economy.dayNumber, ctx.campaign.dayStreakCount + 1,
+                        std::max(ctx.campaign.allTimePeakTokPerSec, ctx.campaign.today.peakTokPerSec),
+                        ctx.progression.contractsCompleted, nextFc.headline),
+                    std::clamp(ctx.profile.characterId, 0, 5), 1, "JOURNAL", "scene:home");
             } else {
                 const std::string spName = GetSpouseDisplayName(ctx.profile);
                 static constexpr const char* kSpouseBooks[4] = {
-                    "Watercolor Maplewood Sketchbook — full of warm portraits of the datacenter and park!",
-                    "Wok & Ramen Mastery — sticky notes on every recipe for late-night shift dinners!",
-                    "Maplewood Herb & Sourdough Almanac — pressed cherry blossoms tucked between the pages!",
-                    "Home-Lab Linux & Retro Shader Zines — dog-eared margins full of overclock diagrams!"
+                    "Watercolor Maplewood Sketchbook - full of warm portraits of the datacenter and canal!",
+                    "Wok & Ramen Mastery - sticky notes on every recipe for late-night shift dinners!",
+                    "Maplewood Herb & Sourdough Almanac - pressed cherry blossoms tucked between the pages!",
+                    "Home-Lab Linux & Retro Shader Zines - dog-eared margins full of overclock diagrams!"
                 };
-                ctx.ui.dialogueSpeaker = fmt::format("{}'s Bookshelf", spName);
-                ctx.ui.dialogueText = kSpouseBooks[std::clamp(ctx.profile.spouseId, 0, 3)];
-                ctx.ui.dialoguePortraitId = 11;
-                ctx.ui.dialoguePortraitExpr = 1;
-                ctx.ui.dialogueTimer = 4.6f;
+                ShowSyncedNpcDialogue(ctx, fmt::format("{}'s Bookshelf", spName),
+                                      kSpouseBooks[std::clamp(ctx.profile.spouseId, 0, 3)],
+                                      11, 1, "BOOKSHELF", "scene:home");
                 RecordHomeVisitHarmony(ctx, audio, true);
             }
         } else if (prop.pos.x > 25.0f * 32.0f) {
             static constexpr const char* kCtoBooks[4] = {
                 "\"Synergy at Scale: How to Say 'Pivot' in 12 Languages\" (signed by Mr. Hale).",
-                "\"Five-Nines Uptime or Bust\" — Chapter 1: Never deploy on Friday at 4:59 PM.",
-                "\"Venture Capital Buzzword Bingo\" — every square is already circled in gold ink.",
-                "\"Leadership Lessons from a Server Cat\" — foreword by Bit."
+                "\"Five-Nines Uptime or Bust\" - Chapter 1: Never deploy on Friday at 4:59 PM.",
+                "\"Venture Capital Buzzword Bingo\" - every square is already circled in gold ink.",
+                "\"Leadership Lessons from a Server Cat\" - foreword by Bit."
             };
-            ctx.ui.dialogueSpeaker = "CTO Executive Shelf";
-            ctx.ui.dialogueText = kCtoBooks[seed % 4];
-            ctx.ui.dialoguePortraitId = 10;
-            ctx.ui.dialoguePortraitExpr = 0;
-            ctx.ui.dialogueTimer = 4.2f;
+            ShowSyncedNpcDialogue(ctx, "CTO Executive Shelf", kCtoBooks[seed % 4],
+                                  10, 0, "BOOKSHELF", "scene:datacenter");
         } else if (prop.pos.y > 14.0f * 32.0f) {
             static constexpr const char* kBreakZines[4] = {
                 "Flipped through a cozy pixel-art indie game magazine (-7 Stress, +5 Mood!).",
                 "Read a Maplewood Coffee Club zine: 'Try the Parisian Bakery Cafe patio at golden hour!'",
                 "Found a crumpled comic strip titled 'PC LOAD LETTER: The Musical' (+5 Mood!).",
-                "Browsed a retro hardware catalog from 1998 — 64 MB RAM for only $499!"
+                "Browsed a retro hardware catalog from 1998 - 64 MB RAM for only $499!"
             };
             ctx.ui.toastText = kBreakZines[seed % 4];
             ctx.ui.toastColor = TextureStyleSpec::SCHEM_TAB_CYAN;
             ctx.ui.toastTimer = 3.6f;
         } else {
             static constexpr const char* kOpsTips[4] = {
-                "OPS MANUAL: Core Clock draws power ~Clock^1.5 — upgrade PSU rails before aggressive overclocks!",
+                "OPS MANUAL: Core Clock draws power ~Clock^1.5 - upgrade PSU rails before aggressive overclocks!",
                 "OPS MANUAL: Thermal throttling begins at 83C; clean radiator dust & repaste at Workbench!",
                 "OPS MANUAL: Chain 5 tasks quickly (or 4 with Flow Resonator) to ignite 1.5x OVERDRIVE!",
                 "OPS MANUAL: Watch HBM Bandwidth vs Core TOK/s in the Server Schematic to spot true bottlenecks!"
@@ -2554,7 +2595,7 @@ void InteractWithWorldProp(GameContext& ctx, const PropEntity& prop, const Audio
     if (prop.action == InteractAction::REST_CLINIC_BED) {
         if ((ctx.world.dailyPropUsedMask & (1u << 3)) != 0u) {
             audio.PlayClick();
-            ctx.ui.toastText = "Already took your free Exam Bed breather today — consult Dr. Vance for full care!";
+            ctx.ui.toastText = "Already took your free Exam Bed breather today - consult Dr. Vance for full care!";
             ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
             ctx.ui.toastTimer = 2.8f;
             return;
@@ -2605,7 +2646,7 @@ void InteractWithWorldProp(GameContext& ctx, const PropEntity& prop, const Audio
             ctx.tech.stamina = std::min(ctx.tech.maxStamina, ctx.tech.stamina + 30.0f);
             audio.PlayClick();
             static constexpr const char* kBikeLines[3] = {
-                "Checked the commuter bikes — someone triple-locked a unicycle! (+30 Stamina stretch)",
+                "Checked the commuter bikes - someone triple-locked a unicycle! (+30 Stamina stretch)",
                 "Neat row of e-bikes charging along Tech Ave. Good stretch before your next sprint! (+30 Stamina)",
                 "A shiny courier bike with a '99.99% Uptime' bumper sticker! (+30 Stamina)"
             };
@@ -2687,10 +2728,10 @@ void InteractWithWorldProp(GameContext& ctx, const PropEntity& prop, const Audio
                 static_cast<float>(ctx.tech.caffeineStacks) * 24.0f +
                 (ctx.tech.caffeineJitterTimer > 0.0f ? 28.0f : 0.0f)));
             const char* note = (bpm >= 120) ? "WARNING: Espresso Overclock Detected!"
-                             : (bpm >= 92)  ? "Elevated — take a breather on a park bench!"
+                             : (bpm >= 92)  ? "Elevated - take a breather on a park bench!"
                                             : "Steady 60Hz Sinus Rhythm!";
             audio.PlayTicketPing();
-            ctx.ui.toastText = fmt::format("LIVE ECG MONITOR: {} BPM — {}", bpm, note);
+            ctx.ui.toastText = fmt::format("LIVE ECG MONITOR: {} BPM - {}", bpm, note);
             ctx.ui.toastColor = (bpm >= 120) ? TextureStyleSpec::SCHEM_AMBER : TextureStyleSpec::SCHEM_GREEN;
             ctx.ui.toastTimer = 3.4f;
             break;
@@ -2725,13 +2766,13 @@ void InteractWithWorldProp(GameContext& ctx, const PropEntity& prop, const Audio
             }
             const char* advice = "Pipeline balanced! Keep scaling Cores & Contracts.";
             if (ctx.server.breakerTripped || ctx.server.psuUsedKW > ctx.server.psuMaxKW * 0.85f) {
-                advice = "BOTTLENECK: PSU Power Rail near limit — upgrade PSU before adding cores/clocks!";
+                advice = "BOTTLENECK: PSU Power Rail near limit - upgrade PSU before adding cores/clocks!";
             } else if (ctx.server.currentTempC > 75.0f) {
-                advice = "BOTTLENECK: Rack running hot — add Cooling Fans or apply Thermal Paste!";
+                advice = "BOTTLENECK: Rack running hot - add Cooling Fans or apply Thermal Paste!";
             } else if (ctx.server.turnedAwayReqPerSec > 1.5f) {
-                advice = "BOTTLENECK: Dropping ingress requests — upgrade Fiber Uplink or Tokenizer!";
+                advice = "BOTTLENECK: Dropping ingress requests - upgrade Fiber Uplink or Tokenizer!";
             } else if (ctx.server.clusters[0].bottleneck == BottleneckState::MEMORY_BOUND) {
-                advice = "BOTTLENECK: Cluster C1 Memory-Bound — upgrade HBM Bandwidth!";
+                advice = "BOTTLENECK: Cluster C1 Memory-Bound - upgrade HBM Bandwidth!";
             }
             ctx.ui.toastText = fmt::format("Marcus's Test Bench{}: {}", firstToday ? " (+10 Mood)" : "", advice);
             ctx.ui.toastColor = TextureStyleSpec::SCHEM_AMBER;
@@ -2763,24 +2804,22 @@ void InteractWithBuildingFront(GameContext& ctx, const BuildingStructure& bld, c
             if (firstToday) {
                 ctx.tech.hunger = std::min(100.0f, ctx.tech.hunger + 14.0f);
                 ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 10.0f);
+                ctx.tech.eatEmoteTimer = 1.4f;
                 RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId, ctx.profile.spouseId);
                 audio.PlayEatCrunch();
                 SpawnFloatingParticles(ctx.world, SceneId::EXTERIOR_CITY, {ctx.tech.pos.x, ctx.tech.pos.y - 34.0f},
                                        WorldState::ParticleKind::HEART, 4);
-                ctx.ui.dialogueSpeaker = "Mrs. Alvarez (Maple Cottage)";
-                ctx.ui.dialogueText = fmt::format(
-                    "Oh, hello {}! Take a warm maple-cinnamon cookie for your shift! (+14 Food, +10 Mood) Tell {} I said hi!",
-                    ctx.profile.playerName, GetSpouseDisplayName(ctx.profile));
-                ctx.ui.dialoguePortraitId = 13;
-                ctx.ui.dialoguePortraitExpr = 1;
-                ctx.ui.dialogueTimer = 4.8f;
+                ShowSyncedNpcDialogue(
+                    ctx, "Mrs. Alvarez (Maple Cottage)",
+                    fmt::format("Oh, hello {}! Take a warm maple-cinnamon cookie for your shift! (+14 Food, +10 Mood) Tell {} I said hi!",
+                                ctx.profile.playerName, GetSpouseDisplayName(ctx.profile)),
+                    13, 1, "NEIGHBOR", "scene:exterior");
             } else {
                 audio.PlayDoor();
-                ctx.ui.dialogueSpeaker = "Mrs. Alvarez (Maple Cottage)";
-                ctx.ui.dialogueText = "The whole street is rooting for your little AI datacenter! Stop by tomorrow for fresh biscuits.";
-                ctx.ui.dialoguePortraitId = 13;
-                ctx.ui.dialoguePortraitExpr = 1;
-                ctx.ui.dialogueTimer = 3.8f;
+                ShowSyncedNpcDialogue(
+                    ctx, "Mrs. Alvarez (Maple Cottage)",
+                    "The whole village is rooting for your little AI datacenter! Stop by tomorrow for fresh biscuits.",
+                    13, 1, "NEIGHBOR", "scene:exterior");
             }
             break;
         }
@@ -2794,7 +2833,7 @@ void InteractWithBuildingFront(GameContext& ctx, const BuildingStructure& bld, c
                 std::string bonusLine;
                 if (ctx.server.spareFuses <= 0) {
                     ctx.server.spareFuses += 1;
-                    bonusLine = " Here — take one of my vintage ceramic breaker fuses (+1 Spare Fuse)!";
+                    bonusLine = " Here - take one of my vintage ceramic breaker fuses (+1 Spare Fuse)!";
                     audio.PlayCoin();
                 } else {
                     audio.PlayHeal();
@@ -2802,35 +2841,31 @@ void InteractWithBuildingFront(GameContext& ctx, const BuildingStructure& bld, c
                 RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId, ctx.profile.spouseId);
                 SpawnFloatingParticles(ctx.world, SceneId::EXTERIOR_CITY, {ctx.tech.pos.x, ctx.tech.pos.y - 34.0f},
                                        WorldState::ParticleKind::SPARKLE, 4);
-                ctx.ui.dialogueSpeaker = "Arthur (Retired Engineer)";
-                ctx.ui.dialogueText = fmt::format(
-                    "Back in '79 we cooled mainframes with box fans and sheer willpower! Keep your thermals under 83C, kid. (-12 Stress, +10 Mood){}",
-                    bonusLine);
-                ctx.ui.dialoguePortraitId = 10;
-                ctx.ui.dialoguePortraitExpr = 1;
-                ctx.ui.dialogueTimer = 5.0f;
+                ShowSyncedNpcDialogue(
+                    ctx, "Arthur (Retired Engineer)",
+                    fmt::format("Back in '79 we cooled mainframes with box fans and sheer willpower! Keep your thermals under 83C, kid. (-12 Stress, +10 Mood){}",
+                                bonusLine),
+                    10, 1, "NEIGHBOR", "scene:exterior");
             } else {
                 audio.PlayDoor();
-                ctx.ui.dialogueSpeaker = "Arthur (Retired Engineer)";
-                ctx.ui.dialogueText = "Nothing beats a quiet evening stroll down Maplewood Lane when the streetlamps come on!";
-                ctx.ui.dialoguePortraitId = 10;
-                ctx.ui.dialoguePortraitExpr = 0;
-                ctx.ui.dialogueTimer = 3.8f;
+                ShowSyncedNpcDialogue(
+                    ctx, "Arthur (Retired Engineer)",
+                    "Nothing beats a quiet evening stroll across Willowbrook Bridge when the lanterns come on!",
+                    10, 0, "NEIGHBOR", "scene:exterior");
             }
             break;
         }
 
-        case 7: { // Warm Brick Apartment Terrace -> Maplewood Community Bulletin Board
+        case 7: { // Warm Brick Apartment Terrace -> Village Community Bulletin Board
             const auto& curFc = GetForecastSpec(ctx.campaign.todayForecast);
             const auto& nxtFc = GetForecastSpec(ctx.campaign.tomorrowForecast);
             audio.PlayClick();
-            ctx.ui.dialogueSpeaker = "Maplewood Bulletin Board";
-            ctx.ui.dialogueText = fmt::format(
-                "DAY {} NOTICE: Today = {} | Tomorrow = {} | Supply Alert: {}. Classified: 'Lost 10mm socket near Tech Ave.'",
-                ctx.economy.dayNumber, curFc.shortBadge, nxtFc.shortBadge,
-                GetSupplyShortageLabel(ctx.server.activeShortage));
-            ctx.ui.dialoguePortraitId = -1;
-            ctx.ui.dialogueTimer = 5.2f;
+            ShowSyncedNpcDialogue(
+                ctx, "Willowbrook Bulletin Board",
+                fmt::format("DAY {} NOTICE: Today = {} | Tomorrow = {} | Supply Alert: {}. Classified: 'Lost 10mm socket near Canal Footbridge.'",
+                            ctx.economy.dayNumber, curFc.shortBadge, nxtFc.shortBadge,
+                            GetSupplyShortageLabel(ctx.server.activeShortage)),
+                -1, 0, "COMMUNITY BOARD", "scene:exterior");
             break;
         }
 
@@ -2840,24 +2875,23 @@ void InteractWithBuildingFront(GameContext& ctx, const BuildingStructure& bld, c
             if (firstToday) {
                 ctx.economy.personalMoney += 10.0;
                 ctx.tech.mood = std::min(100.0f, ctx.tech.mood + 10.0f);
+                ctx.tech.happyEmoteTimer = 1.4f;
                 RecomputeMoodAndModifiers(ctx.tech, ctx.economy, ctx.profile.characterId, ctx.profile.spouseId);
                 audio.PlayCoin();
                 SpawnFloatingParticles(ctx.world, SceneId::EXTERIOR_CITY, {ctx.tech.pos.x, ctx.tech.pos.y - 34.0f},
                                        WorldState::ParticleKind::COIN, 3);
                 SpawnFloatingTextPopup(ctx.world, SceneId::EXTERIOR_CITY, {ctx.tech.pos.x, ctx.tech.pos.y - 46.0f},
                                        "+$10 CODE REVIEW!", TextureStyleSpec::SCHEM_GREEN);
-                ctx.ui.dialogueSpeaker = "Cedar Indie Studio";
-                ctx.ui.dialogueText = "Hey! Thanks for spotting that shader typo in our pixel-art build — here's $10 Personal for lunch! (+10 Mood)";
-                ctx.ui.dialoguePortraitId = 13;
-                ctx.ui.dialoguePortraitExpr = 1;
-                ctx.ui.dialogueTimer = 4.6f;
+                ShowSyncedNpcDialogue(
+                    ctx, "Cedar Indie Studio",
+                    "Hey! Thanks for spotting that shader typo in our pixel-art build - here's $10 Personal for lunch! (+10 Mood)",
+                    13, 1, "NEIGHBOR", "scene:exterior");
             } else {
                 audio.PlayDoor();
-                ctx.ui.dialogueSpeaker = "Cedar Indie Studio";
-                ctx.ui.dialogueText = "We're rendering sprites on your AI cluster right now — smooth 60 FPS! Catch you tomorrow!";
-                ctx.ui.dialoguePortraitId = 13;
-                ctx.ui.dialoguePortraitExpr = 1;
-                ctx.ui.dialogueTimer = 3.8f;
+                ShowSyncedNpcDialogue(
+                    ctx, "Cedar Indie Studio",
+                    "We're rendering sprites on your AI cluster right now - smooth 60 FPS! Catch you tomorrow!",
+                    13, 1, "NEIGHBOR", "scene:exterior");
             }
             break;
         }
@@ -2867,7 +2901,7 @@ void InteractWithBuildingFront(GameContext& ctx, const BuildingStructure& bld, c
             SitTechnicianAtSpot(ctx, seatPos, FacingDir::SOUTH, 1.45f, "Grand Park Gazebo", &audio);
             SpawnFloatingParticles(ctx.world, SceneId::EXTERIOR_CITY, {seatPos.x, seatPos.y - 34.0f},
                                    WorldState::ParticleKind::PETAL, 5);
-            ctx.ui.toastText = "Relaxing on Grand Park Gazebo Steps — Rapid Calm & Energy! [F] Pass +1h | [WASD/E] Stand Up";
+            ctx.ui.toastText = "Relaxing on Grand Park Gazebo Steps - Rapid Calm & Energy! [F] Pass +1h | [WASD/E] Stand Up";
             ctx.ui.toastColor = TextureStyleSpec::SCHEM_GREEN;
             ctx.ui.toastTimer = 3.4f;
             break;

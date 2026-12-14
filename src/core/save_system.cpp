@@ -809,12 +809,29 @@ void RefreshSaveSummary(SaveSummary& out, const std::string& path) {
 
 bool SaveSettingsToDisk(const SettingsState& settings, bool borderlessFullscreen, const std::string& path) {
     try {
+        json keysJson = {
+            {"moveUp", static_cast<int>(settings.keys.moveUp)},
+            {"moveDown", static_cast<int>(settings.keys.moveDown)},
+            {"moveLeft", static_cast<int>(settings.keys.moveLeft)},
+            {"moveRight", static_cast<int>(settings.keys.moveRight)},
+            {"interact", static_cast<int>(settings.keys.interact)},
+            {"sprint", static_cast<int>(settings.keys.sprint)},
+            {"openMap", static_cast<int>(settings.keys.openMap)},
+            {"openPhone", static_cast<int>(settings.keys.openPhone)},
+            {"openGoals", static_cast<int>(settings.keys.openGoals)},
+            {"openGear", static_cast<int>(settings.keys.openGear)},
+            {"openTrophies", static_cast<int>(settings.keys.openTrophies)},
+            {"openPause", static_cast<int>(settings.keys.openPause)}
+        };
         json j = {
             {"bgmVolume", std::clamp(settings.bgmVolume, 0.0f, 1.0f)},
             {"sfxVolume", std::clamp(settings.sfxVolume, 0.0f, 1.0f)},
             {"autoAdvanceStory", settings.autoAdvanceStory},
             {"tutorialChatsEnabled", settings.tutorialChatsEnabled},
-            {"storyWaitForConfirm", settings.storyWaitForConfirm},
+            {"tutorialSpotlightsEnabled", settings.tutorialSpotlightsEnabled},
+            {"storyWaitForConfirm", true},
+            {"scrollSensitivity", std::clamp(settings.scrollSensitivity, 0.4f, 2.5f)},
+            {"keys", keysJson},
             {"borderlessFullscreen", borderlessFullscreen}
         };
         std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
@@ -833,11 +850,35 @@ bool LoadSettingsFromDisk(SettingsState& settings, bool& borderlessFullscreen, c
         json j;
         ifs >> j;
         if (!j.is_object()) return false;
-        settings.bgmVolume = std::clamp(j.value("bgmVolume", 0.65f), 0.0f, 1.0f);
+        settings.bgmVolume = std::clamp(j.value("bgmVolume", 0.55f), 0.0f, 1.0f);
         settings.sfxVolume = std::clamp(j.value("sfxVolume", 0.85f), 0.0f, 1.0f);
         settings.autoAdvanceStory = j.value("autoAdvanceStory", false);
         settings.tutorialChatsEnabled = j.value("tutorialChatsEnabled", true);
-        settings.storyWaitForConfirm = j.value("storyWaitForConfirm", true);
+        settings.tutorialSpotlightsEnabled = j.value("tutorialSpotlightsEnabled", true);
+        settings.storyWaitForConfirm = true; // v4.0: NPC story cards strictly wait for confirmation
+        settings.scrollSensitivity = std::clamp(j.value("scrollSensitivity", 1.0f), 0.4f, 2.5f);
+        if (j.contains("keys") && j["keys"].is_object()) {
+            const auto& kj = j["keys"];
+            auto readKey = [&](const char* field, sf::Keyboard::Key def) {
+                const int raw = kj.value(field, static_cast<int>(def));
+                if (raw >= 0 && raw < static_cast<int>(sf::Keyboard::KeyCount)) {
+                    return static_cast<sf::Keyboard::Key>(raw);
+                }
+                return def;
+            };
+            settings.keys.moveUp       = readKey("moveUp",       sf::Keyboard::Key::W);
+            settings.keys.moveDown     = readKey("moveDown",     sf::Keyboard::Key::S);
+            settings.keys.moveLeft     = readKey("moveLeft",     sf::Keyboard::Key::A);
+            settings.keys.moveRight    = readKey("moveRight",    sf::Keyboard::Key::D);
+            settings.keys.interact     = readKey("interact",     sf::Keyboard::Key::E);
+            settings.keys.sprint       = readKey("sprint",       sf::Keyboard::Key::LShift);
+            settings.keys.openMap      = readKey("openMap",      sf::Keyboard::Key::M);
+            settings.keys.openPhone    = readKey("openPhone",    sf::Keyboard::Key::P);
+            settings.keys.openGoals    = readKey("openGoals",    sf::Keyboard::Key::J);
+            settings.keys.openGear     = readKey("openGear",     sf::Keyboard::Key::G);
+            settings.keys.openTrophies = readKey("openTrophies", sf::Keyboard::Key::T);
+            settings.keys.openPause    = readKey("openPause",    sf::Keyboard::Key::Escape);
+        }
         borderlessFullscreen = j.value("borderlessFullscreen", borderlessFullscreen);
         return true;
     } catch (...) {

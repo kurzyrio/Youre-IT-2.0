@@ -27,6 +27,10 @@ bool TryUnlockAchievement(GameContext& ctx, AchievementId id, const AudioBank& a
 bool TriggerTutorial(GameContext& ctx, TutorialId id, const AudioBank& audio);
 void QueueStoryChat(ProgressionState& prog, const StoryChatEntry& entry);
 void DismissActiveStoryChat(ProgressionState& prog);
+void PruneStaleStoryQueue(GameContext& ctx);
+void ShowSyncedNpcDialogue(GameContext& ctx, const std::string& speaker, const std::string& text,
+                           int portraitId, int expr = 0, const std::string& badgeTitle = "CONVERSATION",
+                           const std::string& contextKey = "");
 
 void UpdateProgression(GameContext& ctx, const AudioBank& audio, float dt);
 
@@ -85,5 +89,17 @@ struct MissionTrackerView {
     int sideTaskCount = 0;
 };
 MissionTrackerView BuildMissionTrackerView(const GameContext& ctx);
+
+// Dynamic World Waypoint & Cross-Scene Location Guide Resolver (v4.0)
+struct ObjectiveWaypoint {
+    bool valid = false;
+    SceneId targetScene = SceneId::EXTERIOR_CITY;
+    sf::Vector2f worldPos = {0.0f, 0.0f};
+    std::string label;
+    int targetPropId = -1;
+    bool isCrossSceneDoor = false;
+    sf::Color accent = TextureStyleSpec::SCHEM_AMBER;
+};
+ObjectiveWaypoint ResolveActiveObjectiveWaypoint(const GameContext& ctx);
 
 } // namespace yit

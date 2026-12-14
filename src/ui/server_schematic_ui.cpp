@@ -104,15 +104,15 @@ sf::Color BottleneckColor(BottleneckState b) {
 
 const char* AdvisoryForCluster(const ServerRackState& srv, int clusterIdx) {
     const auto& cl = srv.clusters[static_cast<size_t>(std::clamp(clusterIdx, 0, 2))];
-    if (srv.hackerBreachActive) return "CYBER BREACH ACTIVE (-55% CORP EARNINGS): Repel Zero-Day Vex at NOC Admin PC or [DEFEND!]!";
-    if (srv.breakerTripped) return "BREAKER TRIPPED: Walk to Main Breaker Panel [E] in Datacenter to fix PCB circuit.";
-    if (srv.currentTempC >= srv.throttleLimitTempC) return "THERMAL THROTTLE (>83C): Blow out Cooling Radiator [E] or install Fans at IT Admin PC.";
-    if (srv.fiberLoose) return "FIBER SLIP (-55% Uplink): Walk to Fiber Patch Panel [E] to calibrate trunk cable.";
-    if (srv.powerThrottleMult < 0.99f) return "PSU BROWNOUT: Upgrade PSU Rails at IT Admin PC Terminal.";
-    if (!cl.unlocked) return "Cluster locked: Unlock C2/C3 with Company Money inside IT Admin PC Terminal.";
-    if (cl.bottleneck == BottleneckState::MEMORY_BOUND) return "MEMORY BOUND (Cores*Clk > HBM): Upgrade HBM Bandwidth at IT Admin PC.";
-    if (cl.bottleneck == BottleneckState::COMPUTE_BOUND) return "COMPUTE BOUND (Queue Full): Add Cores / Clock or expand Batch Slots at IT Admin PC.";
-    if (srv.tokenizerStalled || srv.turnedAwayReqPerSec > 0.3f) return "INGRESS/TOKENIZER DROPS: Upgrade Fiber Uplink & Tokenizer at IT Admin PC.";
+    if (srv.hackerBreachActive) return "INTRUSION DETECTED: -55% billable stream active. Firewall defense required.";
+    if (srv.breakerTripped) return "BREAKER TRIPPED: Main bus offline. Reset the Main Breaker Panel in the hall.";
+    if (srv.currentTempC >= srv.throttleLimitTempC) return "THERMAL THROTTLE (>83C): Airflow restricted. Clean Radiator or repaste die.";
+    if (srv.fiberLoose) return "FIBER LINK DEGRADED (-55% Uplink): Re-crimp the trunk cable on the Patch Panel.";
+    if (srv.powerThrottleMult < 0.99f) return "PSU BROWNOUT: Load exceeds rated rail wattage. Power headroom needed.";
+    if (!cl.unlocked) return "Bay Offline: Cluster slot not yet commissioned.";
+    if (cl.bottleneck == BottleneckState::MEMORY_BOUND) return "MEMORY BOUND: Core compute exceeds HBM bandwidth ceiling.";
+    if (cl.bottleneck == BottleneckState::COMPUTE_BOUND) return "COMPUTE BOUND: Batch queue saturated. More cores or clock speed needed.";
+    if (srv.tokenizerStalled || srv.turnedAwayReqPerSec > 0.3f) return "INGRESS SATURATED: Incoming demand exceeds Uplink or Tokenizer throughput.";
     return "Pipeline Nominal: All 7 hardware stages balanced & streaming billable tokens.";
 }
 
@@ -298,8 +298,7 @@ void RenderServerSchematicOverlay(sf::RenderTarget& target, GameContext& ctx,
             DrawFilledRect(target, lockTag, {22, 26, 32, 255});
             DrawRectOutline(target, lockTag, 1.0f, {58, 68, 80, 255});
             DrawUiText(target, assets,
-                       fmt::format("LOCKED CLUSTER ({})  -  Unlock at IT Admin PC (${:.0f} Corp)",
-                                   cl.id, GetEffectiveUpgradeCost(GetClusterUnlockCost(i), ctx.profile.difficulty)),
+                       fmt::format("LOCKED CLUSTER ({})  -  Offline Bay", cl.id),
                        lockTag.position.x + 12.0f, lockTag.position.y + 14.0f, 14.0f, {154, 170, 184, 255});
             continue;
         }
@@ -532,8 +531,9 @@ void RenderServerSchematicOverlay(sf::RenderTarget& target, GameContext& ctx,
         }
     }
 
-    const float ocX = diagFrame.position.x + 18.0f + 3.0f * cStep;
-    const float ocW = std::min(222.0f, std::max(176.0f, (diagFrame.size.x - (ocX - diagFrame.position.x) - 18.0f) * 0.36f));
+    const float ocX = diagFrame.position.x + 20.0f + 3.0f * cStep;
+    const float remW = std::max(320.0f, (diagFrame.position.x + diagFrame.size.x - 14.0f) - ocX);
+    const float ocW = std::floor((remW - 10.0f) * 0.5f);
     const std::string ocLbl = !ctx.tech.canManualOverclock ? "OVERCLOCK LOCKED (BURNOUT)"
                             : (ctx.server.manualOverclockTimer > 0.0f
                                ? fmt::format("OVERCLOCK: {:.0f}s (+25%)", ctx.server.manualOverclockTimer)
@@ -545,37 +545,26 @@ void RenderServerSchematicOverlay(sf::RenderTarget& target, GameContext& ctx,
         ctx.server.manualOverclockTimer = 20.0f;
         RecordPlayerAction(ctx, 12.0f);
         audio.PlayCoin();
-        ctx.ui.toastText = "Manual Overclock Surge (+25% compute speed for 20s)! +12 Shift Perf";
-        ctx.ui.toastColor = TextureStyleSpec::SCHEM_TAB_CYAN;
-        ctx.ui.toastTimer = 2.5f;
+        PushNotification(ctx, "Overclock Surge", "+25% compute speed for 20s (+12 Shift Perf)",
+                         TextureStyleSpec::SCHEM_TAB_CYAN, 0, 3.0f);
     }
 
     const int selCl = std::clamp(ctx.server.selectedClusterIdx, 0, 2);
     const bool selUnlocked = ctx.server.clusters[static_cast<size_t>(selCl)].unlocked;
     const bool canRepaste = selUnlocked && (ctx.server.thermalPasteTubes > 0);
-    const std::string pasteLbl = !selUnlocked ? "CLUSTER LOCKED"
+    const std::string pasteLbl = !selUnlocked ? "CLUSTER OFFLINE"
                                : (ctx.server.thermalPasteTubes <= 0
-                                  ? "NEED PASTE TUBES!"
+                                  ? "NEED PASTE TUBES"
                                   : ((ctx.server.thermalPasteShieldTimer > 0.5f)
                                      ? fmt::format("PASTE: {:.0f}s ({} LEFT)", ctx.server.thermalPasteShieldTimer, ctx.server.thermalPasteTubes)
                                      : fmt::format("REPASTE GPU ({} TUBES)", ctx.server.thermalPasteTubes)));
-    const float pasteX = ocX + ocW + 8.0f;
-    const float pasteW = std::min(226.0f, std::max(166.0f, (diagFrame.size.x - (ocX - diagFrame.position.x) - 18.0f) * 0.36f));
+    const float pasteX = ocX + ocW + 10.0f;
+    const float pasteW = (diagFrame.position.x + diagFrame.size.x - 14.0f) - pasteX;
     const sf::FloatRect pasteBtn{{pasteX, diagFrame.position.y + 10.0f}, {pasteW, 34.0f}};
     if (DrawSchemBtn(target, ctx, assets, pasteBtn, pasteLbl, "", canRepaste,
                      TextureStyleSpec::SCHEM_BLUE, canRepaste && ctx.server.thermalPasteShieldTimer <= 0.5f)) {
         StartThermalPasteMinigame(ctx, selCl, audio);
         return;
-    }
-
-    const float noteX = pasteX + pasteW + 8.0f;
-    const float noteW = (diagFrame.position.x + diagFrame.size.x - 12.0f) - noteX;
-    if (noteW >= 96.0f) {
-        const sf::FloatRect pcNote{{noteX, diagFrame.position.y + 10.0f}, {noteW, 34.0f}};
-        DrawFilledRect(target, pcNote, {20, 32, 40, 255});
-        DrawRectOutline(target, pcNote, 1.0f, TextureStyleSpec::SCHEM_AMBER);
-        DrawUiText(target, assets, (noteW < 155.0f) ? "ADMIN PC ->" : "UPGRADES -> ADMIN PC",
-                   pcNote.position.x + 8.0f, pcNote.position.y + 10.0f, 12.0f, TextureStyleSpec::SCHEM_AMBER);
     }
 
     // Live Advisor Bar

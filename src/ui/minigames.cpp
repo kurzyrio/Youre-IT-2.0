@@ -776,7 +776,7 @@ void InitThermalPasteBoard(GameContext& ctx, int clusterIdx, const AudioBank& au
     mg.nextScrewStep = 0;
     mg.pasteSpills = 0;
     mg.title = fmt::format("GPU THERMAL PASTE - CLUSTER C{}", mg.pasteClusterIdx + 1);
-    mg.subtitle = "Step 1: Click/Hold (or Space) on all 5 silicon die dots to apply silver paste!";
+    mg.subtitle = "Step 1: Aim & hold Left-Click on all 5 silicon die pads to apply silver paste!";
     ctx.ui.activeModal = ActiveModal::MINIGAME;
     audio.PlayRackOpen();
 }
@@ -792,7 +792,7 @@ void StartFanCleanMinigame(GameContext& ctx, const AudioBank& audio) {
     mg.kind = MinigameKind::FAN_CLEAN;
     mg.active = true;
     mg.title = "RADIATOR DUST BLOWOUT";
-    mg.subtitle = "Hold Left-Click (or Space) and sweep compressed air over all dust clumps!";
+    mg.subtitle = "Hold Left-Click and sweep compressed air over every dust clump!";
 
     uint32_t seed = static_cast<uint32_t>(ctx.simTime * 997.0) ^ 0xA51F3u;
     mg.dustTotal = (ctx.server.dustLevel >= 0.55f) ? 12 : 10;
@@ -860,7 +860,7 @@ bool StartUpgradeTuneMinigame(GameContext& ctx, PendingUpgradeKind kind, int clu
     mg.pendingUpgradeCost = GetPendingUpgradeCost(ctx, kind, mg.pendingClusterIdx);
     mg.pendingUpgradeLabel = label;
     mg.title = fmt::format("INSTALL & TUNE: {}", label);
-    mg.subtitle = "Step 1: Click all 4 Corner Socket Latches (or press Space) to seat silicon!";
+    mg.subtitle = "Step 1: Click all 4 Corner Socket Latches to seat the silicon module!";
     mg.tuneStage = 0;
     mg.latchesLocked = {false, false, false, false};
     mg.oscPos = 0.14f;
@@ -944,7 +944,7 @@ void StartCableRoutingMinigame(GameContext& ctx, bool forTicket, const AudioBank
     for (int i = 0; i < 5; ++i) mg.cableBottomOrder[static_cast<size_t>(i)] = p[static_cast<size_t>(i)];
 
     mg.title = forTicket ? "ON-CALL SWITCH PATCH BAY FIX" : "1U SWITCH PATCH BAY DETANGLER";
-    mg.subtitle = "Match each top colored port to its matching bottom jack (Click or Space)!";
+    mg.subtitle = "Match each top colored port to its matching bottom jack by clicking or dragging!";
     ctx.ui.activeModal = ActiveModal::MINIGAME;
     audio.PlayRackOpen();
 }
@@ -1199,19 +1199,9 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
                         boardRect.position.x + 224.0f * boardScale, boardRect.position.y + 114.0f * boardScale,
                         rotorSz, rotorSz, -mg.fanSpinDeg * 1.04f);
 
-        // Interactive blast input (Mouse sweep OR Spacebar auto-target)
-        const bool spaceHeld = ctx.input.IsKeyDown(sf::Keyboard::Key::Space);
-        const bool spaceTap = ctx.input.IsKeyPressed(sf::Keyboard::Key::Space);
-        const bool blasting = !mg.completed && ((inBoard && ctx.input.mouseLeftDown) || spaceHeld || spaceTap);
-        sf::Vector2f blastPos = inBoard ? boardMouse : sf::Vector2f{160.0f, 114.0f};
-        if ((spaceHeld || spaceTap) && !inBoard) {
-            for (int i = 0; i < mg.dustTotal; ++i) {
-                if (mg.dustSpots[static_cast<size_t>(i)].hp > 0.0f) {
-                    blastPos = {mg.dustSpots[static_cast<size_t>(i)].x, mg.dustSpots[static_cast<size_t>(i)].y};
-                    break;
-                }
-            }
-        }
+        // Hands-on compressed-air nozzle sweep (mouse aim only; no auto-target shortcut!)
+        const bool blasting = !mg.completed && inBoard && ctx.input.mouseLeftDown;
+        const sf::Vector2f blastPos = inBoard ? boardMouse : sf::Vector2f{160.0f, 114.0f};
 
         if (blasting) {
             if (mg.airSfxCooldown <= 0.0f) {
@@ -1237,7 +1227,7 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
                 if (d.hp <= 0.0f) continue;
                 const float dist = math::Distance(blastPos, {d.x, d.y});
                 if (dist <= 34.0f) {
-                    const float dmg = spaceTap ? 1.05f : (3.6f * dt * (1.25f - dist / 48.0f));
+                    const float dmg = 3.6f * dt * (1.25f - dist / 48.0f);
                     d.hp -= dmg;
                     // 2D air-jet knockback velocity away from nozzle!
                     const sf::Vector2f push = {d.x - blastPos.x, d.y - blastPos.y};
@@ -1498,29 +1488,10 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
                         boardRect.position.y + (86.0f - hoverLift) * boardScale,
                         96.0f * boardScale, 96.0f * boardScale);
 
-        // 4 corner retention latches around LGA socket
+        // 4 corner retention latches around LGA socket (hands-on mouse click — no auto-lock shortcut!)
         static constexpr std::array<sf::Vector2f, 4> kLatches = {{
             {106.0f, 32.0f}, {214.0f, 32.0f}, {106.0f, 140.0f}, {214.0f, 140.0f}
         }};
-
-        bool tuneKeyConsumed = false;
-        if (!mg.completed && mg.tuneStage == 0) {
-            if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) || ctx.input.enterPressed) {
-                tuneKeyConsumed = true;
-                ctx.input.ConsumeConfirmKeys();
-                for (int i = 0; i < 4; ++i) {
-                    if (!mg.latchesLocked[static_cast<size_t>(i)]) {
-                        mg.latchesLocked[static_cast<size_t>(i)] = true;
-                        mg.latchAnim[static_cast<size_t>(i)] = 0.01f;
-                        mg.boardShake = std::max(mg.boardShake, 2.4f);
-                        audio.PlayCircuitSnap();
-                        SpawnMgFx(mg, kLatches[static_cast<size_t>(i)].x, kLatches[static_cast<size_t>(i)].y, 2, 0.45f);
-                        AddMgCombo(mg, kLatches[static_cast<size_t>(i)].x, kLatches[static_cast<size_t>(i)].y, audio);
-                        break;
-                    }
-                }
-            }
-        }
 
         for (int i = 0; i < 4; ++i) {
             const float lx = boardRect.position.x + kLatches[static_cast<size_t>(i)].x * boardScale;
@@ -1622,7 +1593,7 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
         bool lockTriggered = false;
         if (!mg.completed && (mg.tuneStage == 1 || mg.tuneStage == 2) && !mg.oscLocked) {
             if ((math::RectContains(oscRect, mouse) && ctx.input.mouseLeftReleased) ||
-                (!tuneKeyConsumed && (ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) || ctx.input.enterPressed))) {
+                ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) || ctx.input.enterPressed) {
                 lockTriggered = true;
                 ctx.input.uiConsumedClick = true;
                 ctx.input.ConsumeConfirmKeys();
@@ -1791,7 +1762,6 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
         }
 
         // Render & handle 4x3 textured cyber nodes (Red Skull, Fast Amber Worm, 2-HP Purple Rootkit)
-        bool cyberSpaceAvail = ctx.input.IsKeyPressed(sf::Keyboard::Key::Space);
         auto strikeThreatCell = [&](MinigameState::CyberCell& cell, float cellBX, float cellBY) {
             if (cell.state == 5 && cell.hp > 1) {
                 cell.hp -= 1;
@@ -1852,11 +1822,6 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
                         SpawnBoardPopup(mg, cellBX, cellBY - 8.0f, "LEGIT PACKET!", TextureStyleSpec::SCHEM_RED, 0.9f);
                         SetLiveQuip(mg, "Vex: 'Haha! Nice job nuking a paying customer!'", 2.6f);
                     }
-                }
-
-                if (!mg.completed && !failedFirewall && cyberSpaceAvail && IsCyberThreat(cell.state)) {
-                    cyberSpaceAvail = false;
-                    strikeThreatCell(cell, cellBX, cellBY);
                 }
 
                 const int spriteCol = (cell.state == 4 || cell.state == 5) ? 2 : std::clamp(cell.state, 0, 3);
@@ -1965,17 +1930,7 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
 
         int filledDots = 0;
         if (mg.pasteStage == 0) {
-            const bool spaceTap = ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) || ctx.input.enterPressed;
-            if (!mg.completed && spaceTap) {
-                for (int i = 0; i < 5; ++i) {
-                    if (mg.pasteSpots[static_cast<size_t>(i)] < 0.72f) {
-                        mg.pasteSpots[static_cast<size_t>(i)] = 0.88f;
-                        audio.PlayPasteSquirt();
-                        SpawnMgFx(mg, kDieDots[static_cast<size_t>(i)].x, kDieDots[static_cast<size_t>(i)].y, 2, 0.35f);
-                        break;
-                    }
-                }
-            }
+            // Pure hands-on mouse thermal paste dosing (no Space auto-fill shortcut!)
             for (int i = 0; i < 5; ++i) {
                 const float dx = boardRect.position.x + kDieDots[static_cast<size_t>(i)].x * boardScale;
                 const float dy = boardRect.position.y + kDieDots[static_cast<size_t>(i)].y * boardScale;
@@ -2035,26 +1990,12 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
                                 ctx.input.mouseLeftDown ? -12.0f : 0.0f);
             }
         } else {
-            // Stage 1: Lower Copper Vapor-Chamber Coldplate + diagonal cross-torque 4 screws
+            // Stage 1: Lower Copper Vapor-Chamber Coldplate + manual diagonal cross-torque 4 screws
             const float dropLift = std::max(0.0f, (4 - mg.nextScrewStep) * 2.0f);
             DrawBoardSprite(target, assets.mgHeatsinkPlate, {{0, 0}, {128, 128}},
                             boardRect.position.x + 160.0f * boardScale,
                             boardRect.position.y + (112.0f - dropLift) * boardScale,
                             128.0f * boardScale, 128.0f * boardScale);
-
-            const int targetScrew = (mg.nextScrewStep < 4) ? kTorqueOrder[static_cast<size_t>(mg.nextScrewStep)] : -1;
-            if (!mg.completed && targetScrew >= 0 &&
-                (ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) || ctx.input.enterPressed)) {
-                mg.heatsinkScrews[static_cast<size_t>(targetScrew)] = true;
-                mg.screwSpinAnim[static_cast<size_t>(targetScrew)] = 1.0f;
-                mg.nextScrewStep += 1;
-                mg.boardShake = 2.5f;
-                audio.PlayCircuitSnap();
-                SpawnMgFx(mg, kScrews[static_cast<size_t>(targetScrew)].x,
-                          kScrews[static_cast<size_t>(targetScrew)].y, 2, 0.40f);
-                AddMgCombo(mg, kScrews[static_cast<size_t>(targetScrew)].x,
-                           kScrews[static_cast<size_t>(targetScrew)].y, audio);
-            }
 
             for (int step = 0; step < 4; ++step) {
                 const int si = kTorqueOrder[static_cast<size_t>(step)];
@@ -2137,24 +2078,7 @@ void UpdateAndRenderMinigameModal(sf::RenderTarget& target, GameContext& ctx,
         const float topY = 54.0f;
         const float botY = 170.0f;
 
-        // Keyboard quick-pair helper (Space auto-links next unlinked color)
-        if (!mg.completed && (ctx.input.IsKeyPressed(sf::Keyboard::Key::Space) || ctx.input.enterPressed)) {
-            for (int i = 0; i < mg.cablePairCount; ++i) {
-                if (!mg.cableLinked[static_cast<size_t>(i)]) {
-                    mg.cableLinked[static_cast<size_t>(i)] = true;
-                    mg.cableBounce[static_cast<size_t>(i)] = 1.0f;
-                    mg.cableSelectedTop = -1;
-                    mg.cableDragging = false;
-                    mg.boardShake = 2.0f;
-                    audio.PlayCircuitSnap();
-                    SpawnMgFx(mg, kPortX[static_cast<size_t>(i)], 112.0f, 2, 0.40f);
-                    AddMgCombo(mg, kPortX[static_cast<size_t>(i)], 112.0f, audio);
-                    break;
-                }
-            }
-        }
-
-        // Draw already-linked smooth draped GLM catenary cables with spring-damped bounce oscillation!
+        // Draw already-linked smooth draped GLM catenary cables (hands-on mouse patching only!)
         int linkedCount = 0;
         for (int i = 0; i < mg.cablePairCount; ++i) {
             if (!mg.cableLinked[static_cast<size_t>(i)]) continue;
@@ -2556,7 +2480,7 @@ void InitThermalPasteBoard(GameContext& ctx, int clusterIdx, const AudioBank& au
     mg.nextScrewStep = 0;
     mg.pasteSpills = 0;
     mg.title = fmt::format("GPU THERMAL PASTE - CLUSTER C{}", mg.pasteClusterIdx + 1);
-    mg.subtitle = "Step 1: Click/Hold (or Space) on all 5 silicon die dots to apply silver paste!";
+    mg.subtitle = "Step 1: Aim & hold Left-Click on all 5 silicon die pads to apply silver paste!";
     ctx.ui.activeModal = ActiveModal::MINIGAME;
     audio.PlayRackOpen();
 }

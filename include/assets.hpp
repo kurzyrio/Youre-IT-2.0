@@ -44,8 +44,10 @@ struct AssetPack {
     // Characters (48x48 frames)
     sf::Texture playerIdle;
     sf::Texture playerWalk;
+    sf::Texture playerActions;
     std::array<sf::Texture, 6> playerIdleVariants;
     std::array<sf::Texture, 6> playerWalkVariants;
+    std::array<sf::Texture, 6> playerActionVariants;
     sf::Texture npcFamilyIdle;
     sf::Texture npcFamilyWalk;
     std::array<sf::Texture, 4> spouseIdleVariants;
@@ -127,7 +129,8 @@ struct AssetPack {
     sf::Texture uiCheckboxUnchecked;
     sf::Texture uiSliderTrack;
     sf::Texture uiSliderGrabber;
-    sf::Texture uiIcons;   // 8x2 x 32x32 (or 16x16) UI & item icons
+    sf::Texture uiIcons;   // 8x2 x 32x32 UI & item icons
+    sf::Texture foodItems; // 6x3 x 48x48 bespoke cozy food & backpack art
     sf::Texture itemCards; // 4x2 x 64x64 item card art
     sf::Texture uiCursor;  // 24x24 pixel-art cursor sprite (hotspot 1,1)
 

@@ -187,7 +187,7 @@ void FinishIntroIntoGameplay(GameContext& ctx, const AudioBank& audio) {
     }
 
     ctx.world.activeScene = SceneId::EXTERIOR_CITY;
-    ctx.tech.pos = {19.5f * TextureStyleSpec::TILE_SIZE, 22.4f * TextureStyleSpec::TILE_SIZE};
+    ctx.tech.pos = {17.5f * TextureStyleSpec::TILE_SIZE, 19.0f * TextureStyleSpec::TILE_SIZE};
     ctx.tech.facing = FacingDir::NORTH;
     ctx.tech.isMoving = false;
     ctx.targetZoom = TextureStyleSpec::DEFAULT_USER_ZOOM;
@@ -291,7 +291,7 @@ void UpdateAndRenderIntroStory(sf::RenderTarget& target, GameContext& ctx,
     // -------------------------------------------------------------------------
     if (ctx.intro.beatIdx >= 4) {
         ctx.world.activeScene = SceneId::EXTERIOR_CITY;
-        ctx.tech.pos = {19.5f * TextureStyleSpec::TILE_SIZE, 22.4f * TextureStyleSpec::TILE_SIZE};
+        ctx.tech.pos = {17.5f * TextureStyleSpec::TILE_SIZE, 19.0f * TextureStyleSpec::TILE_SIZE};
         ctx.tech.facing = FacingDir::NORTH;
         ctx.tech.isMoving = false;
         ctx.tech.walkAnimFrame = static_cast<int>(ctx.ui.uiAnimTime * 2.2f) % 4;
@@ -520,10 +520,10 @@ void UpdateAndRenderIntroStory(sf::RenderTarget& target, GameContext& ctx,
         ctx.world.timeOfDay01 = 0.36f; // Crisp bright golden morning
 
         const float walkT = EaseOutCubic(std::clamp(ctx.intro.beatTimer / 3.2f, 0.0f, 1.0f));
-        const float startX = 13.6f * 32.0f;
-        const float stopX = 18.7f * 32.0f;
+        const float startX = 12.2f * 32.0f;
+        const float stopX = 16.8f * 32.0f;
         float px = math::Lerp(startX, stopX, walkT);
-        float py = 22.4f * 32.0f;
+        float py = 19.2f * 32.0f;
         FacingDir pFace = FacingDir::EAST;
         bool pMoving = (walkT < 0.985f);
 
@@ -531,8 +531,8 @@ void UpdateAndRenderIntroStory(sf::RenderTarget& target, GameContext& ctx,
         if (ctx.intro.beat1WalkIntoDoor) {
             ctx.intro.doorWalkT = std::min(1.0f, ctx.intro.doorWalkT + storyDt * 1.05f);
             const float wt = EaseOutCubic(ctx.intro.doorWalkT);
-            px = math::Lerp(stopX, 19.5f * 32.0f, std::min(1.0f, wt * 1.4f));
-            py = math::Lerp(22.4f * 32.0f, 21.1f * 32.0f, wt);
+            px = math::Lerp(stopX, 17.5f * 32.0f, std::min(1.0f, wt * 1.4f));
+            py = math::Lerp(19.2f * 32.0f, 18.0f * 32.0f, wt);
             pFace = FacingDir::NORTH;
             pMoving = (ctx.intro.doorWalkT < 0.96f);
             for (auto& d : ctx.world.doors) {
@@ -557,8 +557,8 @@ void UpdateAndRenderIntroStory(sf::RenderTarget& target, GameContext& ctx,
         ctx.tech.walkAnimFrame = pMoving ? (static_cast<int>(ctx.ui.uiAnimTime * 7.5f) % 4)
                                          : (static_cast<int>(ctx.ui.uiAnimTime * 2.2f) % 4);
 
-        // Smooth camera glides gently along Tech Ave to frame both player and Datacenter HQ!
-        ctx.smoothCamTarget = {math::Lerp(17.2f, 19.5f, walkT) * 32.0f, 20.6f * 32.0f};
+        // Smooth camera glides gently along Tech Courtyard to frame both player and Datacenter HQ!
+        ctx.smoothCamTarget = {math::Lerp(15.2f, 17.5f, walkT) * 32.0f, 17.6f * 32.0f};
         ctx.smoothZoom = math::Lerp(1.82f, 1.92f, walkT);
         ctx.targetZoom = ctx.smoothZoom;
         const float zoom1 = std::max(0.5f, ctx.baseDisplayScale * ctx.smoothZoom);
@@ -568,9 +568,9 @@ void UpdateAndRenderIntroStory(sf::RenderTarget& target, GameContext& ctx,
 
         // Draw Mr. Hale welcoming you cleanly outside the Datacenter front doors (with subtle step-in!)
         target.setView(ctx.uiView);
-        const float haleStepX = math::Lerp(21.4f, 20.6f, std::min(1.0f, ctx.intro.beatTimer / 2.2f));
+        const float haleStepX = math::Lerp(19.4f, 18.6f, std::min(1.0f, ctx.intro.beatTimer / 2.2f));
         const bool haleStepping = (ctx.intro.beatTimer < 2.15f);
-        const sf::Vector2f bossScr = WorldToScreenExact(ctx, {haleStepX * 32.0f, 22.4f * 32.0f});
+        const sf::Vector2f bossScr = WorldToScreenExact(ctx, {haleStepX * 32.0f, 19.2f * 32.0f});
         const float spriteScale = ctx.baseDisplayScale * ctx.smoothZoom;
         const sf::Texture& haleTex = (haleStepping && HasTexture(assets.npcBossWalk)) ? assets.npcBossWalk : assets.npcBoss;
         const int haleFrame = haleStepping ? (static_cast<int>(ctx.ui.uiAnimTime * 7.0f) % 4)

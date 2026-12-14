@@ -31,10 +31,11 @@ sf::Vector2f CollectMovementVector(const yit::GameContext& ctx) {
     }
 
     sf::Vector2f dir = {0.0f, 0.0f};
-    if (ctx.input.IsKeyDown(sf::Keyboard::Key::A) || ctx.input.IsKeyDown(sf::Keyboard::Key::Left))  dir.x -= 1.0f;
-    if (ctx.input.IsKeyDown(sf::Keyboard::Key::D) || ctx.input.IsKeyDown(sf::Keyboard::Key::Right)) dir.x += 1.0f;
-    if (ctx.input.IsKeyDown(sf::Keyboard::Key::W) || ctx.input.IsKeyDown(sf::Keyboard::Key::Up))    dir.y -= 1.0f;
-    if (ctx.input.IsKeyDown(sf::Keyboard::Key::S) || ctx.input.IsKeyDown(sf::Keyboard::Key::Down))  dir.y += 1.0f;
+    const auto& kb = ctx.settings.keys;
+    if (ctx.input.IsKeyDown(kb.moveLeft)  || ctx.input.IsKeyDown(sf::Keyboard::Key::Left))  dir.x -= 1.0f;
+    if (ctx.input.IsKeyDown(kb.moveRight) || ctx.input.IsKeyDown(sf::Keyboard::Key::Right)) dir.x += 1.0f;
+    if (ctx.input.IsKeyDown(kb.moveUp)    || ctx.input.IsKeyDown(sf::Keyboard::Key::Up))    dir.y -= 1.0f;
+    if (ctx.input.IsKeyDown(kb.moveDown)  || ctx.input.IsKeyDown(sf::Keyboard::Key::Down))  dir.y += 1.0f;
 
     const float len = yit::math::Length(dir);
     if (len > 1.0f) {
@@ -84,16 +85,23 @@ void HandleHotkeys(yit::GameContext& ctx, sf::RenderWindow& window,
         }
     }
 
-    // 2. Universal Escape: Cancel Minigame -> Close Dismissible Modal -> Cancel Task -> Pause
-    if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Escape)) {
+    // While capturing a custom keybind inside Control Settings, let the modal consume every key!
+    if (ctx.ui.activeModal == yit::ActiveModal::CONTROL_SETTINGS && ctx.ui.rebindingActionIdx >= 0) {
+        return;
+    }
+
+    const auto& kb = ctx.settings.keys;
+
+    // 2. Universal Pause/Escape: Cancel Minigame -> Close Dismissible Modal -> Cancel Task -> Pause
+    if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Escape) || ctx.input.IsKeyPressed(kb.openPause)) {
         if (ctx.appScreen == yit::AppScreen::CHAR_SELECT || ctx.appScreen == yit::AppScreen::INTRO_STORY) {
             // Let CHAR_SELECT (blur text field / back) and INTRO_STORY (skip) handle Escape cleanly
         } else if (ctx.ui.activeModal == yit::ActiveModal::MINIGAME) {
             yit::CloseActiveModal(ctx, audio);
             return;
         } else if (yit::IsMandatoryModal(ctx.ui.activeModal)) {
-            // Protect mandatory narrative/choice modals from accidental Escape dismissal
             ctx.input.ConsumeKey(sf::Keyboard::Key::Escape);
+            ctx.input.ConsumeKey(kb.openPause);
             return;
         } else if (ctx.ui.activeModal != yit::ActiveModal::NONE) {
             yit::CloseActiveModal(ctx, audio);
@@ -103,14 +111,17 @@ void HandleHotkeys(yit::GameContext& ctx, sf::RenderWindow& window,
             ctx.tech.taskProgress = 0.0f;
             ctx.tech.activeTaskAction = yit::InteractAction::NONE;
             ctx.input.ConsumeKey(sf::Keyboard::Key::Escape);
+            ctx.input.ConsumeKey(kb.openPause);
             return;
         } else if (ctx.tech.isSeated) {
             yit::StandUpFromSeat(ctx, &audio);
             ctx.input.ConsumeKey(sf::Keyboard::Key::Escape);
+            ctx.input.ConsumeKey(kb.openPause);
             return;
         } else if (ctx.appScreen == yit::AppScreen::PLAYING) {
             yit::SwitchActiveModal(ctx, yit::ActiveModal::PAUSE_MENU, audio, false);
             ctx.input.ConsumeKey(sf::Keyboard::Key::Escape);
+            ctx.input.ConsumeKey(kb.openPause);
             return;
         }
     }
@@ -119,6 +130,7 @@ void HandleHotkeys(yit::GameContext& ctx, sf::RenderWindow& window,
         ctx.ui.activeModal == yit::ActiveModal::MINIGAME ||
         ctx.ui.activeModal == yit::ActiveModal::PAUSE_MENU ||
         ctx.ui.activeModal == yit::ActiveModal::SETTINGS_MENU ||
+        ctx.ui.activeModal == yit::ActiveModal::CONTROL_SETTINGS ||
         yit::IsMandatoryModal(ctx.ui.activeModal)) {
         return;
     }
@@ -127,27 +139,30 @@ void HandleHotkeys(yit::GameContext& ctx, sf::RenderWindow& window,
         return;
     }
 
-    // 3. [E] Toggle-Close for all World-Station Modals opened via [E]
-    if (yit::IsWorldStationModal(ctx.ui.activeModal) && ctx.input.IsKeyPressed(sf::Keyboard::Key::E)) {
+    // 3. [Interact] Toggle-Close for all World-Station Modals opened via Interact
+    if (yit::IsWorldStationModal(ctx.ui.activeModal) && ctx.input.IsKeyPressed(kb.interact)) {
         yit::CloseActiveModal(ctx, audio);
         return;
     }
 
-    // 4. HUD Panel Toggle Hotkeys (blocked during Pause/Settings/Minigame/Mandatory above)
-    if (ctx.input.IsKeyPressed(sf::Keyboard::Key::J)) {
-        yit::SwitchActiveModal(ctx, yit::ActiveModal::CHAPTER_ROADMAP, audio, false);
+    // 4. Rebindable HUD Panel Toggle Hotkeys (Map [M], Phone [P], Goals [J], Gear [G], Trophies [T])
+    if (ctx.input.IsKeyPressed(kb.openMap)) {
+        yit::SwitchActiveModal(ctx, yit::ActiveModal::TOWN_MAP, audio, false);
         return;
-    } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::M)) {
+    } else if (ctx.input.IsKeyPressed(kb.openPhone)) {
         yit::SwitchActiveModal(ctx, yit::ActiveModal::FAMILY_PHONE, audio, false);
         return;
-    } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::T)) {
+    } else if (ctx.input.IsKeyPressed(kb.openGoals)) {
+        yit::SwitchActiveModal(ctx, yit::ActiveModal::CHAPTER_ROADMAP, audio, false);
+        return;
+    } else if (ctx.input.IsKeyPressed(kb.openTrophies)) {
         yit::SwitchActiveModal(ctx, yit::ActiveModal::ACHIEVEMENTS, audio, false);
         return;
-    } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::G)) {
+    } else if (ctx.input.IsKeyPressed(kb.openGear)) {
         yit::SwitchActiveModal(ctx, yit::ActiveModal::GEAR_INVENTORY, audio, false);
         return;
     } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::H) || ctx.input.IsKeyPressed(sf::Keyboard::Key::F1)) {
-        yit::SwitchActiveModal(ctx, yit::ActiveModal::HELP_CONTROLS, audio, false);
+        yit::SwitchActiveModal(ctx, yit::ActiveModal::CONTROL_SETTINGS, audio, false);
         return;
     } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Tab) && ctx.ui.activeModal == yit::ActiveModal::NONE) {
         ctx.ui.missionTrackerExpanded = !ctx.ui.missionTrackerExpanded;
@@ -155,7 +170,7 @@ void HandleHotkeys(yit::GameContext& ctx, sf::RenderWindow& window,
         return;
     }
 
-    // 5. Free-Roam World & Backpack Hotkeys
+    // 5. Free-Roam World & Backpack Hotkeys (Quick Bolt [Q] easy button removed in v4.0!)
     if (ctx.ui.activeModal == yit::ActiveModal::NONE) {
         static constexpr sf::Keyboard::Key kInvKeys[5] = {
             sf::Keyboard::Key::Num1, sf::Keyboard::Key::Num2, sf::Keyboard::Key::Num3,
@@ -168,12 +183,10 @@ void HandleHotkeys(yit::GameContext& ctx, sf::RenderWindow& window,
                 return;
             }
         }
-        if (ctx.input.IsKeyPressed(sf::Keyboard::Key::E) || ctx.input.IsKeyPressed(sf::Keyboard::Key::Space)) {
+        if (ctx.input.IsKeyPressed(kb.interact) || ctx.input.IsKeyPressed(sf::Keyboard::Key::Space)) {
             yit::TriggerInteraction(ctx, audio);
         } else if (ctx.tech.isSeated && ctx.input.IsKeyPressed(sf::Keyboard::Key::F)) {
             yit::PassTimeWhileSeated(ctx, audio);
-        } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::Q)) {
-            yit::TriggerQuickBoltInstall(ctx, audio);
         } else if (ctx.input.IsKeyPressed(sf::Keyboard::Key::X)) {
             yit::DropCarriedHardwareCrate(ctx, audio);
         }
@@ -325,8 +338,9 @@ int main(int argc, char** argv) {
             ctx.world.vehicles[0].targetSpeed = 80.0f;
             ctx.world.vehicles[0].yieldingCrosswalk = false;
             yit::UpdateTraffic(ctx, audio, FIXED_DT);
+            const double expCopay = yit::GetDifficultySpec(ctx.profile.difficulty).erCopay;
             const bool activeHitTriggers = (ctx.transition.phase != yit::TransitionPhase::NONE) &&
-                                           (std::abs((180.0 - ctx.economy.personalMoney) - 35.0) < 0.01);
+                                           (std::abs((180.0 - ctx.economy.personalMoney) - expCopay) < 0.01);
             trafficHitFairPass = noFalseHit && activeHitTriggers;
 
             ctx.transition = yit::TransitionState{};
@@ -537,7 +551,7 @@ int main(int argc, char** argv) {
                 noTitleTrafficHit = (tctx.transition.phase == yit::TransitionPhase::NONE);
             }
             titleCamStablePass = sceneRestored && zoomLocked && noTitleTrafficHit &&
-                                 (tctx.smoothCamTarget.x > 1800.0f) && (maxJump < 4.0f);
+                                 (tctx.smoothCamTarget.x > 1100.0f) && (maxJump < 4.0f);
         }
 
         // Verify Junior / Mid / Senior Difficulties & Strictly Positive Day-1 Balanced Cashflow
@@ -564,12 +578,12 @@ int main(int argc, char** argv) {
             const float cS = yit::GetEffectiveUpgradeCost(100.0f, yit::DifficultyLevel::SENIOR);
             const bool costOrdered = (std::abs(cJ - 85.0f) < 0.1f) && (std::abs(cM - 100.0f) < 0.1f) && (std::abs(cS - 118.0f) < 0.1f);
 
-            // Simulate an active 90s Mid shift -> Company & Performance-driven Personal cash grow cleanly!
+            // Simulate an active 150s Mid shift -> Company & Performance-driven Personal cash grow cleanly!
             const double startCorpMid = mCtx.economy.companyMoney;
             const double startPersMid = mCtx.economy.personalMoney;
             yit::RecordPlayerAction(mCtx, 45.0f);
             yit::RecordPlayerAction(mCtx, 45.0f);
-            for (int f = 0; f < 92 * 60; ++f) {
+            for (int f = 0; f < 152 * 60; ++f) {
                 mCtx.simTime += static_cast<double>(FIXED_DT);
                 yit::UpdateServerSim(mCtx, audio, FIXED_DT);
                 yit::UpdateLifeSim(mCtx, audio, FIXED_DT);
@@ -581,13 +595,15 @@ int main(int argc, char** argv) {
 
         // Verify v2.3 Performance-Driven Personal Income ("No Actions = $0 Personal Pay!")
         bool perfPayNoIdlePass = false;
+        std::string v23PerfDiag;
         {
             yit::GameContext idleCtx = ctx;
             idleCtx.profile.difficulty = yit::DifficultyLevel::MID;
             yit::ApplyCharacterStartingPerk(idleCtx);
             idleCtx.server.hackerCooldownTimer = 999.0f;
+            idleCtx.server.jobRequestsTarget = 999999.0f; // Isolate shift payroll from contract completion bonus
             const double startPersIdle = idleCtx.economy.personalMoney;
-            for (int f = 0; f < 92 * 60; ++f) {
+            for (int f = 0; f < 152 * 60; ++f) {
                 idleCtx.simTime += static_cast<double>(FIXED_DT);
                 yit::UpdateServerSim(idleCtx, audio, FIXED_DT);
                 yit::UpdateLifeSim(idleCtx, audio, FIXED_DT);
@@ -595,17 +611,23 @@ int main(int argc, char** argv) {
             const bool idleZeroPay = (std::abs(idleCtx.economy.personalMoney - startPersIdle) < 0.001) &&
                                      (idleCtx.economy.lastShiftGrade == 'F') &&
                                      (idleCtx.economy.lastShiftPayout == 0.0);
+            const double midPers = idleCtx.economy.personalMoney;
+            const char midGrade = idleCtx.economy.lastShiftGrade;
 
             // Now perform S-Rank active shift work -> earns scaled personal payout!
             yit::RecordPlayerAction(idleCtx, 50.0f);
             yit::RecordPlayerAction(idleCtx, 45.0f);
-            for (int f = 0; f < 92 * 60; ++f) {
+            for (int f = 0; f < 152 * 60; ++f) {
                 idleCtx.simTime += static_cast<double>(FIXED_DT);
                 yit::UpdateServerSim(idleCtx, audio, FIXED_DT);
                 yit::UpdateLifeSim(idleCtx, audio, FIXED_DT);
             }
             const bool activePaid = (idleCtx.economy.personalMoney > startPersIdle + 35.0) &&
                                     (idleCtx.economy.lastShiftGrade == 'S');
+            v23PerfDiag = fmt::format("idle:{}(g={} p={:.0f}/{:.0f}) act:{}(g={} p={:.0f} pay={:.0f})",
+                                      idleZeroPay ? 1 : 0, midGrade, midPers, startPersIdle,
+                                      activePaid ? 1 : 0, idleCtx.economy.lastShiftGrade,
+                                      idleCtx.economy.personalMoney, idleCtx.economy.lastShiftPayout);
             perfPayNoIdlePass = idleZeroPay && activePaid;
         }
 
@@ -730,7 +752,7 @@ int main(int argc, char** argv) {
         {
             yit::GameContext spCtx = ctx;
             spCtx.world.activeScene = yit::SceneId::EXTERIOR_CITY;
-            spCtx.tech.pos = {19.5f * 32.0f, 22.4f * 32.0f};
+            spCtx.tech.pos = {20.0f * 32.0f, 19.5f * 32.0f};
             spCtx.tech.stamina = 100.0f;
             spCtx.tech.sprintExhaustTimer = 0.0f;
             const float x0 = spCtx.tech.pos.x;
@@ -740,7 +762,7 @@ int main(int argc, char** argv) {
             }
             const float walkDx = spCtx.tech.pos.x - x0;
 
-            spCtx.tech.pos = {19.5f * 32.0f, 22.4f * 32.0f};
+            spCtx.tech.pos = {20.0f * 32.0f, 19.5f * 32.0f};
             spCtx.tech.stamina = 100.0f;
             for (int f = 0; f < 30; ++f) {
                 spCtx.simTime += static_cast<double>(FIXED_DT);
@@ -851,8 +873,8 @@ int main(int argc, char** argv) {
                 if (checkStat()) return false;
                 if (dCtx.server.inTransitOrders.empty()) return false;
 
-                // Wait for courier delivery (4.0s) -> lands on Drop Mat!
-                for (int f = 0; f < 240; ++f) {
+                // Wait for courier delivery (5.5s covers 5.0s van ETA) -> lands on Drop Mat!
+                for (int f = 0; f < 330; ++f) {
                     dCtx.simTime += static_cast<double>(FIXED_DT);
                     yit::UpdateServerSim(dCtx, audio, FIXED_DT);
                 }
@@ -944,12 +966,16 @@ int main(int argc, char** argv) {
             }
             const bool overdriveOk = (cCtx.campaign.overdriveTimer >= 24.0f);
 
-            // 5. Chapter 1 Goals -> Climax Surge -> Promotion to Chapter 2!
+            // 5. Chapter 1 Goals (v4.0 requires Day 3+ & 2 contracts so Day 1 never celebrates early!) -> Climax Surge -> Ch.2!
+            cCtx.economy.dayNumber = 1;
             cCtx.progression.contractsCompleted = 1;
             cCtx.progression.rentsPaidOnTime = 1;
             cCtx.progression.maxThroughputTok = 85.0f;
+            const bool day1BlockedCh1 = !yit::EvaluateChapterStatus(cCtx).readyForClimax;
+            cCtx.economy.dayNumber = 3;
+            cCtx.progression.contractsCompleted = 2;
             const auto ch1 = yit::EvaluateChapterStatus(cCtx);
-            const bool climaxStarted = ch1.readyForClimax && yit::TriggerChapterClimax(cCtx, audio) &&
+            const bool climaxStarted = day1BlockedCh1 && ch1.readyForClimax && yit::TriggerChapterClimax(cCtx, audio) &&
                                        cCtx.campaign.surge.active;
             cCtx.campaign.surge.reqProgress = cCtx.campaign.surge.reqTarget + 5.0f;
             yit::UpdateTrafficSurge(cCtx, audio, FIXED_DT);
@@ -1039,11 +1065,11 @@ int main(int argc, char** argv) {
             hc.economy.companyMoney = 250.0;
             hc.server.totalFinesToday = 0.0;
             hc.server.breakerTripped = true;
-            for (int f = 0; f < 180; ++f) {
+            for (int f = 0; f < 240; ++f) {
                 hc.simTime += static_cast<double>(FIXED_DT);
                 yit::UpdateServerSim(hc, audio, FIXED_DT);
             }
-            const bool liveFineOk = (hc.economy.companyMoney < 248.5) && (hc.server.totalFinesToday > 1.0);
+            const bool liveFineOk = (hc.economy.companyMoney < 249.0) && (hc.server.totalFinesToday > 1.0);
 
             hc.server.breakerTripped = false;
             hc.server.currentJobIndex = 1;
@@ -1058,14 +1084,14 @@ int main(int argc, char** argv) {
                                   (hc.campaign.reputationStars == 2) &&
                                   (hc.economy.companyMoney < corpPreCancel - 50.0);
 
-            // 3. Thermal Silicon Burnout (>88C for 10s) & Workbench Repair ($45 + 1 Paste)
+            // 3. Thermal Silicon Burnout (>88C for 13s) & Workbench Repair ($45 + 1 Paste)
             hc.server.clusters[0].installedCores = 3;
             hc.server.clusters[0].damagedCores = 0;
             hc.server.burntFans = 0;
             hc.server.coolingFansInstalled = 1;
             hc.server.ambientTempC = 86.0f;
             hc.server.currentTempC = 92.5f;
-            hc.server.overheatDamageTimer = 9.95f;
+            hc.server.overheatDamageTimer = 12.95f;
             hc.server.thermalPasteTubes = 2;
             hc.economy.companyMoney = 250.0;
             for (int f = 0; f < 10; ++f) {
@@ -1307,17 +1333,19 @@ int main(int argc, char** argv) {
             const bool dismissedClean = !g.progression.chatActive;
             const bool storyPaceOk = stayedOpen && dismissedClean;
 
-            // 4. All 10 New Procedural SFX Buffers Initialized
-            const bool sfxOk = (audio.bufQuestStep.getSampleCount() > 0u) &&
-                               (audio.bufQuestComplete.getSampleCount() > 0u) &&
-                               (audio.bufBagPickup.getSampleCount() > 0u) &&
-                               (audio.bufSlotSwitch.getSampleCount() > 0u) &&
-                               (audio.bufEatCrunch.getSampleCount() > 0u) &&
-                               (audio.bufDrinkSip.getSampleCount() > 0u) &&
-                               (audio.bufCashRegister.getSampleCount() > 0u) &&
-                               (audio.bufErrorBuzz.getSampleCount() > 0u) &&
-                               (audio.bufModalOpen.getSampleCount() > 0u) &&
-                               (audio.bufModalClose.getSampleCount() > 0u);
+            // 4. All sfx-skill Exported WAV Variant Pools Initialized
+            const bool sfxOk = !audio.sfxQuestStep.empty() &&
+                               !audio.sfxQuestComplete.empty() &&
+                               !audio.sfxBagPickup.empty() &&
+                               !audio.sfxSlot.empty() &&
+                               !audio.sfxEatCrunch.empty() &&
+                               !audio.sfxDrinkSip.empty() &&
+                               !audio.sfxCashRegister.empty() &&
+                               !audio.sfxError.empty() &&
+                               !audio.sfxModalOpen.empty() &&
+                               !audio.sfxModalClose.empty() &&
+                               !audio.sfxDelivery.empty() &&
+                               !audio.sfxSit.empty();
 
             // 5. Save/Load Round-Trip for 5-Slot Inventory
             const std::string v29Save = qaDir.empty() ? "smoke_v29_tmp.json" : (qaDir + "/smoke_v29_tmp.json");
@@ -1380,7 +1408,7 @@ int main(int argc, char** argv) {
         }
 
         // Verify Coordinate round-trip
-        const sf::Vector2f originWorld = {19.5f * 32.0f, 22.4f * 32.0f};
+        const sf::Vector2f originWorld = {17.5f * 32.0f, 19.0f * 32.0f};
         const sf::Vector2f scr = yit::WorldToScreenExact(ctx, originWorld);
         const sf::Vector2f backWorld = yit::ScreenToWorldExact(ctx, scr);
         const float roundTripErr = yit::math::Distance(backWorld, originWorld);
@@ -1418,8 +1446,8 @@ int main(int argc, char** argv) {
                          bossPass ? 1 : 0, hwPass ? 1 : 0, saveRoundTripPass ? 1 : 0);
             std::fprintf(rf, "SMOKE_V22=titleCam:%d difficulties:%d achTut:%d\n",
                          titleCamStablePass ? 1 : 0, difficultiesPass ? 1 : 0, achievementsTutorialsPass ? 1 : 0);
-            std::fprintf(rf, "SMOKE_V23=perfPayNoIdle:%d hackerBreach:%d minigamesAll4:%d\n",
-                         perfPayNoIdlePass ? 1 : 0, hackerBreachPass ? 1 : 0, minigamesAll4Pass ? 1 : 0);
+            std::fprintf(rf, "SMOKE_V23=perfPayNoIdle:%d(%s) hackerBreach:%d minigamesAll4:%d\n",
+                         perfPayNoIdlePass ? 1 : 0, v23PerfDiag.c_str(), hackerBreachPass ? 1 : 0, minigamesAll4Pass ? 1 : 0);
             std::fprintf(rf, "SMOKE_V24=shaders:%d sprint:%d weather:%d newMinigames:%d tickets:%d catFntBus:%d critters:%zu\n",
                          shadersLoadedPass ? 1 : 0, sprintStaminaPass ? 1 : 0, weatherDayNightPass ? 1 : 0,
                          minigamesNew3Pass ? 1 : 0, helpdeskTicketPass ? 1 : 0, catFountainBusPass ? 1 : 0,
@@ -1512,34 +1540,131 @@ int main(int argc, char** argv) {
             ctx.targetZoom = yit::TextureStyleSpec::DEFAULT_USER_ZOOM;
             ctx.smoothZoom = ctx.targetZoom;
 
-            // 1. Redesigned NW Tech Campus: AI Datacenter HQ, Volt & Fin Hardware & Outdoor Fiber Box
+            // 1. Brand-new Willowbrook Canal Village — NW Tech Courtyard, Delivery Bay & Courier Van!
             ctx.world.textPopups.clear();
             ctx.world.activeScene = yit::SceneId::EXTERIOR_CITY;
             ctx.world.timeOfDay01 = 0.42f; // Bright sunlit morning
             ctx.world.weather = yit::WorldState::WeatherKind::CLEAR;
             ctx.world.weatherRainBlend = 0.0f;
             ctx.world.weatherHeatBlend = 0.0f;
-            ctx.tech.pos = {22.5f * 32.0f, 22.6f * 32.0f};
+            ctx.world.courierActive = true;
+            ctx.world.courierPhase = 2;
+            ctx.world.courierPos = {11.8f * 32.0f, 23.15f * 32.0f};
+            ctx.world.courierDir = yit::FacingDir::EAST;
+            ctx.tech.pos = {17.5f * 32.0f, 19.8f * 32.0f};
+            ctx.tech.facing = yit::FacingDir::SOUTH;
+            ctx.smoothCamTarget = {18.5f * 32.0f, 19.0f * 32.0f};
+            ctx.ui.notifications.clear();
+            yit::PushNotification(ctx, "Delivery Arrived!", "C1 Compute Core waiting on Drop Mat [E]",
+                                  yit::TextureStyleSpec::SCHEM_GREEN, 1, 5.0f);
+            ctx.tech.hunger = 18.0f; // Trigger diegetic HUNGRY overhead warning pill!
+            capture("qa_v4_01_village_tech_delivery.png");
+            ctx.tech.hunger = 88.0f;
+            ctx.ui.notifications.clear();
+            ctx.world.courierActive = false;
+
+            // 2. Willowbrook Canal, Twin Footbridges, Koi Lagoon, Fountain Square & Market!
+            ctx.tech.pos = {46.5f * 32.0f, 40.0f * 32.0f};
             ctx.tech.facing = yit::FacingDir::EAST;
-            ctx.smoothCamTarget = {23.0f * 32.0f, 20.5f * 32.0f};
+            ctx.smoothCamTarget = {45.5f * 32.0f, 38.5f * 32.0f};
+            ctx.targetZoom = 1.45f;
+            ctx.smoothZoom = 1.45f;
+            ctx.settings.tutorialSpotlightsEnabled = false;
+            capture("qa_v4_02_village_canal_square.png");
+            ctx.targetZoom = yit::TextureStyleSpec::DEFAULT_USER_ZOOM;
+            ctx.smoothZoom = ctx.targetZoom;
+
+            // 3. Hospital Waiting Chair Front-Facing Sit Pose (verifies fixed chair orientation + new seated pose!)
+            ctx.world.activeScene = yit::SceneId::INTERIOR_CLINIC;
+            ctx.ui.activeModal = yit::ActiveModal::NONE;
+            for (const auto& p : ctx.world.props) {
+                if (p.scene == yit::SceneId::INTERIOR_CLINIC && p.kind == yit::PropKind::WAITING_CHAIRS) {
+                    ctx.tech.pos = {p.visualRect.position.x + 20.0f, p.visualRect.position.y + 52.0f};
+                    yit::TriggerInteraction(ctx, audio);
+                    ctx.smoothCamTarget = {p.visualRect.position.x + 32.0f, p.visualRect.position.y + 24.0f};
+                    break;
+                }
+            }
+            capture("qa_v4_03_hospital_chair_sit.png");
+            yit::StandUpFromSeat(ctx, nullptr);
+            ctx.ui.notifications.clear();
+
+            // 4. Vending Machine with bespoke cozy 48x48 illustrated food sprites!
+            ctx.world.activeScene = yit::SceneId::INTERIOR_DATACENTER;
+            ctx.tech.pos = {16.0f * 32.0f, 11.0f * 32.0f};
+            ctx.smoothCamTarget = ctx.tech.pos;
+            ctx.ui.activeModal = yit::ActiveModal::VENDING_MACHINE;
+            ctx.ui.modalAnimTimer = 1.0f;
+            capture("qa_v4_04_vending_cozy_food.png");
+
+            // 5. Interactive Town Map Modal [M]
+            ctx.ui.mapPinActive = true;
+            ctx.ui.mapPinWorldPos = {61.5f * 32.0f, 15.5f * 32.0f};
+            ctx.ui.mapPinLabel = "Family Home";
+            ctx.ui.activeModal = yit::ActiveModal::TOWN_MAP;
+            ctx.ui.modalAnimTimer = 1.0f;
+            capture("qa_v4_05_town_map.png");
+            ctx.ui.mapPinActive = false;
+
+            // 6. Scrollable Family Phone Modal [P]
+            for (int mi = 0; mi < 6; ++mi) {
+                ctx.economy.messages.push_back({"Maya", fmt::format("Message #{}: Hope the server fans stay cool today!", mi + 1), true});
+            }
+            ctx.ui.activeModal = yit::ActiveModal::FAMILY_PHONE;
+            ctx.ui.modalAnimTimer = 1.0f;
+            ctx.ui.phoneScrollY = 60.0f;
+            capture("qa_v4_06_family_phone_scroll.png");
+
+            // 7. Upgraded Gear Cards + Rebindable Control Settings + Pause Menu
+            ctx.tech.gear.runningShoesLv = 1;
+            ctx.tech.gear.ancHeadphones = true;
+            ctx.ui.activeModal = yit::ActiveModal::GEAR_INVENTORY;
+            ctx.ui.modalAnimTimer = 1.0f;
+            capture("qa_v4_07_gear_cards.png");
+
+            ctx.ui.activeModal = yit::ActiveModal::CONTROL_SETTINGS;
+            ctx.ui.modalAnimTimer = 1.0f;
+            capture("qa_v4_08_control_settings.png");
+
+            ctx.ui.activeModal = yit::ActiveModal::PAUSE_MENU;
+            ctx.ui.modalAnimTimer = 1.0f;
+            capture("qa_v4_09_pause_menu.png");
+
+            // 8. Pure Server Rack Schematic (zero Admin PC shortcuts!)
+            ctx.ui.activeModal = yit::ActiveModal::SERVER_SCHEMATIC;
+            ctx.ui.modalAnimTimer = 1.0f;
+            capture("qa_v4_10_rack_gui_clean.png");
+
+            // 9. Coach Mark Spotlight Tutorial over Datacenter Entrance!
+            ctx.ui.activeModal = yit::ActiveModal::NONE;
+            ctx.world.activeScene = yit::SceneId::EXTERIOR_CITY;
+            ctx.settings.tutorialSpotlightsEnabled = true;
+            ctx.ui.dismissedSpotlightsMask = 0u;
+            yit::InitProgression(ctx.progression);
+            ctx.tech.pos = {17.5f * 32.0f, 21.5f * 32.0f};
+            ctx.smoothCamTarget = {17.5f * 32.0f, 19.0f * 32.0f};
+            capture("qa_v4_11_spotlight_tutorial.png");
+            ctx.settings.tutorialSpotlightsEnabled = false;
+
+            // Legacy core overview captures updated for Willowbrook 82x56
+            ctx.tech.pos = {17.5f * 32.0f, 19.5f * 32.0f};
+            ctx.tech.facing = yit::FacingDir::EAST;
+            ctx.smoothCamTarget = {18.0f * 32.0f, 18.5f * 32.0f};
             capture("qa_01_exterior_datacenter_park.png");
 
-            // 2. Redesigned SE Grand Fountain Park, Animated Koi Pond & Metro Urgent Care Hospital
-            ctx.tech.pos = {63.5f * 32.0f, 47.5f * 32.0f};
+            ctx.tech.pos = {60.0f * 32.0f, 43.0f * 32.0f};
             ctx.tech.facing = yit::FacingDir::WEST;
-            ctx.smoothCamTarget = {63.0f * 32.0f, 46.5f * 32.0f};
+            ctx.smoothCamTarget = {60.0f * 32.0f, 41.0f * 32.0f};
             capture("qa_02_exterior_intersection_clinic.png");
 
-            // 3. Redesigned NE Maplewood Family Neighborhood & Community Orchard
-            ctx.tech.pos = {62.0f * 32.0f, 22.5f * 32.0f};
+            ctx.tech.pos = {61.5f * 32.0f, 17.5f * 32.0f};
             ctx.tech.facing = yit::FacingDir::SOUTH;
-            ctx.smoothCamTarget = {63.0f * 32.0f, 20.5f * 32.0f};
+            ctx.smoothCamTarget = {63.5f * 32.0f, 15.5f * 32.0f};
             capture("qa_03_exterior_residential_yards.png");
 
-            // 3B. Redesigned SW Commercial Square: ByteMart, Artisan Cafe Patio & Metro Bus Stop
-            ctx.tech.pos = {26.0f * 32.0f, 46.0f * 32.0f};
+            ctx.tech.pos = {22.0f * 32.0f, 42.5f * 32.0f};
             ctx.tech.facing = yit::FacingDir::SOUTH;
-            ctx.smoothCamTarget = {25.5f * 32.0f, 44.5f * 32.0f};
+            ctx.smoothCamTarget = {22.5f * 32.0f, 40.5f * 32.0f};
             capture("qa_03b_exterior_market_cafe.png");
 
             // 4. Expanded 32x22 AI Datacenter Overview
@@ -2150,11 +2275,11 @@ int main(int argc, char** argv) {
             if (!trCtx.world.vehicles.empty()) {
                 auto& v = trCtx.world.vehicles[0];
                 v.dir = yit::FacingDir::EAST;
-                v.pos = {36.0f * 32.0f, 32.5f * 32.0f};
+                v.pos = {20.0f * 32.0f, 28.85f * 32.0f};
                 v.currentSpeed = 90.0f;
                 v.targetSpeed = 120.0f;
                 v.hornCooldown = 0.0f;
-                trCtx.tech.pos = {39.0f * 32.0f, 32.5f * 32.0f}; // Standing directly in lane ahead
+                trCtx.tech.pos = {23.0f * 32.0f, 28.85f * 32.0f}; // Standing directly in eastbound lane ahead
                 for (int f = 0; f < 120; ++f) {
                     trCtx.simTime += static_cast<double>(FIXED_DT);
                     yit::UpdateTraffic(trCtx, audio, FIXED_DT);
@@ -2281,7 +2406,7 @@ int main(int argc, char** argv) {
             sf::RenderTexture introRt({640u, 360u});
             yit::UpdateAndRenderIntroStory(introRt, spCtx, assets, audio, FIXED_DT);
             const bool introCamFixed = (spCtx.world.activeScene == yit::SceneId::EXTERIOR_CITY) &&
-                                       (std::abs(spCtx.worldView.getCenter().x - 19.5f * 32.0f) < 4.0f);
+                                       (std::abs(spCtx.worldView.getCenter().x - 17.5f * 32.0f) < 4.0f);
             const bool v32SpouseIntroPass = spouseAssetsOk && spTextOk && spSaveOk && introCamFixed;
             v31ComedyWorldToysPass = v31ComedyWorldToysPass && v32SpouseIntroPass;
             std::printf("SMOKE_V32_SPOUSE_INTRO: %s (assets=%d text=%d save=%d introCam=%d)\n",
@@ -2291,6 +2416,7 @@ int main(int argc, char** argv) {
 
         // Verify v3.3 Comprehensive Polish across all 5 workstreams
         bool v33PolishPass = false;
+        std::string v33Diag;
         {
             // WS1: Unified Modal Lifecycle, Pause Classification & Focus-Gated Input Hygiene
             const bool stationModalsOk =
@@ -2537,7 +2663,7 @@ int main(int argc, char** argv) {
             bool vehThreshOk = false;
             if (!ws5Ctx.world.vehicles.empty()) {
                 auto& v = ws5Ctx.world.vehicles[0];
-                v.pos = {40.0f * 32.0f, 32.5f * 32.0f};
+                v.pos = {22.0f * 32.0f, 28.85f * 32.0f};
                 v.dir = yit::FacingDir::EAST;
                 const sf::FloatRect probeBox({v.pos.x - 4.0f, v.pos.y - 4.0f}, {8.0f, 8.0f});
                 v.currentSpeed = 10.0f;
@@ -2572,15 +2698,23 @@ int main(int argc, char** argv) {
                 }
                 return false;
             };
-            for (const auto& p : pedCtx.world.pedestrians) {
-                if (pedHitsStatic(p.GetFootCollider())) pedZeroCol = false;
+            std::string pedColInfo = "ok";
+            for (size_t pi = 0; pi < pedCtx.world.pedestrians.size(); ++pi) {
+                const auto& p = pedCtx.world.pedestrians[pi];
+                if (pedHitsStatic(p.GetFootCollider())) {
+                    pedZeroCol = false;
+                    pedColInfo = fmt::format("init_p{}_l{}_({:.1f},{:.1f})", pi, p.loopIdx, p.pos.x / 32.0f, p.pos.y / 32.0f);
+                    break;
+                }
             }
             for (int f = 0; f < 300 && pedZeroCol; ++f) {
                 pedCtx.simTime += static_cast<double>(FIXED_DT);
                 yit::UpdateTraffic(pedCtx, audio, FIXED_DT);
-                for (const auto& p : pedCtx.world.pedestrians) {
+                for (size_t pi = 0; pi < pedCtx.world.pedestrians.size(); ++pi) {
+                    const auto& p = pedCtx.world.pedestrians[pi];
                     if (pedHitsStatic(p.GetFootCollider())) {
                         pedZeroCol = false;
+                        pedColInfo = fmt::format("f{}_p{}_l{}_({:.1f},{:.1f})", f, pi, p.loopIdx, p.pos.x / 32.0f, p.pos.y / 32.0f);
                         break;
                     }
                 }
@@ -2588,44 +2722,46 @@ int main(int argc, char** argv) {
             const bool ws5Ok = perchedBitOk && dropCrateOk && vehThreshOk && pedZeroCol;
 
             v33PolishPass = ws1Ok && ws2Ok && ws3Ok && ws4Ok && ws5Ok;
-            std::printf("SMOKE_V33_POLISH: %s (ws1=%d ws2=%d ws3=%d/%d ws4=%d[%d%d%d%d%d%d%d%d%d] ws5=%d[%d%d%d%d])\n",
-                        v33PolishPass ? "PASS" : "FAIL",
-                        ws1Ok ? 1 : 0, ws2Ok ? 1 : 0,
-                        v6FieldsOk ? 1 : 0, setRoundTripOk ? 1 : 0,
-                        ws4Ok ? 1 : 0,
-                        bailoutFuseOk ? 1 : 0, debtExemptOk ? 1 : 0, tierCrateOk ? 1 : 0,
-                        bedNapOk ? 1 : 0, bedSleepOk ? 1 : 0, freePerksOk ? 1 : 0,
-                        homeT4Ok ? 1 : 0, dilemmaGateOk ? 1 : 0, liveGradeCapOk ? 1 : 0,
-                        ws5Ok ? 1 : 0,
-                        perchedBitOk ? 1 : 0, dropCrateOk ? 1 : 0, vehThreshOk ? 1 : 0, pedZeroCol ? 1 : 0);
+            v33Diag = fmt::format("ws1={} ws2={} ws3={}/{} ws4={}[{}{}{}{}{}{}{}{}{}] ws5={}[{}{}{}{}:{}]",
+                                  ws1Ok ? 1 : 0, ws2Ok ? 1 : 0,
+                                  v6FieldsOk ? 1 : 0, setRoundTripOk ? 1 : 0,
+                                  ws4Ok ? 1 : 0,
+                                  bailoutFuseOk ? 1 : 0, debtExemptOk ? 1 : 0, tierCrateOk ? 1 : 0,
+                                  bedNapOk ? 1 : 0, bedSleepOk ? 1 : 0, freePerksOk ? 1 : 0,
+                                  homeT4Ok ? 1 : 0, dilemmaGateOk ? 1 : 0, liveGradeCapOk ? 1 : 0,
+                                  ws5Ok ? 1 : 0,
+                                  perchedBitOk ? 1 : 0, dropCrateOk ? 1 : 0, vehThreshOk ? 1 : 0, pedZeroCol ? 1 : 0,
+                                  pedColInfo);
+            std::printf("SMOKE_V33_POLISH: %s (%s)\n", v33PolishPass ? "PASS" : "FAIL", v33Diag.c_str());
         }
 
         // Verify v3.4 Interactive World Props, Seating, Building Fronts, Bed Day-Skip & Exact 5-Min Day/Night Cycle
         bool v34InteractiveDayNightPass = false;
+        std::string v34Diag;
         {
             yit::GameContext dCtx = ctx;
             dCtx.appScreen = yit::AppScreen::PLAYING;
             dCtx.ui.activeModal = yit::ActiveModal::NONE;
-            // 1. Exact 5-minute IRL day-night clock (300.0s = 1 full day -> 150s advances by exact +0.50)
-            dCtx.world.timeOfDay01 = 0.25f;
+            // 1. Exact 5-minute IRL waking day (7:00 AM -> 11:00 PM = 16h in 300.0s, DAY_DURATION_SEC = 450.0s)
+            dCtx.world.timeOfDay01 = 7.0f / 24.0f;
             dCtx.economy.dayNumber = 1;
-            for (int f = 0; f < 150 * 60; ++f) {
+            for (int f = 0; f < 300 * 60; ++f) {
                 yit::UpdateAtmosphereAndWeather(dCtx, audio, FIXED_DT);
             }
-            const bool fiveMinPaceOk = (std::abs(dCtx.world.timeOfDay01 - 0.75f) < 0.005f) &&
+            const bool fiveMinPaceOk = (std::abs(dCtx.world.timeOfDay01 - (23.0f / 24.0f)) < 0.005f) &&
                                        (dCtx.economy.dayNumber == 1);
 
             // 2. Real Midnight calendar rollover across 1.0 -> increments dayNumber & clears dailyPropUsedMask
             dCtx.world.timeOfDay01 = 0.995f;
             dCtx.world.dailyPropUsedMask = 0x1FFu;
-            for (int f = 0; f < 180; ++f) { // 3s crosses midnight (+0.01)
+            for (int f = 0; f < 240; ++f) { // 4s crosses midnight
                 yit::UpdateAtmosphereAndWeather(dCtx, audio, FIXED_DT);
             }
             const bool midnightRolloverOk = (dCtx.economy.dayNumber == 2) &&
                                             (dCtx.world.timeOfDay01 < 0.05f) &&
                                             (dCtx.world.dailyPropUsedMask == 0u);
 
-            // 3. Bed Skip Day anytime -> advances dayNumber to Day 3 at 8:00 AM crisp sunrise
+            // 3. Bed Skip Day anytime -> advances dayNumber to Day 3 at 7:00-8:00 AM crisp sunrise
             const int dayBeforeBed = dCtx.economy.dayNumber;
             dCtx.world.timeOfDay01 = 0.35f;
             yit::SleepSkipToNextMorning(dCtx, audio);
@@ -2633,7 +2769,7 @@ int main(int argc, char** argv) {
             yit::StartNextDayFromSummary(dCtx, audio);
             const bool bedSkipDayOk = bedSummaryOpen &&
                                       (dCtx.economy.dayNumber == dayBeforeBed + 1) &&
-                                      (dCtx.world.timeOfDay01 >= 0.33f && dCtx.world.timeOfDay01 <= 0.35f);
+                                      (dCtx.world.timeOfDay01 >= 0.28f && dCtx.world.timeOfDay01 <= 0.36f);
 
             // 4. Sitting on an Outdoor Bench -> recovers Energy & Stress, [F] Pass +1h, stands up safely
             dCtx.world.activeScene = yit::SceneId::EXTERIOR_CITY;
@@ -2666,18 +2802,27 @@ int main(int argc, char** argv) {
                 benchSitOk = seatedNow && sitRecovered && passHourOk && stoodUpOk;
             }
 
-            // 5. Exterior Building Fronts (Parisian Bakery Cafe -> ESPRESSO_CAFE modal, Maple Cottage -> cookie)
+            // 5. Exterior Building Fronts (locate Parisian Bistro Cafe & Maple Cottage dynamically from blueprint!)
             dCtx.world.activeScene = yit::SceneId::EXTERIOR_CITY;
             dCtx.ui.activeModal = yit::ActiveModal::NONE;
-            dCtx.tech.pos = {984.0f, 1452.0f}; // Parisian Bakery Cafe doorway
-            yit::TriggerInteraction(dCtx, audio);
-            const bool cafeFrontOk = (dCtx.ui.activeModal == yit::ActiveModal::ESPRESSO_CAFE);
-            dCtx.ui.activeModal = yit::ActiveModal::NONE;
-
-            dCtx.tech.hunger = 50.0f;
-            dCtx.tech.pos = {2166.0f, 620.0f}; // Maple Cottage (House B) doorway
-            yit::TriggerInteraction(dCtx, audio);
-            const bool houseBFrontOk = (dCtx.tech.hunger > 60.0f);
+            bool cafeFrontOk = false;
+            bool houseBFrontOk = false;
+            for (const auto& b : dCtx.world.buildings) {
+                if (b.scene != yit::SceneId::EXTERIOR_CITY) continue;
+                const float bX = static_cast<float>(b.tileX) * 32.0f;
+                const float bBot = static_cast<float>(b.tileY + b.heightTiles) * 32.0f;
+                if (b.spriteSlot == 8) {
+                    dCtx.tech.pos = {bX + 120.0f, bBot + 8.0f};
+                    yit::TriggerInteraction(dCtx, audio);
+                    cafeFrontOk = (dCtx.ui.activeModal == yit::ActiveModal::ESPRESSO_CAFE);
+                    dCtx.ui.activeModal = yit::ActiveModal::NONE;
+                } else if (b.spriteSlot == 5) {
+                    dCtx.tech.hunger = 50.0f;
+                    dCtx.tech.pos = {bX + 150.0f, bBot + 8.0f};
+                    yit::TriggerInteraction(dCtx, audio);
+                    houseBFrontOk = (dCtx.tech.hunger > 60.0f);
+                }
+            }
 
             // 6. Newly interactable Room & Map Props (Datacenter Water Cooler & Outdoor HVAC Chiller)
             dCtx.world.activeScene = yit::SceneId::INTERIOR_DATACENTER;
@@ -2708,13 +2853,20 @@ int main(int argc, char** argv) {
             v34InteractiveDayNightPass = fiveMinPaceOk && midnightRolloverOk && bedSkipDayOk &&
                                          benchSitOk && cafeFrontOk && houseBFrontOk &&
                                          waterCoolerOk && hvacPropOk;
-            std::printf("SMOKE_V34_INTERACTIVE_DAYNIGHT: %s (5min=%d midnight=%d bedSkip=%d bench=%d cafe=%d houseB=%d water=%d hvac=%d)\n",
-                        v34InteractiveDayNightPass ? "PASS" : "FAIL",
-                        fiveMinPaceOk ? 1 : 0, midnightRolloverOk ? 1 : 0, bedSkipDayOk ? 1 : 0,
-                        benchSitOk ? 1 : 0, cafeFrontOk ? 1 : 0, houseBFrontOk ? 1 : 0,
-                        waterCoolerOk ? 1 : 0, hvacPropOk ? 1 : 0);
+            v34Diag = fmt::format("5min={} midnight={} bedSkip={} bench={} cafe={} houseB={} water={} hvac={}",
+                                  fiveMinPaceOk ? 1 : 0, midnightRolloverOk ? 1 : 0, bedSkipDayOk ? 1 : 0,
+                                  benchSitOk ? 1 : 0, cafeFrontOk ? 1 : 0, houseBFrontOk ? 1 : 0,
+                                  waterCoolerOk ? 1 : 0, hvacPropOk ? 1 : 0);
+            std::printf("SMOKE_V34_INTERACTIVE_DAYNIGHT: %s (%s)\n",
+                        v34InteractiveDayNightPass ? "PASS" : "FAIL", v34Diag.c_str());
         }
 
+        if (FILE* rf = std::fopen(reportPath.c_str(), "a")) {
+            std::fprintf(rf, "SMOKE_V31_V32_COMEDY_SPOUSE=%d\n", v31ComedyWorldToysPass ? 1 : 0);
+            std::fprintf(rf, "SMOKE_V33_POLISH=%d (%s)\n", v33PolishPass ? 1 : 0, v33Diag.c_str());
+            std::fprintf(rf, "SMOKE_V34_INTERACTIVE_DAYNIGHT=%d (%s)\n", v34InteractiveDayNightPass ? 1 : 0, v34Diag.c_str());
+            std::fclose(rf);
+        }
         const bool allPass = assets.loaded && assets.auditErrors.empty() &&
                              blueprintsPass &&
                              facingEastPass && idlePreservePass &&
@@ -2776,7 +2928,7 @@ int main(int argc, char** argv) {
                                   (yit::IsStoryReadingBlocking(ctx) || yit::DoesModalPauseSimulation(ctx.ui.activeModal));
         audio.UpdateMusic(ctx.appScreen, ctx.settings.bgmVolume, ctx.settings.sfxVolume, frameDt,
                           ctx.server.hackerBreachActive,
-                          ctx.world.activeScene == yit::SceneId::INTERIOR_HOME,
+                          ctx.world.activeScene == yit::SceneId::INTERIOR_DATACENTER,
                           isRainingOut,
                           isPlayPaused,
                           ctx.input.windowFocused);
@@ -2846,10 +2998,11 @@ int main(int argc, char** argv) {
         const bool canMove = !paused && (ctx.ui.activeModal == yit::ActiveModal::NONE);
         const sf::Vector2f moveVec = canMove ? CollectMovementVector(ctx) : sf::Vector2f{0.0f, 0.0f};
         const bool sprintHeld = canMove && ctx.input.windowFocused &&
-                                (ctx.input.IsKeyDown(sf::Keyboard::Key::LShift) ||
+                                (ctx.input.IsKeyDown(ctx.settings.keys.sprint) ||
                                  ctx.input.IsKeyDown(sf::Keyboard::Key::RShift));
         const bool tickStoryOverlay = (ctx.ui.activeModal != yit::ActiveModal::PAUSE_MENU &&
                                        ctx.ui.activeModal != yit::ActiveModal::SETTINGS_MENU &&
+                                       ctx.ui.activeModal != yit::ActiveModal::CONTROL_SETTINGS &&
                                        ctx.ui.activeModal != yit::ActiveModal::MINIGAME &&
                                        !yit::IsMandatoryModal(ctx.ui.activeModal));
 
@@ -2877,8 +3030,8 @@ int main(int argc, char** argv) {
             yit::RefreshSaveSummary(ctx.saveSummary);
         }
 
-        audio.UpdateDatacenterHum(!paused && ctx.world.activeScene == yit::SceneId::INTERIOR_DATACENTER,
-                                  ctx.server.breakerTripped, ctx.server.fanRpmRatio, frameDt);
+        audio.UpdateDatacenterHum(ctx.world.activeScene == yit::SceneId::INTERIOR_DATACENTER,
+                                  ctx.server.breakerTripped, ctx.server.fanRpmRatio, frameDt, paused);
         yit::UpdateCameraAndViewport(ctx, window, frameDt);
 
         yit::RenderWorldScene(window, ctx, assets);

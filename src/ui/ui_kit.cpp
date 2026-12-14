@@ -473,4 +473,168 @@ void DrawPixelTextInput(sf::RenderTarget& target, GameContext& ctx, const AssetP
     }
 }
 
+void BeginUiClipViewport(sf::RenderTarget& target, const GameContext& ctx, const sf::FloatRect& clipRect) {
+    const float sw = std::max(1.0f, static_cast<float>(ctx.screenWidth));
+    const float sh = std::max(1.0f, static_cast<float>(ctx.screenHeight));
+    const float x0 = std::clamp(clipRect.position.x, 0.0f, sw - 1.0f);
+    const float y0 = std::clamp(clipRect.position.y, 0.0f, sh - 1.0f);
+    const float x1 = std::clamp(clipRect.position.x + clipRect.size.x, x0 + 1.0f, sw);
+    const float y1 = std::clamp(clipRect.position.y + clipRect.size.y, y0 + 1.0f, sh);
+    const float cw = x1 - x0;
+    const float ch = y1 - y0;
+
+    sf::View clippedView;
+    clippedView.setCenter({x0 + cw * 0.5f, y0 + ch * 0.5f});
+    clippedView.setSize({cw, ch});
+    clippedView.setViewport({{x0 / sw, y0 / sh}, {cw / sw, ch / sh}});
+    target.setView(clippedView);
+}
+
+void EndUiClipViewport(sf::RenderTarget& target, const GameContext& ctx) {
+    target.setView(ctx.uiView);
+}
+
+void DrawFoodIcon(sf::RenderTarget& target, const AssetPack& assets, int foodIdx, float x, float y, float size) {
+    if (!HasTexture(assets.foodItems)) return;
+    const int idx = std::clamp(foodIdx, 0, 17);
+    const int col = idx % 6;
+    const int row = idx / 6;
+    sf::Sprite sp(assets.foodItems, {{col * 48, row * 48}, {48, 48}});
+    sp.setPosition({std::round(x), std::round(y)});
+    const float sc = size / 48.0f;
+    sp.setScale({sc, sc});
+    target.draw(sp);
+}
+
+void DrawCoachMarkSpotlight(sf::RenderTarget& target, GameContext& ctx, const AssetPack& assets,
+                            const AudioBank& audio, const sf::FloatRect& holeRect,
+                            const std::string& title, const std::string& hint, int spotlightBit) {
+    if (!ctx.settings.tutorialSpotlightsEnabled) return;
+    if (spotlightBit >= 0 && spotlightBit < 31 &&
+        (ctx.ui.dismissedSpotlightsMask & (1u << static_cast<uint32_t>(spotlightBit))) != 0u) {
+        return;
+    }
+
+    const float sw = static_cast<float>(ctx.screenWidth);
+    const float sh = static_cast<float>(ctx.screenHeight);
+    const float pad = 6.0f;
+    const float hx0 = std::clamp(holeRect.position.x - pad, 0.0f, sw);
+    const float hy0 = std::clamp(holeRect.position.y - pad, 0.0f, sh);
+    const float hx1 = std::clamp(holeRect.position.x + holeRect.size.x + pad, hx0, sw);
+    const float hy1 = std::clamp(holeRect.position.y + holeRect.size.y + pad, hy0, sh);
+
+    // 4-quad cutout scrim framing the highlighted UI element or world prop
+    const sf::Color scrim{12, 10, 18, 162};
+    DrawFilledRect(target, {{0.0f, 0.0f}, {sw, hy0}}, scrim);
+    DrawFilledRect(target, {{0.0f, hy1}, {sw, std::max(0.0f, sh - hy1)}}, scrim);
+    DrawFilledRect(target, {{0.0f, hy0}, {hx0, std::max(0.0f, hy1 - hy0)}}, scrim);
+    DrawFilledRect(target, {{hx1, hy0}, {std::max(0.0f, sw - hx1), std::max(0.0f, hy1 - hy0)}}, scrim);
+
+    // Pulsing golden spotlight frame around the cutout
+    const float pulse = 0.5f + 0.5f * std::sin(ctx.ui.uiAnimTime * 5.2f);
+    const sf::FloatRect frame{{hx0 - 2.0f, hy0 - 2.0f}, {(hx1 - hx0) + 4.0f, (hy1 - hy0) + 4.0f}};
+    DrawRectOutline(target, frame, 3.0f,
+                    sf::Color{255, static_cast<uint8_t>(192 + pulse * 48.0f), 74, 255});
+    DrawRectOutline(target, {{hx0 - 5.0f, hy0 - 5.0f}, {(hx1 - hx0) + 10.0f, (hy1 - hy0) + 10.0f}}, 2.0f,
+                    sf::Color{255, 224, 128, static_cast<uint8_t>(90 + pulse * 110.0f)});
+
+    // Minimalist Cozy Hearth callout card positioned cleanly above or below cutout
+    const float cardW = std::clamp(std::max(MeasureUiTextW(assets, title, 16.0f), MeasureUiTextW(assets, hint, 13.0f)) + 44.0f,
+                                   270.0f, 440.0f);
+    const float cardH = 104.0f;
+    float cx = std::clamp((hx0 + hx1) * 0.5f - cardW * 0.5f, 18.0f, sw - cardW - 18.0f);
+    float cy = (hy1 + 16.0f + cardH <= sh - 18.0f) ? (hy1 + 16.0f) : std::max(18.0f, hy0 - cardH - 16.0f);
+    const sf::FloatRect cardRect{{std::round(cx), std::round(cy)}, {cardW, cardH}};
+
+    DrawNineSlice(target, assets.uiPanelFrame, cardRect, 14.0f, 14.0f, 14.0f, 14.0f);
+    DrawFilledRect(target, {{cardRect.position.x + 12.0f, cardRect.position.y + 12.0f}, {6.0f, cardH - 24.0f}},
+                   TextureStyleSpec::SCHEM_AMBER);
+    DrawUiText(target, assets, title, cardRect.position.x + 26.0f, cardRect.position.y + 14.0f, 16.0f,
+               TextureStyleSpec::UI_MAHOGANY);
+    DrawUiText(target, assets, hint, cardRect.position.x + 26.0f, cardRect.position.y + 38.0f, 13.0f,
+               TextureStyleSpec::UI_INK);
+
+    const sf::FloatRect gotItBtn{{cardRect.position.x + cardW - 186.0f, cardRect.position.y + cardH - 36.0f}, {80.0f, 26.0f}};
+    const sf::FloatRect skipBtn{{cardRect.position.x + cardW - 98.0f, cardRect.position.y + cardH - 36.0f}, {84.0f, 26.0f}};
+    if (DrawHearthButton(target, ctx, assets, gotItBtn, "Got it", true, true)) {
+        audio.PlayClick();
+        if (spotlightBit >= 0 && spotlightBit < 31) {
+            ctx.ui.dismissedSpotlightsMask |= (1u << static_cast<uint32_t>(spotlightBit));
+        }
+    }
+    if (DrawHearthButton(target, ctx, assets, skipBtn, "Skip All", true, false)) {
+        audio.PlayClick();
+        ctx.settings.tutorialSpotlightsEnabled = false;
+    }
+}
+
+const char* KeyToShortName(sf::Keyboard::Key key) {
+    switch (key) {
+        case sf::Keyboard::Key::A: return "A";
+        case sf::Keyboard::Key::B: return "B";
+        case sf::Keyboard::Key::C: return "C";
+        case sf::Keyboard::Key::D: return "D";
+        case sf::Keyboard::Key::E: return "E";
+        case sf::Keyboard::Key::F: return "F";
+        case sf::Keyboard::Key::G: return "G";
+        case sf::Keyboard::Key::H: return "H";
+        case sf::Keyboard::Key::I: return "I";
+        case sf::Keyboard::Key::J: return "J";
+        case sf::Keyboard::Key::K: return "K";
+        case sf::Keyboard::Key::L: return "L";
+        case sf::Keyboard::Key::M: return "M";
+        case sf::Keyboard::Key::N: return "N";
+        case sf::Keyboard::Key::O: return "O";
+        case sf::Keyboard::Key::P: return "P";
+        case sf::Keyboard::Key::Q: return "Q";
+        case sf::Keyboard::Key::R: return "R";
+        case sf::Keyboard::Key::S: return "S";
+        case sf::Keyboard::Key::T: return "T";
+        case sf::Keyboard::Key::U: return "U";
+        case sf::Keyboard::Key::V: return "V";
+        case sf::Keyboard::Key::W: return "W";
+        case sf::Keyboard::Key::X: return "X";
+        case sf::Keyboard::Key::Y: return "Y";
+        case sf::Keyboard::Key::Z: return "Z";
+        case sf::Keyboard::Key::Num0: return "0";
+        case sf::Keyboard::Key::Num1: return "1";
+        case sf::Keyboard::Key::Num2: return "2";
+        case sf::Keyboard::Key::Num3: return "3";
+        case sf::Keyboard::Key::Num4: return "4";
+        case sf::Keyboard::Key::Num5: return "5";
+        case sf::Keyboard::Key::Num6: return "6";
+        case sf::Keyboard::Key::Num7: return "7";
+        case sf::Keyboard::Key::Num8: return "8";
+        case sf::Keyboard::Key::Num9: return "9";
+        case sf::Keyboard::Key::Escape: return "Esc";
+        case sf::Keyboard::Key::Space: return "Space";
+        case sf::Keyboard::Key::Enter: return "Enter";
+        case sf::Keyboard::Key::Tab: return "Tab";
+        case sf::Keyboard::Key::Backspace: return "Bksp";
+        case sf::Keyboard::Key::LShift:
+        case sf::Keyboard::Key::RShift: return "Shift";
+        case sf::Keyboard::Key::LControl:
+        case sf::Keyboard::Key::RControl: return "Ctrl";
+        case sf::Keyboard::Key::LAlt:
+        case sf::Keyboard::Key::RAlt: return "Alt";
+        case sf::Keyboard::Key::Up: return "Up";
+        case sf::Keyboard::Key::Down: return "Down";
+        case sf::Keyboard::Key::Left: return "Left";
+        case sf::Keyboard::Key::Right: return "Right";
+        case sf::Keyboard::Key::F1: return "F1";
+        case sf::Keyboard::Key::F2: return "F2";
+        case sf::Keyboard::Key::F3: return "F3";
+        case sf::Keyboard::Key::F4: return "F4";
+        case sf::Keyboard::Key::F5: return "F5";
+        case sf::Keyboard::Key::F6: return "F6";
+        case sf::Keyboard::Key::F7: return "F7";
+        case sf::Keyboard::Key::F8: return "F8";
+        case sf::Keyboard::Key::F9: return "F9";
+        case sf::Keyboard::Key::F10: return "F10";
+        case sf::Keyboard::Key::F11: return "F11";
+        case sf::Keyboard::Key::F12: return "F12";
+        default: return "?";
+    }
+}
+
 } // namespace yit
